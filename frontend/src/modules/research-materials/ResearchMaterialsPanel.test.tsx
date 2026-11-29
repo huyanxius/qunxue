@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import * as sharedUi from '../../ui'
 import { ResearchMaterialsPanel } from './ResearchMaterialsPanel'
 
 afterEach(() => {
@@ -865,4 +866,42 @@ describe('ResearchMaterialsPanel', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: /^删除材料：/ }))
     await waitFor(() => expect(fetchMock.mock.calls.some(([input, init]) => requestOf(input, init).method === 'DELETE')).toBe(true))
   })
+  it('runs the shared controls only in the materials sample and preserves search and sidebar semantics', async () => {
+    const segments = [
+      { segment_id: 'section-1', material_id: 'material-1', parse_id: 'parse-1', ordinal: 0, kind: 'heading', text: '材料第一章', locator: { paragraph: 1 } },
+      { segment_id: 'content-1', material_id: 'material-1', parse_id: 'parse-1', ordinal: 1, kind: 'paragraph', text: '主要观察是照护分工。', locator: { paragraph: 2 } },
+      { segment_id: 'content-2', material_id: 'material-1', parse_id: 'parse-1', ordinal: 2, kind: 'paragraph', text: '材料中另一条记录。', locator: { paragraph: 3 } },
+    ]
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(requestOf(input, init).url).pathname
+      if (path.endsWith('/analysis')) return response({ annotations: [], codes: [], memos: [] })
+      if (path.endsWith('/materials/material-1')) return response({ ...material, segments })
+      return response({ task_id: 'task-1', items: [material] })
+    }))
+
+    render(<ResearchMaterialsPanel taskId="task-1" presentation="workspace" sharedUi={sharedUi} />)
+    fireEvent.click(await screen.findByRole('button', { name: '查看材料：社区访谈.docx' }))
+    const reader = await screen.findByRole('region', { name: '材料阅读台' })
+    const source = within(reader).getByRole('region', { name: '文档阅读器' })
+    expect(await within(source).findByText('材料中另一条记录。')).toBeVisible()
+    fireEvent.click(within(reader).getByRole('button', { name: '在材料中查找' }))
+    const search = within(reader).getByRole('searchbox', { name: '在材料中查找' })
+    expect(search).toHaveAttribute('data-slot', 'input')
+    fireEvent.change(search, { target: { value: '照护分工' } })
+    expect(within(reader).getByText('1 处命中')).toBeVisible()
+    expect(within(source).getByText('主要观察是照护分工。')).toBeVisible()
+    expect(within(source).queryByText('材料中另一条记录。')).not.toBeInTheDocument()
+
+    const tabs = within(reader).getByRole('tablist', { name: '材料导航视图' })
+    const chapters = within(tabs).getByRole('tab', { name: '章节' })
+    const codes = within(tabs).getByRole('tab', { name: /代码/ })
+    expect(chapters).toHaveAttribute('aria-selected', 'true')
+    expect(chapters).toHaveAttribute('data-slot', 'tabs-trigger')
+    expect(within(reader).getByRole('tabpanel', { name: '章节' })).toContainElement(within(reader).getByRole('navigation', { name: '章节导航' }))
+    fireEvent.keyDown(codes, { key: 'Enter' })
+    expect(codes).toHaveAttribute('aria-selected', 'true')
+    expect(within(reader).getByRole('tabpanel', { name: /代码/ })).toContainElement(within(reader).getByRole('tree', { name: '代码系统' }))
+    expect(search).toHaveValue('照护分工')
+  })
+
 })

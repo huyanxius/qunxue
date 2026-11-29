@@ -1,3 +1,4 @@
+import type { MaterialsSharedUi } from '../../ui'
 import { BrandLoading } from '../../ui/BrandLoading'
 import { CaretRightIcon, MagnifyingGlassIcon, WarningCircleIcon, XIcon } from '@phosphor-icons/react'
 import type { ReactNode, Ref, MouseEventHandler } from 'react'
@@ -14,9 +15,16 @@ export function DocumentWorkspaceToolbar({ children, workspace = true }: { child
   return <header className={`qx-reader__bar${workspace ? ' is-workspace-chrome' : ''}`}>{children}</header>
 }
 
-export function DocumentSearch({ query, count, total, onChange }: { query: string; count: number; total: number; onChange: (value: string) => void }) {
+export function DocumentSearch({ query, count, total, onChange, input: SearchInput = 'input' }: {
+  query: string; count: number; total: number; onChange: (value: string) => void; input?: MaterialsSharedUi['Input'] | 'input'
+}) {
   return <div className="qx-reader__search" id="research-materials-reader-search">
-    <label className="qx-reader__search-field"><MagnifyingGlassIcon size={15} aria-hidden="true" /><span className="sr-only">在材料中查找</span><input type="search" role="searchbox" aria-label="在材料中查找" value={query} placeholder="查找原文、页码或定位" autoFocus onChange={(event) => onChange(event.target.value)} />{query ? <button type="button" aria-label="清除材料查找" onClick={() => onChange('')}><XIcon size={13} aria-hidden="true" /></button> : null}</label>
+    <label className="qx-reader__search-field">
+      <MagnifyingGlassIcon size={15} aria-hidden="true" />
+      <span className="sr-only">在材料中查找</span>
+      <SearchInput type="search" role="searchbox" aria-label="在材料中查找" value={query} placeholder="查找原文、页码或定位" autoFocus onChange={(event) => onChange(event.target.value)} />
+      {query ? <button type="button" aria-label="清除材料查找" onClick={() => onChange('')}><XIcon size={13} aria-hidden="true" /></button> : null}
+    </label>
     <span className="qx-reader__search-count">{query.trim() ? `${count} 处命中` : `${total} 段原文`}</span>
   </div>
 }

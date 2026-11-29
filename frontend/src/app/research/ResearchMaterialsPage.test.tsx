@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -139,6 +139,11 @@ describe('ResearchMaterialsPage', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(within(library).queryByRole('dialog', { name: '添加材料' })).not.toBeInTheDocument()
     expect(addMaterialButton).toHaveAttribute('aria-expanded', 'false')
+    const legacyConfirm = vi.fn(() => false)
+    vi.stubGlobal('confirm', legacyConfirm)
+    fireEvent.click(screen.getByRole('button', { name: '删除文件 家庭照护访谈.md' }))
+    expect(legacyConfirm).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
   it('starts with projects and separates personal memory from project materials', async () => {
@@ -165,8 +170,10 @@ describe('ResearchMaterialsPage', () => {
     const material = { material_id: 'material-2', task_id: 'task-2', filename: '社区观察记录.pdf', media_type: 'application/pdf', size_bytes: 4096, status: 'ready', version: 1, parse_version: 1, segment_count: 1, updated_at: '2026-09-02T10:00:00Z', error_code: null, material_kind: 'observation_record' }
     const deleted: string[] = []
     const uploaded: string[] = []
-    const confirm = vi.fn(() => false)
+    const confirm = vi.fn(() => { throw new Error('selected project must use its themed alert dialog') })
     vi.stubGlobal('confirm', confirm)
+    let finishDelete!: (value: Response) => void
+    const deletion = new Promise<Response>((resolve) => { finishDelete = resolve })
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(String(input), init)
       const path = new URL(request.url).pathname
@@ -174,7 +181,7 @@ describe('ResearchMaterialsPage', () => {
       if (path === '/api/research-tasks/task-1/materials') return new Promise<Response>(() => {})
       if (path === '/api/research-tasks/task-2/materials' && request.method === 'GET') return json({ task_id: 'task-2', items: [material] })
       if (path === '/api/research-tasks/task-2/materials' && request.method === 'POST') { uploaded.push(path); return json({ ...material, material_id: 'material-new', filename: '补充记录.txt', media_type: 'text/plain' }, 201) }
-      if (path === '/api/research-tasks/task-2/materials/material-2' && request.method === 'DELETE') { deleted.push(path); return new Response(null, { status: 204 }) }
+      if (path === '/api/research-tasks/task-2/materials/material-2' && request.method === 'DELETE') { deleted.push(path); return deletion }
       return json({}, 404)
     }))
     render(<MemoryRouter initialEntries={['/research/materials']}><ResearchMaterialsPage /></MemoryRouter>)
@@ -187,13 +194,28 @@ describe('ResearchMaterialsPage', () => {
     expect(screen.queryByRole('combobox', { name: '材料所属研究' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '选择文件' })).toBeVisible()
     fireEvent.keyDown(document, { key: 'Escape' })
-    fireEvent.click(screen.getByRole('button', { name: '删除文件 社区观察记录.pdf' }))
+    const removeButton = await screen.findByRole('button', { name: '删除文件 社区观察记录.pdf' })
+    expect(removeButton).toHaveAttribute('data-slot', 'alert-dialog-trigger')
+    removeButton.focus()
+    fireEvent.click(removeButton)
+    const dialog = screen.getByRole('alertdialog', { name: '确定删除“社区观察记录.pdf”？' })
+    expect(dialog).toHaveAccessibleDescription('删除后，Agent 将不能再检索或引用它。')
+    const cancel = within(dialog).getByRole('button', { name: '取消' })
+    expect(cancel).toHaveFocus()
+    fireEvent.click(cancel)
+    await waitFor(() => expect(removeButton).toHaveFocus())
     expect(deleted).toEqual([])
     expect(screen.getByRole('link', { name: '打开材料 社区观察记录.pdf' })).toBeVisible()
-    confirm.mockReturnValue(true)
-    fireEvent.click(screen.getByRole('button', { name: '删除文件 社区观察记录.pdf' }))
-    await waitFor(() => expect(screen.queryByRole('link', { name: '打开材料 社区观察记录.pdf' })).not.toBeInTheDocument())
+
+    fireEvent.click(removeButton)
+    const accept = within(screen.getByRole('alertdialog')).getByRole('button', { name: '删除材料' })
+    act(() => { accept.click(); accept.click() })
+    await waitFor(() => expect(removeButton).toHaveFocus())
     expect(deleted).toEqual(['/api/research-tasks/task-2/materials/material-2'])
+    expect(confirm).not.toHaveBeenCalled()
+    await act(async () => { finishDelete(new Response(null, { status: 204 })) })
+    await waitFor(() => expect(screen.queryByRole('link', { name: '打开材料 社区观察记录.pdf' })).not.toBeInTheDocument())
+    expect(screen.getByRole('heading', { name: '社区互助网络如何形成' })).toHaveFocus()
     expect(screen.getByText('0 份文件')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: '添加材料' }))
     const input = screen.getByRole('dialog', { name: '添加材料' }).querySelector('input[type=file]') as HTMLInputElement

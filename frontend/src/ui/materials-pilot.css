@@ -1,0 +1,56 @@
+/* Load the shared utility classes with this route; keep the app's existing
+ * Tailwind entry and no-Preflight behavior untouched. */
+@layer theme, base, components, utilities;
+@import '@huyanxius/ui/tokens.css';
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+@source '../../node_modules/@huyanxius/ui/src/alert-dialog.tsx';
+@source '../../node_modules/@huyanxius/ui/src/button.tsx';
+@source '../../node_modules/@huyanxius/ui/src/input.tsx';
+@source '../../node_modules/@huyanxius/ui/src/tabs.tsx';
+
+@theme {
+  --spacing: 0.25rem;
+  --text-xs: var(--qx-text-meta);
+  --text-sm: var(--qx-text-body);
+  --text-lg: var(--qx-text-title);
+  --text-lg--line-height: var(--qx-text-title--line-height);
+  --font-weight-medium: 500;
+  --font-weight-semibold: var(--qx-text-heading--font-weight);
+  --breakpoint-sm: 40rem;
+  --container-xs: 20rem;
+  --container-lg: 32rem;
+}
+
+/* Product composition is deliberately compact; preserve the reader chrome
+ * and existing control geometry while using the shared primitives. */
+.material-files__actions button[data-slot='alert-dialog-trigger'][aria-disabled='true'] { cursor: wait; }
+
+.qx-reader__search-field input[data-slot='input'] {
+  width: auto;
+  height: auto;
+  padding: revert;
+  border-radius: 0;
+  box-shadow: none;
+}
+.qx-reader__search-field input[data-slot='input']::placeholder { color: revert; }
+
+.qx-reader__sidebar[data-slot='tabs'] { gap: 0; }
+.qx-reader__sidebar-tabs[data-slot='tabs-list'] {
+  width: auto;
+  height: auto;
+  align-items: stretch;
+  border-radius: 0;
+  background: transparent;
+}
+.qx-reader__sidebar-tabs [data-slot='tabs-trigger'] { padding: revert; }
+.qx-reader__sidebar-tabs [data-slot='tabs-trigger']:focus-visible { box-shadow: none; }
+.qx-reader__sidebar-tabs [data-slot='tabs-trigger'] svg { width: 14px; height: 14px; }
+.qx-reader__sidebar-panel { flex: none; }
+
+.qx-materials-delete-dialog {
+  border-style: solid;
+  color: var(--qx-color-ink);
+}
+.qx-materials-delete-dialog h2,
+.qx-materials-delete-dialog p { margin: 0; overflow-wrap: anywhere; }
+.qx-materials-delete-dialog button { border-style: solid; cursor: pointer; }
