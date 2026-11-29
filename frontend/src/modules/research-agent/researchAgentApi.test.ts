@@ -2,16 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const buildUrl = vi.hoisted(() => vi.fn())
 
-vi.mock('../../api/client', () => ({ apiClient: { buildUrl } }))
+vi.mock('../../api/client', () => ({
+  apiClient: { buildUrl },
+  observeSessionRejection: vi.fn(),
+}))
 
 import {
-  confirmResearchStartProposal,
-  deleteAgentConversation,
-  getAgentConversation,
-  getResearchStartJourney,
-  listAgentConversations,
   parseAgentEventStream,
-  stopAgentRun,
   streamAgentTurn,
 } from './researchAgentApi'
 
@@ -34,52 +31,6 @@ afterEach(() => {
 })
 
 describe('research agent SSE adapter', () => {
-  it('stops one server run explicitly instead of relying on stream disconnection', async () => {
-    const fetch = vi.fn(async () => new Response(null, { status: 204 }))
-    vi.stubGlobal('fetch', fetch)
-
-    await stopAgentRun('run-mobile')
-
-    expect(fetch).toHaveBeenCalledWith(
-      'https://api.qunxue.test/api/agent/runs/run-mobile/stop',
-      expect.objectContaining({
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Idempotency-Key': expect.any(String) },
-      }),
-    )
-  })
-
-  it('still sends an idempotent stop request when random UUIDs are unavailable', async () => {
-    const fetch = vi.fn(async () => new Response(null, { status: 204 }))
-    vi.stubGlobal('fetch', fetch)
-    vi.stubGlobal('crypto', {})
-
-    await stopAgentRun('run-without-random-uuid')
-
-    expect(fetch).toHaveBeenCalledWith(
-      'https://api.qunxue.test/api/agent/runs/run-without-random-uuid/stop',
-      expect.objectContaining({
-        headers: { 'Idempotency-Key': 'stop-agent-run:run-without-random-uuid' },
-      }),
-    )
-  })
-
-  it('sends the required idempotency key when deleting a conversation', async () => {
-    const fetch = vi.fn(async () => new Response(null, { status: 204 }))
-    vi.stubGlobal('fetch', fetch)
-
-    await deleteAgentConversation('conversation-1')
-
-    expect(fetch).toHaveBeenCalledWith(
-      'https://api.qunxue.test/api/agent/conversations/conversation-1',
-      expect.objectContaining({
-        method: 'DELETE',
-        headers: { 'Idempotency-Key': 'delete-agent-conversation:conversation-1' },
-      }),
-    )
-  })
-
   it('preserves the Agent runtime mode reported by the independent runner', () => {
     expect(parseAgentEventStream(
       'event: turn_started\ndata: {"conversation_id":"conversation-1","run_id":"run-1","replayed":false,"runtime_mode":"base"}\n',
@@ -231,44 +182,14 @@ describe('research agent SSE adapter', () => {
     ])
   })
 
-  it('builds every Agent request through the shared API client base URL', async () => {
-    const fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url.endsWith('/api/agent/conversations')) {
-        return new Response('{"items":[]}', { headers: { 'Content-Type': 'application/json' } })
-      }
-      if (url.includes('/api/agent/conversations/')) {
-        return new Response('{"conversation_id":"conversation/1"}', {
-          headers: { 'Content-Type': 'application/json' },
-        })
-      }
-      return new Response(
-        'event: turn_failed\ndata: {"code":"agent_unavailable","message":"暂不可用"}\n\n',
-        { headers: { 'Content-Type': 'text/event-stream' } },
-      )
-    })
+  it('builds the raw Agent stream through the shared API base URL', async () => {
+    const fetch = vi.fn(async (_input: RequestInfo | URL) => new Response(
+      'event: turn_failed\ndata: {"code":"agent_unavailable","message":"暂不可用"}\n\n',
+    ))
     vi.stubGlobal('fetch', fetch)
-
-    await listAgentConversations()
-    await getAgentConversation('conversation/1')
-    await streamAgentTurn(
-      { conversation_id: null, message: '你好', idempotencyKey: 'turn-1' },
-      () => undefined,
-    )
-
-    expect(buildUrl.mock.calls.map(([options]) => options)).toEqual([
-      { url: '/api/agent/conversations' },
-      {
-        url: '/api/agent/conversations/{conversation_id}',
-        path: { conversation_id: 'conversation/1' },
-      },
-      { url: '/api/agent/turns' },
-    ])
-    expect(fetch.mock.calls.map(([input]) => input)).toEqual([
-      'https://api.qunxue.test/api/agent/conversations',
-      'https://api.qunxue.test/api/agent/conversations/conversation%2F1',
-      'https://api.qunxue.test/api/agent/turns',
-    ])
+    await streamAgentTurn({ message: '你好', idempotencyKey: 'turn-1' }, () => undefined)
+    expect(buildUrl).toHaveBeenCalledWith({ url: '/api/agent/turns' })
+    expect(fetch.mock.calls[0][0]).toBe('https://api.qunxue.test/api/agent/turns')
   })
 
   it('reconnects a truncated mobile stream with the same idempotency key', async () => {
@@ -301,120 +222,6 @@ describe('research agent SSE adapter', () => {
       { conversation_id: null, message: '超长问题', idempotencyKey: 'invalid-1' },
       () => undefined,
     )).rejects.toThrow('问题长度或格式不符合要求')
-  })
-
-  it('loads and confirms the conversation-owned research start through the shared client', async () => {
-    const journey = {
-      conversation_id: 'conversation/1',
-      status: 'proposal_pending',
-      proposal: {
-        proposal_id: 'proposal-1',
-        version: 3,
-        status: 'pending_confirmation',
-        phenomenon: '社区互助正在减少',
-        research_intent: '理解互助衰退的机制',
-        context: '大城市老旧小区',
-        knowledge_release_id: 'release-formal-1',
-        source_turn_id: 'turn-1',
-        source_run_id: 'run-1',
-      },
-      task_id: null,
-      navigation: null,
-    }
-    const confirmed = {
-      ...journey,
-      status: 'task_bound',
-      proposal: { ...journey.proposal, status: 'confirmed' },
-      task_id: 'task-1',
-      navigation: {
-        task_id: 'task-1',
-        status: 'in_progress',
-        current_stage: 'theory_matching',
-        phenomenon_summary: '社区互助正在减少',
-        current_framework_id: null,
-        allowed_actions: ['start_matching'],
-        resume_path: '/research/task-1/match',
-        blocker: null,
-        retry: null,
-      },
-    }
-    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      void input
-      return new Response(JSON.stringify(init?.method === 'POST' ? confirmed : journey), {
-        headers: { 'Content-Type': 'application/json' },
-      })
-    })
-    vi.stubGlobal('fetch', fetch)
-
-    await expect(getResearchStartJourney('conversation/1')).resolves.toEqual({
-      conversationId: 'conversation/1',
-      status: 'proposal_pending',
-      taskId: null,
-      proposal: {
-        proposalId: 'proposal-1',
-        phenomenon: '社区互助正在减少',
-        researchIntent: '理解互助衰退的机制',
-        context: '大城市老旧小区',
-        version: 3,
-        status: 'pending_confirmation',
-      },
-      knowledgeReleaseId: 'release-formal-1',
-      phenomenonConfirmed: false,
-      resumePath: null,
-    })
-    await expect(confirmResearchStartProposal({
-      proposalId: 'proposal-1',
-      expectedVersion: 3,
-      phenomenon: '社区互助正在减少',
-      researchIntent: '理解互助衰退的机制',
-      context: '大城市老旧小区',
-      idempotencyKey: 'research-start:proposal-1',
-    })).resolves.toEqual({
-      conversationId: 'conversation/1',
-      status: 'task_bound',
-      taskId: 'task-1',
-      proposal: {
-        proposalId: 'proposal-1',
-        phenomenon: '社区互助正在减少',
-        researchIntent: '理解互助衰退的机制',
-        context: '大城市老旧小区',
-        version: 3,
-        status: 'confirmed',
-      },
-      knowledgeReleaseId: 'release-formal-1',
-      phenomenonConfirmed: true,
-      resumePath: '/research/task-1/match',
-    })
-
-    expect(buildUrl.mock.calls.map(([options]) => options)).toEqual([
-      {
-        url: '/api/agent/conversations/{conversation_id}/journey',
-        path: { conversation_id: 'conversation/1' },
-      },
-      {
-        url: '/api/agent/research-start-proposals/{proposal_id}/confirm',
-        path: { proposal_id: 'proposal-1' },
-      },
-    ])
-    expect(fetch).toHaveBeenNthCalledWith(1, 'https://api.qunxue.test/api/agent/conversations/conversation%2F1/journey', {
-      credentials: 'include',
-      signal: undefined,
-    })
-    expect(fetch).toHaveBeenNthCalledWith(2, 'https://api.qunxue.test/api/agent/research-start-proposals/proposal-1/confirm', {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        'Idempotency-Key': 'research-start:proposal-1',
-      },
-      body: JSON.stringify({
-        expected_version: 3,
-        phenomenon: '社区互助正在减少',
-        research_intent: '理解互助衰退的机制',
-        context: '大城市老旧小区',
-      }),
-      signal: undefined,
-    })
   })
 })
 

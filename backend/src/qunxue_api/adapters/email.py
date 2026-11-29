@@ -52,6 +52,6 @@ class ResendEmailProvider:
                     ),
                 }
             )
-        except Exception as error:
-            logger.exception("Registration verification email delivery failed")
-            raise EmailDeliveryUnavailable from error
+        except Exception:
+            logger.warning("Registration verification email delivery failed")
+            raise EmailDeliveryUnavailable from None

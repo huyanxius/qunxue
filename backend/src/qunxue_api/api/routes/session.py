@@ -17,6 +17,7 @@ from qunxue_api.api.dependencies import (
     CurrentSessionDependency,
     IdentityServiceDependency,
 )
+from qunxue_api.api.request_id import REQUEST_ID_RESPONSE
 from qunxue_api.api.routes.stubs import IdempotencyKey
 from qunxue_api.modules.identity import (
     AuthenticatedSession,
@@ -38,7 +39,21 @@ router = APIRouter(
     operation_id="send_registration_code",
     response_model=RegistrationCodeResponse,
     status_code=status.HTTP_202_ACCEPTED,
-    responses={429: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+    responses={
+        202: {"headers": REQUEST_ID_RESPONSE},
+        422: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE},
+        429: {
+            "model": ErrorResponse,
+            "headers": {
+                **REQUEST_ID_RESPONSE,
+                "Retry-After": {
+                    "description": "Seconds until another request can be attempted.",
+                    "schema": {"type": "integer", "minimum": 0},
+                },
+            },
+        },
+        503: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE},
+    },
 )
 def send_registration_code(
     payload: RegistrationCodeRequest,
@@ -100,7 +115,12 @@ def register_session(
     "/login",
     operation_id="login_session",
     response_model=SessionResponse,
-    responses={401: {"model": ErrorResponse}, 501: {"model": ErrorResponse}},
+    responses={
+        200: {"headers": REQUEST_ID_RESPONSE},
+        401: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE},
+        422: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE},
+        501: {"model": ErrorResponse},
+    },
 )
 def login_session(
     payload: LoginSessionRequest,
@@ -128,7 +148,12 @@ def login_session(
     "/logout",
     operation_id="logout_session",
     response_model=LogoutSessionResponse,
-    responses={401: {"model": ErrorResponse}, 501: {"model": ErrorResponse}},
+    responses={
+        200: {"headers": REQUEST_ID_RESPONSE},
+        401: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE},
+        422: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE},
+        501: {"model": ErrorResponse},
+    },
 )
 def logout_session(
     _idempotency_key: IdempotencyKey,
@@ -157,7 +182,11 @@ def logout_session(
     "",
     operation_id="get_current_session",
     response_model=SessionResponse,
-    responses={401: {"model": ErrorResponse}, 501: {"model": ErrorResponse}},
+    responses={
+        200: {"headers": REQUEST_ID_RESPONSE},
+        401: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE},
+        501: {"model": ErrorResponse},
+    },
 )
 def get_current_session(current: CurrentSessionDependency) -> SessionResponse:
     return _session_response(current)
