@@ -37,6 +37,7 @@ import {
   type ResearchCycleSnapshot,
 } from '../../modules/research-materials'
 import type { AgentConversation } from '../../modules/research-agent'
+import { openPrintPreview } from '../../ui/printDocument'
 import { PageContent, PageShell } from '../ui/PageShell'
 import { M5ResearchDeliveryController } from './M5ResearchDeliveryController'
 import {
@@ -791,19 +792,14 @@ export function ResearchDocumentWorkbench({
         downloadBlob(blob, exported.filename.replace(/\.md$/i, '.docx'))
         return
       }
-      const preview = window.open('', '_blank')
-      if (!preview) throw new Error('浏览器阻止了打印预览窗口。')
-      preview.document.write(buildPrintableDocument({
+      openPrintPreview(buildPrintableDocument({
         title: String(formal.title ?? document.title),
         templateId: templateId as DocumentTemplateId,
         sections,
         citationAudit: citations,
         bibliographyHtml,
         customCss: exported.manifest.formatting.custom_css ?? undefined,
-      }))
-      preview.document.close()
-      preview.focus()
-      preview.print()
+      }), '浏览器阻止了打印预览窗口。')
     } finally {
       setExportState('idle')
     }

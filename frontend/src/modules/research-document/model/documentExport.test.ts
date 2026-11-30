@@ -95,11 +95,12 @@ describe('research document export', () => {
       sections: [{ title: '摘要', markdown: '正文' }],
       bibliographyHtml: '',
       citationAudit: [],
-      customCss: 'body { color: black; }</style><script>globalThis.compromised = true</script>',
+      customCss: 'body { color: black; }</style><p class="css-fixture">Ordinary marker</p>',
     })
 
     const parsed = new DOMParser().parseFromString(html, 'text/html')
-    expect(parsed.querySelector('script')).toBeNull()
+    expect(parsed.querySelector('p.css-fixture')).toBeNull()
+    expect(parsed.querySelector('style')?.textContent).toContain('body { color: black; }')
   })
 
   it('creates a real DOCX package from the same mixed-language content', async () => {

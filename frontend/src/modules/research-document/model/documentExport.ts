@@ -9,12 +9,17 @@ import {
   Paragraph,
   TextRun,
 } from 'docx'
-import { marked } from 'marked'
 
 import asaStyle from '../csl/american-sociological-association.csl?raw'
 import gbStyle from '../csl/china-national-standard-gb-t-7714-2015-author-date.csl?raw'
 import chicagoStyle from '../csl/chicago-author-date.csl?raw'
 import enUsLocale from '../csl/locales-en-US.xml?raw'
+import {
+  escapePrintHtml,
+  PRINT_DOCUMENT_POLICY,
+  renderPrintMarkdown,
+  sanitizePrintMarkup,
+} from '../../../ui/printDocument'
 import zhCnLocale from '../csl/locales-zh-CN.xml?raw'
 
 export type CitationState = 'verified' | 'needs_verification' | 'broken' | 'tombstoned'
@@ -80,33 +85,12 @@ export function formatBibliography(
   const bibliography = processor.makeBibliography()
   if (!bibliography) return ''
   const [parameters, entries] = bibliography
-  return sanitizeCslHtml(`${parameters.bibstart}${entries.join('')}${parameters.bibend}`)
-}
-
-function escapeHtml(value: string) {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
-}
-
-function sanitizeCslHtml(value: string) {
-  return value
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi, '')
-    .replace(/(href\s*=\s*["'])javascript:/gi, '$1')
+  return sanitizePrintMarkup(`${parameters.bibstart}${entries.join('')}${parameters.bibend}`)
 }
 
 function embedCss(value: string) {
   // A persisted template is CSS data, never permission to terminate the preview's style element.
   return value.replace(/<\/style/gi, '<\\/style')
-}
-
-function renderMarkdown(markdown: string) {
-  const withoutRawHtml = markdown.replace(/<(?=\/?[A-Za-z!])/g, '&lt;')
-  return marked.parse(withoutRawHtml, { async: false })
 }
 
 const PRINT_CSS: Record<Exclude<DocumentTemplateId, 'custom'>, string> = {
@@ -136,29 +120,29 @@ export function buildPrintableDocument(
   const profile = input.templateId === 'custom' ? PRINT_CSS['chinese-social-science'] : PRINT_CSS[input.templateId]
   const sections = input.sections.map((section) => `
     <section class="paper-section">
-      <h2>${escapeHtml(section.title)}</h2>
-      ${renderMarkdown(section.markdown)}
+      <h2>${escapePrintHtml(section.title)}</h2>
+      ${renderPrintMarkdown(section.markdown)}
     </section>
   `).join('')
   const warnings = citationWarnings(input.citationAudit)
   const warningHtml = warnings.length ? `
     <aside class="citation-warnings">
       <h2>引用异常</h2>
-      <ul>${warnings.map((citation) => `<li><code>${escapeHtml(citation.sourceId)}</code> · ${escapeHtml(citation.state)}</li>`).join('')}</ul>
+      <ul>${warnings.map((citation) => `<li><code>${escapePrintHtml(citation.sourceId)}</code> · ${escapePrintHtml(citation.state)}</li>`).join('')}</ul>
     </aside>
   ` : ''
 
   return `<!doctype html>
-  <html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(input.title)}</title>
+  <html lang="zh-CN"><head><meta charset="utf-8">${PRINT_DOCUMENT_POLICY}<title>${escapePrintHtml(input.title)}</title>
   <style>${profile}${embedCss(input.customCss ?? '')}
     body { max-width: 180mm; margin: 0 auto; } .bibliography { break-before: page; }
     .citation-warnings { border: 1px solid #8b2c2c; padding: 12pt; color: #6f1d1d; }
     code { overflow-wrap: anywhere; }
   </style></head><body>
-    <header class="title-page"><h1>${escapeHtml(input.title)}</h1></header>
+    <header class="title-page"><h1>${escapePrintHtml(input.title)}</h1></header>
     <main>${sections}</main>
     ${warningHtml}
-    <section class="bibliography"><h2>参考文献</h2>${sanitizeCslHtml(input.bibliographyHtml)}</section>
+    <section class="bibliography"><h2>参考文献</h2>${sanitizePrintMarkup(input.bibliographyHtml)}</section>
   </body></html>`
 }
 
