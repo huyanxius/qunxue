@@ -12,6 +12,7 @@ from qunxue_api.modules.agent_conversation import (
     AgentCitation,
     AgentEvidence,
     AgentInterrupted,
+    AgentPromptManifest,
     AgentResearchEvent,
     AgentRunResult,
     AgentRuntimeIdentity,
@@ -66,6 +67,7 @@ class DisciplinaryAgentApplication:
         memory_tools_factory: Callable[..., object] | None = None,
         shared_references=None,
         teaching: bool = False,
+        initial_prompt_manifest: Callable[[], AgentPromptManifest | None] | None = None,
     ) -> None:
         self._conversations = conversations
         self._runner = runner
@@ -79,6 +81,7 @@ class DisciplinaryAgentApplication:
         self._memory_tools_factory = memory_tools_factory
         self._shared_references = shared_references
         self._teaching = teaching
+        self._initial_prompt_manifest = initial_prompt_manifest
 
     def list_conversations(self, *, user_id: UUID):
         return self._conversations.list_conversations(user_id=user_id)
@@ -524,6 +527,20 @@ class DisciplinaryAgentApplication:
                 str(conversation.turns[-1].turn_id) if conversation.turns else None
             ),
         }
+        # On resume, keep only a validated original marker; never manufacture
+        # one for historical rows or imply a later attempt used the same setup.
+        prompt_manifest = None
+        if existing_run is not None:
+            prompt_manifest = AgentPromptManifest.read(existing_run.request_snapshot)
+        elif self._initial_prompt_manifest is not None:
+            prompt_manifest = self._initial_prompt_manifest()
+
+        def stored_snapshot() -> dict[str, object]:
+            # Keep the existing billing/idempotency payload separate.
+            if prompt_manifest is None:
+                return request_snapshot
+            return prompt_manifest.embed(request_snapshot)
+
         billing_resume = existing_run is not None and existing_run.status in {
             "awaiting_clarification", "awaiting_plan_confirmation", "failed", "interrupted",
         }
@@ -535,7 +552,7 @@ class DisciplinaryAgentApplication:
             provider=runtime_identity.provider,
             model=runtime_identity.model,
             material_attachments=material_attachments,
-            request_snapshot=request_snapshot,
+            request_snapshot=stored_snapshot(),
         )
         self._conversations.commit()
         prior_summary = (
@@ -836,7 +853,7 @@ class DisciplinaryAgentApplication:
                                 user_id=user_id,
                                 run_id=run.run_id,
                                 lease_token=run.lease_token,
-                                request_snapshot=request_snapshot,
+                                request_snapshot=stored_snapshot(),
                                 require_not_cancelled=True,
                             ):
                                 raise AgentInterrupted("Agent execution lease was replaced")

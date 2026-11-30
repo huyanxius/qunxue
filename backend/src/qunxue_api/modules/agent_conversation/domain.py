@@ -1,6 +1,8 @@
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import ClassVar, Literal
 from uuid import UUID, uuid4
 
 from qunxue_api.modules.agent_conversation.research_map import empty_research_map
@@ -138,6 +140,35 @@ class IdempotentTurn:
 class AgentMaterialAttachment:
     material_id: UUID
     parse_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class AgentPromptManifest:
+    """Initial authored configuration only; no history, user data or provider receipt."""
+
+    SCHEMA: ClassVar[str] = "agent-static-prompt-v1"
+    SNAPSHOT_KEY: ClassVar[str] = "_initial_prompt_manifest"
+
+    sha256: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.sha256, str) or re.fullmatch(r"[0-9a-f]{64}", self.sha256) is None:
+            raise ValueError("invalid Agent prompt manifest digest")
+
+    def embed(self, snapshot: dict[str, object]) -> dict[str, object]:
+        return {**snapshot, self.SNAPSHOT_KEY: {"schema": self.SCHEMA, "sha256": self.sha256}}
+
+    @classmethod
+    def read(cls, snapshot: Mapping[str, object]) -> "AgentPromptManifest | None":
+        value = snapshot.get(cls.SNAPSHOT_KEY)
+        if not isinstance(value, dict) or value.keys() != {"schema", "sha256"}:
+            return None
+        if value["schema"] != cls.SCHEMA:
+            return None
+        sha256 = value["sha256"]
+        if not isinstance(sha256, str) or re.fullmatch(r"[0-9a-f]{64}", sha256) is None:
+            return None
+        return cls(sha256)
 
 
 @dataclass(frozen=True, slots=True)
