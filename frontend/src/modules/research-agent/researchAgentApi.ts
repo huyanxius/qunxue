@@ -44,7 +44,8 @@ export function parseAgentEventStream(stream: string): AgentEvent[] {
     const eventName = block.match(/^event:\s*(.+)$/m)?.[1]
     const data = block.match(/^data:\s*(.+)$/m)?.[1]
     if (!eventName || !data) continue
-    const payload = JSON.parse(data) as Record<string, unknown>
+    const payload: unknown = JSON.parse(data)
+    if (!isRecord(payload)) continue
     if (eventName === 'agent_status' && (payload.status === 'thinking' || payload.status === 'answering')) {
       events.push({ type: eventName, status: payload.status })
     } else if (eventName === 'tool_started' && typeof payload.tool === 'string') {
@@ -127,10 +128,12 @@ export function parseAgentEventStream(stream: string): AgentEvent[] {
           ? { runtime_mode: payload.runtime_mode }
           : {}),
       })
-    } else if (eventName === 'turn_completed' && payload.conversation) {
+    } else if (eventName === 'turn_completed' && isRecord(payload.conversation)
+      && typeof payload.conversation.conversation_id === 'string' && payload.conversation.conversation_id
+      && Array.isArray(payload.conversation.turns)) {
       events.push({
         type: eventName,
-        conversation: payload.conversation as AgentConversation,
+        conversation: payload.conversation as unknown as AgentConversation,
         knowledge_release_id: String(payload.knowledge_release_id ?? ''),
       })
     } else if (eventName === 'turn_interrupted') {
@@ -304,7 +307,7 @@ export async function confirmResearchStartProposal(
 
 async function streamAgentTurnOnce(
   payload: AgentTurnRequest & { idempotencyKey: string },
-  onEvent: (event: AgentEvent) => void,
+  deliver: (event: AgentEvent) => boolean,
   signal?: AbortSignal,
 ): Promise<void> {
   const response = await fetch(apiClient.buildUrl({ url: '/api/agent/turns' }), {
@@ -343,29 +346,29 @@ async function streamAgentTurnOnce(
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
-  let terminalEventSeen = false
-  while (true) {
-    const { done, value } = await reader.read()
-    buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
-    const blocks = buffer.split(/\n\n+/)
-    buffer = blocks.pop() ?? ''
-    for (const event of parseAgentEventStream(`${blocks.join('\n\n')}\n\n`)) {
-      if (event.type === 'turn_completed' || event.type === 'turn_interrupted' || event.type === 'turn_failed' || event.type === 'research_waiting') {
-        terminalEventSeen = true
+  let reachedEof = false
+  try {
+    while (!reachedEof) {
+      signal?.throwIfAborted()
+      const { done, value } = await reader.read()
+      reachedEof = done
+      signal?.throwIfAborted()
+      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
+      const blocks = buffer.split(/\n\n+/)
+      buffer = blocks.pop() ?? ''
+      for (const block of blocks) {
+        // The server emits all turn data before the terminal frame. Do not
+        // wait for proxy EOF or interpret bytes that trail a settled turn.
+        if (parseAgentEventStream(block).some(deliver)) return
       }
-      onEvent(event)
     }
-    if (done) break
+    if (buffer.trim() && parseAgentEventStream(buffer).some(deliver)) return
+    throw new Error('Agent 流在完成前中断，请重试。')
+  } finally {
+    // Cancel without waiting on the network and release our reader even on error.
+    if (!reachedEof) void reader.cancel(signal?.reason).catch(() => undefined)
+    reader.releaseLock()
   }
-  if (buffer.trim()) {
-    for (const event of parseAgentEventStream(buffer)) {
-      if (event.type === 'turn_completed' || event.type === 'turn_interrupted' || event.type === 'turn_failed' || event.type === 'research_waiting') {
-        terminalEventSeen = true
-      }
-      onEvent(event)
-    }
-  }
-  if (!terminalEventSeen) throw new Error('Agent 流在完成前中断，请重试。')
 }
 
 export async function streamAgentTurn(
@@ -374,11 +377,19 @@ export async function streamAgentTurn(
   signal?: AbortSignal,
 ): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
+    signal?.throwIfAborted()
+    let terminalSeen = false
     try {
-      await streamAgentTurnOnce(payload, onEvent, signal)
+      await streamAgentTurnOnce(payload, (event) => {
+        signal?.throwIfAborted()
+        terminalSeen = event.type === 'turn_completed' || event.type === 'turn_interrupted'
+          || event.type === 'turn_failed' || event.type === 'research_waiting'
+        onEvent(event)
+        return terminalSeen
+      }, signal)
       return
     } catch (cause: unknown) {
-      if (signal?.aborted || (cause as { name?: string } | null)?.name === 'AbortError') throw cause
+      if (terminalSeen || signal?.aborted || (cause as { name?: string } | null)?.name === 'AbortError') throw cause
       const recoverable = cause instanceof TypeError
         || (cause instanceof Error && cause.message.includes('完成前中断'))
       if (!recoverable || attempt >= 3) throw cause
