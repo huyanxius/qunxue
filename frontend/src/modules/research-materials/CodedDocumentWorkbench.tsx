@@ -1,3 +1,4 @@
+import type { MaterialsSharedUi } from '../../ui'
 import { DocumentWorkspace, DocumentWorkspaceToolbar, DocumentOutline, DocumentSearch, DocumentSourceView, DocumentSourceSegment } from './DocumentWorkspace'
 import {
   ArrowLeftIcon,
@@ -88,6 +89,7 @@ export type MaterialReaderViewProps = {
   readonly workspaceNavigation?: ReactNode
   readonly codingAction?: ReactNode
   readonly workspaceChrome?: boolean
+  readonly sharedUi?: MaterialsSharedUi
   readonly registerSegment: (segmentId: string, element: HTMLElement | null) => void
   readonly onBack: () => void
   readonly onToggleOutline: () => void
@@ -204,6 +206,7 @@ export function CodedDocumentWorkbench({
   memos = [],
   codebook = [],
   workspaceChrome = false,
+  sharedUi,
   agentPanel,
   analysisPanel,
   workspaceNavigation,
@@ -631,6 +634,50 @@ export function CodedDocumentWorkbench({
     window.setTimeout(() => window.print(), 0)
   }
 
+  const chapters = <DocumentOutline headings={headings} selectedId={selectedSegmentId} open={outlineOpen} onSelect={(segment) => { onSelectSegment(segment); if (narrow) onToggleOutline() }} />
+  const codeTree = (
+    <div className="qx-reader__code-tree" role="tree" aria-label="代码系统">
+      <div className="qx-reader__code-tree-head"><span>代码系统</span><button type="button" onClick={() => setActiveCodeIds([])} disabled={!activeCodeIds.length}>清除激活</button></div>
+      {codes.length ? codes.map((code, index) => {
+        const active = activeCodeIds.includes(code.code_id)
+        const selected = selectedCodeId === code.code_id
+        const inferredDepth = Math.max(0, code.label.split(/\s*(?:>|::|\/|›)\s*/).length - 1)
+        const depth = Math.max(codeDepth(code.code_id), inferredDepth)
+        return (
+          <div className={`qx-code-node${active ? ' is-active' : ''}${selected ? ' is-selected' : ''}`} key={code.code_id} role="treeitem" aria-selected={selected} style={{ '--code-depth': depth } as CSSProperties}>
+            <button type="button" className="qx-code-node__activate" aria-label={`${active ? '停用' : '激活'}代码 ${code.label}`} aria-pressed={active} onClick={() => setActiveCodeIds((current) => active ? current.filter((id) => id !== code.code_id) : [...current, code.code_id])}><span className="qx-code-node__swatch" style={{ '--code-color': effectiveCodeColor(code, index) } as CSSProperties} aria-hidden="true" /></button>
+            <button type="button" className="qx-code-node__label" onClick={() => { setSelectedCodeId(code.code_id); setInspectorMode('code') }}><span>{depth ? <CaretRightIcon size={11} aria-hidden="true" /> : null}{code.label}</span><small>{code.annotation_ids.length}</small></button>
+          </div>
+        )
+      }) : <p className="qx-reader__sidebar-empty">完成第一条片段标记后，代码会出现在这里。</p>}
+    </div>
+  )
+  const chaptersLabel = <><ListBulletsIcon size={14} aria-hidden="true" />章节</>
+  const codesLabel = <><TagIcon size={14} aria-hidden="true" />代码<span>{codes.length}</span></>
+  const sidebar = (
+    <aside id="research-materials-outline" className="qx-reader__sidebar" aria-label="材料导航" aria-hidden={!outlineOpen}>
+      {sharedUi ? (
+        <>
+          <sharedUi.TabsList className="qx-reader__sidebar-tabs" aria-label="材料导航视图">
+            <sharedUi.TabsTrigger value="chapters">{chaptersLabel}</sharedUi.TabsTrigger>
+            <sharedUi.TabsTrigger value="codes">{codesLabel}</sharedUi.TabsTrigger>
+          </sharedUi.TabsList>
+          <sharedUi.TabsContent value="chapters" className="qx-reader__sidebar-panel">{chapters}</sharedUi.TabsContent>
+          <sharedUi.TabsContent value="codes" className="qx-reader__sidebar-panel">{codeTree}</sharedUi.TabsContent>
+        </>
+      ) : (
+        <>
+          <div className="qx-reader__sidebar-tabs" role="tablist" aria-label="材料导航视图">
+            <button type="button" role="tab" aria-selected={sidebarTab === 'chapters'} onClick={() => setSidebarTab('chapters')}>{chaptersLabel}</button>
+            <button type="button" role="tab" aria-selected={sidebarTab === 'codes'} onClick={() => setSidebarTab('codes')}>{codesLabel}</button>
+          </div>
+          {sidebarTab === 'chapters' ? chapters : codeTree}
+        </>
+      )}
+      <div className="qx-reader__sidebar-foot"><span>{annotations.length} 条片段标记</span><span>{codes.filter((code) => code.status === 'candidate').length} 条候选</span></div>
+    </aside>
+  )
+
   return (
     <DocumentWorkspace narrow={narrow} workspace={workspaceChrome} zoom={zoom} frameRef={frameRef}>
       <DocumentWorkspaceToolbar workspace={workspaceChrome}>
@@ -692,7 +739,7 @@ export function CodedDocumentWorkbench({
         <span className="qx-reader__coding-hint"><InfoIcon size={14} aria-hidden="true" />拖选正文可建立片段标记</span>
       </div>
 
-      {searchOpen ? <DocumentSearch query={query} count={matchCount} total={totalSegmentCount} onChange={onQueryChange} /> : null}
+      {searchOpen ? <DocumentSearch query={query} count={matchCount} total={totalSegmentCount} onChange={onQueryChange} input={sharedUi?.Input} /> : null}
 
       {codeFilterOpen ? (
         <div className="qx-reader__code-filter" role="group" aria-label="编码筛选">
@@ -705,32 +752,13 @@ export function CodedDocumentWorkbench({
       ) : null}
 
       <div className={`qx-reader__body${outlineOpen ? ' is-outline-open' : ''}${inspectorMode !== 'empty' || panel !== 'evidence' ? ' has-inspector' : ''}`}>
-        <aside id="research-materials-outline" className="qx-reader__sidebar" aria-label="材料导航" aria-hidden={!outlineOpen}>
-          <div className="qx-reader__sidebar-tabs" role="tablist" aria-label="材料导航视图">
-            <button type="button" role="tab" aria-selected={sidebarTab === 'chapters'} onClick={() => setSidebarTab('chapters')}><ListBulletsIcon size={14} aria-hidden="true" />章节</button>
-            <button type="button" role="tab" aria-selected={sidebarTab === 'codes'} onClick={() => setSidebarTab('codes')}><TagIcon size={14} aria-hidden="true" />代码<span>{codes.length}</span></button>
-          </div>
-          {sidebarTab === 'chapters' ? (
-            <DocumentOutline headings={headings} selectedId={selectedSegmentId} open={outlineOpen} onSelect={(segment) => { onSelectSegment(segment); if (narrow) onToggleOutline() }} />
-          ) : (
-            <div className="qx-reader__code-tree" role="tree" aria-label="代码系统">
-              <div className="qx-reader__code-tree-head"><span>代码系统</span><button type="button" onClick={() => setActiveCodeIds([])} disabled={!activeCodeIds.length}>清除激活</button></div>
-              {codes.length ? codes.map((code, index) => {
-                const active = activeCodeIds.includes(code.code_id)
-                const selected = selectedCodeId === code.code_id
-                const inferredDepth = Math.max(0, code.label.split(/\s*(?:>|::|\/|›)\s*/).length - 1)
-                const depth = Math.max(codeDepth(code.code_id), inferredDepth)
-                return (
-                  <div className={`qx-code-node${active ? ' is-active' : ''}${selected ? ' is-selected' : ''}`} key={code.code_id} role="treeitem" aria-selected={selected} style={{ '--code-depth': depth } as CSSProperties}>
-                    <button type="button" className="qx-code-node__activate" aria-label={`${active ? '停用' : '激活'}代码 ${code.label}`} aria-pressed={active} onClick={() => setActiveCodeIds((current) => active ? current.filter((id) => id !== code.code_id) : [...current, code.code_id])}><span className="qx-code-node__swatch" style={{ '--code-color': effectiveCodeColor(code, index) } as CSSProperties} aria-hidden="true" /></button>
-                    <button type="button" className="qx-code-node__label" onClick={() => { setSelectedCodeId(code.code_id); setInspectorMode('code') }}><span>{depth ? <CaretRightIcon size={11} aria-hidden="true" /> : null}{code.label}</span><small>{code.annotation_ids.length}</small></button>
-                  </div>
-                )
-              }) : <p className="qx-reader__sidebar-empty">完成第一条片段标记后，代码会出现在这里。</p>}
-            </div>
-          )}
-          <div className="qx-reader__sidebar-foot"><span>{annotations.length} 条片段标记</span><span>{codes.filter((code) => code.status === 'candidate').length} 条候选</span></div>
-        </aside>
+        {sharedUi ? (
+          <sharedUi.Tabs asChild value={sidebarTab} onValueChange={(value) => {
+            if (value === 'chapters' || value === 'codes') setSidebarTab(value)
+          }}>
+            {sidebar}
+          </sharedUi.Tabs>
+        ) : sidebar}
 
         {narrow && outlineOpen ? <button type="button" className="qx-reader__outline-scrim" aria-label="收起侧栏" onClick={onToggleOutline} /> : null}
 

@@ -1,6 +1,6 @@
 import { BrandLoading } from '../../ui/BrandLoading'
 import { ArrowLeftIcon, ArrowUpRightIcon, FolderSimpleIcon, CheckCircleIcon, FileDocIcon, FilePdfIcon, FileTextIcon, MarkdownLogoIcon, PlusIcon, TrashIcon, VideoCameraIcon, WaveformIcon } from '@phosphor-icons/react'
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 
 import { listMyResearchViaApi, type MyResearchItem } from '../../modules/account'
@@ -25,6 +25,8 @@ import { researchLibraryPreview } from './researchLibraryPreview'
 import { ResearchHubToolbar } from './ResearchHubToolbar'
 import { ResearchMemoryPanel } from './ResearchMemoryPanel'
 import './research-materials-page.css'
+
+const ProjectMaterialDelete = lazy(() => import('./ProjectMaterialDelete'))
 
 type LibraryMaterial = { material: ResearchMaterial; research: MyResearchItem }
 
@@ -52,6 +54,9 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
   const emptyUploadInputRef = useRef<HTMLInputElement>(null)
   const uploadInputRef = useRef<HTMLInputElement>(null)
   const uploadPopoverRef = useRef<HTMLDivElement>(null)
+  const projectHeadingRef = useRef<HTMLHeadingElement>(null)
+  const removedButtonRef = useRef<HTMLButtonElement | null>(null)
+  const removing = useRef(false)
   const [searchParams] = useSearchParams()
   const selectedTaskId = searchParams.get('task_id')
   const selectedMaterialId = searchParams.get('material_id')
@@ -130,6 +135,14 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
   }, [loading, research, materialReload])
 
   useEffect(() => {
+    const button = removedButtonRef.current
+    if (!button || button.isConnected) return
+    // The original trigger can disappear after the mutation resolves.
+    if (document.activeElement === document.body) projectHeadingRef.current?.focus()
+    removedButtonRef.current = null
+  }, [libraryMaterials])
+
+  useEffect(() => {
     if (selectedTaskId) setUploadTaskId(selectedTaskId)
     setUploadOpen(false)
     setUploadNotice(null)
@@ -206,8 +219,11 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
     }
   }
 
-  async function removeMaterial(material: ResearchMaterial) {
-    if (removingMaterialId || !globalThis.confirm(`确定删除“${material.filename}”？删除后，Agent 将不能再检索或引用它。`)) return
+  async function removeMaterial(material: ResearchMaterial, confirmedButton?: HTMLButtonElement | null) {
+    if (removing.current) return
+    if (confirmedButton === undefined && !globalThis.confirm(`确定删除“${material.filename}”？删除后，Agent 将不能再检索或引用它。`)) return
+    removing.current = true
+    removedButtonRef.current = confirmedButton ?? null
     setRemovingMaterialId(material.materialId)
     setMaterialActionError(null)
     try {
@@ -216,6 +232,7 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
     } catch {
       setMaterialActionError('文件删除失败，请重试。')
     } finally {
+      removing.current = false
       setRemovingMaterialId(null)
     }
   }
@@ -286,7 +303,7 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
       <section className={`research-hub${selectedResearch ? ' is-project' : ''}`} aria-label="我的研究">
         {selectedResearch ? <header className="research-hub__project-header">
           <Link className="research-hub__back" to="/research/materials"><ArrowLeftIcon size={16} />我的研究</Link>
-          <div className="research-hub__project-title"><FolderSimpleIcon size={28} /><h1>{researchTitle(selectedResearch)}</h1></div>
+          <div className="research-hub__project-title"><FolderSimpleIcon size={28} /><h1 ref={projectHeadingRef} tabIndex={-1}>{researchTitle(selectedResearch)}</h1></div>
           <p>{previewFiles ? '示例预览' : selectedResearch.stageLabel}<span className="research-hub__project-count">{fileCount(selectedResearch.taskId)}</span>{previewFiles ? <Link className="research-hub__preview-exit" to={`/research/materials?task_id=${encodeURIComponent(selectedResearch.taskId)}`}>退出预览</Link> : null}</p>
         </header> : <header className="research-hub__hero">
           <ResearchLibraryBot />
@@ -345,7 +362,17 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
               {uploadNotice ? <p className="research-hub__notice" role="status">{uploadNotice}</p> : null}
       {!loading && visibleMaterials.length ? <div className="material-files__table-scroll"><table aria-label="研究材料文件列表"><thead><tr><th scope="col">文件名称</th><th scope="col">所属研究</th><th scope="col">最近修改</th><th scope="col">大小</th><th scope="col">状态</th><th scope="col" className="material-files__actions-heading"><span className="research-hub__accessible-title">文件操作</span></th></tr></thead><tbody>{visibleMaterials.map(({ material, research: owner }) => <tr key={material.materialId}>
         <td><Link className="material-files__filename" to={`/research/${encodeURIComponent(material.taskId)}/workspace/materials?material_id=${encodeURIComponent(material.materialId)}`} aria-label={`打开材料 ${material.filename}`} aria-disabled={previewFiles || undefined} onClick={previewFiles ? (event) => event.preventDefault() : undefined}><span className="material-files__file-icon" aria-hidden="true"><MaterialTypeIcon material={material} /></span><span className="material-files__file-copy"><strong>{material.filename}</strong></span><ArrowUpRightIcon className="material-files__open-icon" size={15} aria-hidden="true" /></Link></td>
-        <td title={researchTitle(owner)}>{researchTitle(owner)}</td><td><time dateTime={material.updatedAt}>{new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(material.updatedAt))}</time></td><td>{formatMaterialSize(material.sizeBytes)}</td><td><span className={`material-files__status is-${material.status}`}>{material.status === 'ready' ? <CheckCircleIcon size={14} aria-hidden="true" /> : null}{materialStatusLabel(material.status)}</span></td><td className="material-files__actions"><button type="button" aria-label={`删除文件 ${material.filename}`} title="删除文件" disabled={previewFiles || !!removingMaterialId} onClick={() => void removeMaterial(material)}><TrashIcon size={16} /></button></td>
+        <td title={researchTitle(owner)}>{researchTitle(owner)}</td><td><time dateTime={material.updatedAt}>{new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(material.updatedAt))}</time></td><td>{formatMaterialSize(material.sizeBytes)}</td><td><span className={`material-files__status is-${material.status}`}>{material.status === 'ready' ? <CheckCircleIcon size={14} aria-hidden="true" /> : null}{materialStatusLabel(material.status)}</span></td><td className="material-files__actions">
+          {selectedResearch && !previewFiles ? (
+            <Suspense fallback={null}>
+              <ProjectMaterialDelete filename={material.filename} busy={!!removingMaterialId} fallbackFocus={projectHeadingRef} onConfirm={(button) => { void removeMaterial(material, button) }}>
+                <TrashIcon size={16} aria-hidden="true" />
+              </ProjectMaterialDelete>
+            </Suspense>
+          ) : (
+            <button type="button" aria-label={`删除文件 ${material.filename}`} title="删除文件" disabled={previewFiles || !!removingMaterialId} onClick={() => void removeMaterial(material)}><TrashIcon size={16} /></button>
+          )}
+        </td>
       </tr>)}</tbody></table></div> : null}
       {!loading && !currentLibraryLoading && !failedProjects.length && !visibleMaterials.length ? <div className="material-files__empty" role="region" aria-label={!research.length ? '还没有研究' : '材料列表为空'}><FileTextIcon size={34} aria-hidden="true" /><h2>{query || ownerFilter ? '没有匹配的材料' : '从材料开始研究'}</h2><p>{query || ownerFilter ? '调整搜索词或分类，材料仍保存在所属研究中。' : '导入文档、访谈录音或视频，打开文件即可阅读和编码。'}</p>{!research.length ? <button type="button" className="qx-button" disabled={emptyUploading} onClick={() => emptyUploadInputRef.current?.click()}>{emptyUploading ? '正在导入…' : '导入研究材料'}</button> : null}</div> : null}
             </div>

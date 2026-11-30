@@ -16,6 +16,7 @@
     "typecheck": "tsc -b --pretty false"
   },
   "dependencies": {
+    "@huyanxius/ui": "git+https://github.com/huyanxius/ui.git#28da84078c3dfa6b6c2ba99cb0e9367f8a8b677e",
     "@paper-design/shaders-react": "^0.0.78",
     "@phosphor-icons/react": "^2.1.10",
     "@tanstack/react-query": "^5.101.4",

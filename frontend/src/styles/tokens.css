@@ -1,5 +1,6 @@
 /*
- * 语义令牌层。新代码只引用 `--qx-*`；文件末尾那组短名是给尚未迁移的老模块的别名。
+ * 语义令牌层。共享控件的值从群学主题单向引用；纸面和未迁移模块的专属样式保留。
+ * 新产品代码引用 `--qx-*`；文件末尾的短名继续为旧模块提供别名。
  *
  * 结构照搬 Windup 那套（frontend/src/index.css 的 @theme），色相仍是我们自己的中性灰。
  * 搬的是三件它做对、我们原先没做的事：
@@ -19,11 +20,11 @@
   /* 浏览器在首帧及系统外观变化时直接选择颜色，原生控件也使用同一主题。 */
   color-scheme: light dark;
   /* ---- 表面：从最底的画布到浮起的纸面 ---- */
-  --qx-color-canvas: light-dark(#f5f5f5, #1c1e1d);
-  --qx-color-surface: light-dark(#ffffff, #242625);
-  --qx-color-surface-raised: light-dark(#ffffff, #2b2d2c);
-  --qx-color-surface-muted: light-dark(#f7f7f7, #202221);
-  --qx-color-surface-strong: light-dark(#ededed, #303331);
+  --qx-color-canvas: var(--ui-color-canvas);
+  --qx-color-surface: var(--ui-color-surface);
+  --qx-color-surface-raised: var(--ui-qunxue-color-surface-raised);
+  --qx-color-surface-muted: var(--ui-color-surface-muted);
+  --qx-color-surface-strong: var(--ui-color-surface-strong);
 
   /* 纸面配色：暖白底配低饱和沙色与灰绿，避免与中性工作台底色混用。 */
   --qx-paper-surface: light-dark(#f8f7f2, #242625);
@@ -34,34 +35,34 @@
   --qx-paper-muted: light-dark(#74736b, #a4aaa2);
 
   /* ---- 墨色：ink 是标题与强调，ink-soft 是正文，muted 是元信息，faint 是几乎不看的定位符 ---- */
-  --qx-color-ink: light-dark(#111111, #e6e7e3);
-  --qx-color-ink-soft: light-dark(#303030, #c9ccc6);
-  --qx-color-muted: light-dark(#6c6c6c, #a4aaa2);
-  --qx-color-faint: light-dark(#969696, #92998f);
+  --qx-color-ink: var(--ui-color-ink);
+  --qx-color-ink-soft: var(--ui-color-ink-soft);
+  --qx-color-muted: var(--ui-color-muted);
+  --qx-color-faint: var(--ui-color-faint);
 
-  --qx-color-rule: light-dark(#e3e3e3, #383d38);
-  --qx-color-rule-strong: light-dark(#cccccc, #50574f);
+  --qx-color-rule: var(--ui-color-rule);
+  --qx-color-rule-strong: var(--ui-color-rule-strong);
 
   /* ---- 强调色就是墨黑：层级靠字号、留白和分隔线拉开，不靠彩色。on-accent 是压在强调色上的字。 ---- */
-  --qx-color-accent: light-dark(#111111, #e0e4db);
-  --qx-color-accent-hover: light-dark(#303030, #c9d0c4);
-  --qx-color-accent-soft: light-dark(#ececec, #303630);
-  --qx-color-accent-muted: light-dark(#f4f4f4, #262b26);
-  --qx-color-on-accent: light-dark(#ffffff, #20241f);
+  --qx-color-accent: var(--ui-color-accent);
+  --qx-color-accent-hover: var(--ui-color-accent-hover);
+  --qx-color-accent-soft: var(--ui-color-accent-soft);
+  --qx-color-accent-muted: var(--ui-qunxue-color-accent-muted);
+  --qx-color-on-accent: var(--ui-color-on-accent);
 
   /*
    * 状态色只有 danger 是彩的——它必须在余光里就拦住人。notice 是"读一下就好"的提示，
    * 走中性灰加一道左线；给它一个语义位，组件才不会各自发明一种棕黄。
    */
-  --qx-color-danger: light-dark(#98434b, #e2a3a6);
-  --qx-color-danger-line: light-dark(#d8b3b7, #704b4f);
-  --qx-color-danger-soft: light-dark(#f8edef, #382729);
-  --qx-color-notice: light-dark(#303030, #c9ccc6);
-  --qx-color-notice-line: light-dark(#b8b8b8, #50574f);
-  --qx-color-notice-soft: light-dark(#f2f2f2, #2a2e29);
+  --qx-color-danger: var(--ui-color-danger);
+  --qx-color-danger-line: var(--ui-color-danger-line);
+  --qx-color-danger-soft: var(--ui-color-danger-soft);
+  --qx-color-notice: var(--ui-qunxue-color-notice);
+  --qx-color-notice-line: var(--ui-color-notice-line);
+  --qx-color-notice-soft: var(--ui-qunxue-color-notice-soft);
 
-  --qx-font-ui: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --qx-font-reading: "Songti SC", "Noto Serif CJK SC", Georgia, serif;
+  --qx-font-ui: var(--ui-font-sans);
+  --qx-font-reading: var(--ui-qunxue-font-reading);
 
   /* 宋体用于页面题目与阅读内容；用户名、头像、字段、导航、按钮继续用 UI 字体。 */
 
@@ -78,8 +79,8 @@
   --qx-text-workspace-title: 1.625rem;
   --qx-text-workspace-title--line-height: 1.4;
   --qx-text-workspace-title--font-weight: 550;
-  --qx-text-control: 0.8125rem;
-  --qx-text-control--line-height: 1.5;
+  --qx-text-control: var(--ui-qunxue-text-control);
+  --qx-text-control--line-height: var(--ui-qunxue-text-control--line-height);
 
   /* 对象标题：一份材料、一条抽屉的名字。 */
   --qx-text-title: 1.125rem;
@@ -93,12 +94,12 @@
   --qx-text-heading--font-weight: 600;
 
   /* 原文阅读：只给宋体正文用，行高比界面正文更松。 */
-  --qx-text-reading: 1rem;
-  --qx-text-reading--line-height: 1.9;
+  --qx-text-reading: var(--ui-qunxue-text-reading);
+  --qx-text-reading--line-height: var(--ui-qunxue-text-reading--line-height);
 
   /* 界面正文：按钮、输入框、列表主行。 */
-  --qx-text-body: 0.9375rem;
-  --qx-text-body--line-height: 1.6;
+  --qx-text-body: var(--ui-qunxue-text-body);
+  --qx-text-body--line-height: var(--ui-qunxue-text-body--line-height);
 
   /* 元信息：文件大小、时间、状态这类跟着主行走的次要信息。 */
   --qx-text-meta: 0.75rem;
@@ -126,12 +127,12 @@
    * 常规圆角三档：紧凑元素、交互控件、内容表面；完整任务浮层用 feature，胶囊用 pill。
    * 三档之外不要临时插值——一插就没人知道该用哪个了。
    */
-  --qx-radius-compact: 8px;
-  --qx-radius-control: 12px;
-  --qx-radius-surface: 16px;
+  --qx-radius-compact: var(--ui-radius-label);
+  --qx-radius-control: var(--ui-radius-control);
+  --qx-radius-surface: var(--ui-radius-card);
   /* 完整任务浮层沿用 theme.css 已有的 24px 特征容器，不与普通卡片混用。 */
-  --qx-radius-feature: 24px;
-  --qx-radius-pill: 999px;
+  --qx-radius-feature: var(--ui-radius-dialog);
+  --qx-radius-pill: var(--ui-radius-pill);
 
   --qx-control-height: 36px;
   --qx-action-height: 42px;
@@ -144,8 +145,8 @@
   --qx-outline-width-collapsed: 44px;
 
   /* ---- 阴影按角色分：卡片浮一点，面板和抽屉浮多一点，菜单短促，拖拽物最高 ---- */
-  --qx-shadow-card: 0 18px 45px rgb(17 17 17 / 8%);
-  --qx-shadow-panel: 0 22px 60px rgb(17 17 17 / 10%);
+  --qx-shadow-card: var(--ui-shadow-card);
+  --qx-shadow-panel: var(--ui-shadow-cover);
   --qx-shadow-menu: 0 8px 24px rgb(17 17 17 / 9%);
   --qx-shadow-float: 0 16px 40px rgb(17 17 17 / 18%);
 

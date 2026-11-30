@@ -10,6 +10,7 @@ import {
 } from '@phosphor-icons/react'
 import { useQuery } from '@tanstack/react-query'
 import {
+  lazy,
   useCallback,
   useEffect,
   useRef,
@@ -39,6 +40,8 @@ import {
   type ResearchWorkspaceTool,
 } from './researchProjectWorkspaceModel'
 import './research-project-workspace.css'
+
+const SharedMaterialsPilot = lazy(() => import('./SharedMaterialsPilot'))
 
 const MIN_AGENT_WIDTH = 320
 const MAX_AGENT_WIDTH = 680
@@ -271,6 +274,7 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
       : null,
   }
 
+  const MaterialsPanel = tool === 'materials' ? SharedMaterialsPilot : ResearchMaterialsPanel
   const codingWorkspace = (tool === 'materials' || tool === 'analysis') && Boolean(position.materialId)
   const agentPanel = <ResearchAgentConversationPage
     embedded
@@ -289,7 +293,7 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
     composerAriaLabel="和 Agent 讨论当前研究材料与编码"
   />
   if (codingWorkspace) return <PageShell immersive wide><section className="coding-workspace" aria-label="研究编码工作区">
-    <ResearchMaterialsPanel
+    <MaterialsPanel
       key={`${taskId}:coding`}
       taskId={taskId}
       presentation="workspace"
@@ -308,7 +312,7 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
   </section></PageShell>
 
   const center = tool === 'materials'
-    ? <ResearchMaterialsPanel taskId={taskId} presentation="workspace" onWorkspaceLocationChange={updateMaterialLocation} />
+    ? <MaterialsPanel taskId={taskId} presentation="workspace" onWorkspaceLocationChange={updateMaterialLocation} />
     : tool === 'analysis'
       ? <ResearchAnalysisPanel taskId={taskId} refreshKey={centerRefreshKey} />
       : tool === 'method'

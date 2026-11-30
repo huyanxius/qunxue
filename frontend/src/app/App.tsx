@@ -12,7 +12,7 @@ import {
   useParams,
   useSearchParams,
 } from 'react-router'
-import { useCallback, useState, type ReactNode } from 'react'
+import { lazy, useCallback, useState, type ReactNode } from 'react'
 
 import {
   AccountSettingsPage,
@@ -42,7 +42,6 @@ import { ResearchTaskNavigationRoute } from './ResearchTaskNavigationRoute'
 import { ResearchAgentPage } from './agent/ResearchAgentPage'
 import { NewResearchWorkspacePage } from './agent/NewResearchWorkspacePage'
 import { ExistingResearchEntryPage } from './research/ExistingResearchEntryPage'
-import { ResearchMaterialsPage } from './research/ResearchMaterialsPage'
 import { ResearchToolsPage } from './research-tools/ResearchToolsPage'
 import { ResearchProjectWorkspacePage } from './research-workspace/ResearchProjectWorkspacePage'
 import { legacyResearchWorkspaceDestination } from './research-workspace/researchProjectWorkspaceModel'
@@ -54,6 +53,9 @@ import { BrandLoading } from '../ui/BrandLoading'
 import { ErrorState } from './ui/States'
 import { RouteMotionSurface } from './route-motion'
 import { SettingsModal } from './ui/SettingsModal'
+
+// Materials and its UI pilot stay behind the route instead of growing the startup bundle.
+const ResearchMaterialsPage = lazy(() => import('./research/ResearchMaterialsPage').then(({ ResearchMaterialsPage }) => ({ default: ResearchMaterialsPage })))
 
 export type SessionState =
   | { status: 'loading' }

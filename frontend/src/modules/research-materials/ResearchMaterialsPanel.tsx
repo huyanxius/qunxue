@@ -1,3 +1,4 @@
+import type { MaterialsSharedUi } from '../../ui'
 import { ArchiveBoxIcon, CheckCircleIcon, WarningCircleIcon, XIcon } from '@phosphor-icons/react'
 import { useEffect, useRef, useState, type ReactNode, type ChangeEvent } from 'react'
 
@@ -56,6 +57,7 @@ type ResearchMaterialsPanelProps = {
   readonly taskId: string
   readonly onClose?: () => void
   readonly presentation?: 'dialog' | 'workspace'
+  readonly sharedUi?: MaterialsSharedUi
   readonly onMaterialDeleted?: (materialId: string) => void
   readonly initialMaterialId?: string | null
   readonly initialSegmentId?: string | null
@@ -83,6 +85,7 @@ export function ResearchMaterialsPanel({
   refreshKey = 0,
   onClose,
   presentation = 'dialog',
+  sharedUi,
   onMaterialDeleted,
   initialMaterialId = null,
   initialSegmentId = null,
@@ -718,6 +721,7 @@ export function ResearchMaterialsPanel({
           memos={analysisMemos}
           codebook={analysisCodebook}
           workspaceChrome={workspacePresentation}
+          sharedUi={sharedUi}
           registerSegment={(segmentId, element) => {
             if (element) segmentRefs.current.set(segmentId, element)
             else segmentRefs.current.delete(segmentId)

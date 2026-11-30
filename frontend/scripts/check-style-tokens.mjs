@@ -8,7 +8,11 @@ import baseline from './frontend-check-baseline.json' with { type: 'json' }
 const scriptPath = fileURLToPath(import.meta.url)
 const sourceRoot = fileURLToPath(new URL('../src/', import.meta.url))
 const workbench = resolve(sourceRoot, 'app/research-workspace/research-document-workbench.css')
-const tailwindTheme = fileURLToPath(import.meta.resolve('tailwindcss/theme.css'))
+const externalDefinitions = [
+  'tailwindcss/theme.css',
+  '@huyanxius/ui/tokens.css',
+  '@huyanxius/ui/themes/qunxue.css',
+].map((specifier) => fileURLToPath(import.meta.resolve(specifier)))
 
 // The legacy literal checks apply to the migrated workbench stylesheet.
 const structuralChecks = [
@@ -58,7 +62,7 @@ function missingVariables(value, defined) {
 
 export function findStyleViolations(
   files = globSync('**/*.css', { cwd: sourceRoot }).sort().map((file) => resolve(sourceRoot, file)),
-  { structuralFiles = [workbench], definitionFiles = [tailwindTheme], relativeTo = sourceRoot } = {},
+  { structuralFiles = [workbench], definitionFiles = externalDefinitions, relativeTo = sourceRoot } = {},
 ) {
   const roots = files.map(parseFile)
   const defined = definedProperties([...roots, ...definitionFiles.map(parseFile)])

@@ -166,7 +166,8 @@ describe('MediaTranscriptWorkspace', () => {
     const target = await screen.findByRole('button', { name: /00:04.100.*受访者/ })
     const player = screen.getByLabelText('原始媒体') as HTMLMediaElement
     expect(target).toHaveAttribute('aria-current', 'location')
-    expect(player.currentTime).toBe(4.1)
+    // The citation renders before the playback-seek effect necessarily runs.
+    await waitFor(() => expect(player.currentTime).toBe(4.1))
   })
 
   it('saves speaker and text corrections as a new version', async () => {
