@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy import String, and_, column, delete, or_, select, update, values
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -21,6 +21,8 @@ from qunxue_api.adapters.sqlite.research_material_model import (
     ResearchMaterialRow,
 )
 from qunxue_api.modules.research_materials import (
+    MaterialAnchorKey,
+    MaterialAnchorSource,
     MaterialBlock,
     MaterialDeleted,
     MaterialFormat,
@@ -34,6 +36,9 @@ from qunxue_api.modules.research_materials import (
     MaterialVersionConflict,
     ResearchMaterial,
 )
+
+# Keep three bound parameters per tuple plus owner, task, and ready status below 999.
+_ANALYSIS_ANCHOR_BATCH_SIZE = 200
 
 
 def _utc(value: datetime) -> datetime:
@@ -313,6 +318,68 @@ class SqliteResearchMaterialRepository:
             )
         )
         return self._to_block(row)
+
+    def read_analysis_anchor_sources(
+        self,
+        anchors: tuple[MaterialAnchorKey, ...],
+        *,
+        user_id: UUID,
+        task_id: UUID,
+    ) -> dict[MaterialAnchorKey, MaterialAnchorSource]:
+        keys = tuple(dict.fromkeys(anchors))
+        result: dict[MaterialAnchorKey, MaterialAnchorSource] = {}
+        for offset in range(0, len(keys), _ANALYSIS_ANCHOR_BATCH_SIZE):
+            batch = keys[offset : offset + _ANALYSIS_ANCHOR_BATCH_SIZE]
+            requested = (
+                values(
+                    column("material_id", String),
+                    column("parse_id", String),
+                    column("segment_id", String),
+                )
+                .data(
+                    [
+                        (str(material_id), str(parse_id), segment_id)
+                        for material_id, parse_id, segment_id in batch
+                    ]
+                )
+                .cte("requested_analysis_anchors")
+            )
+            # Resolve origin status and the exact stored block in the same read.
+            rows = self._session.execute(
+                select(
+                    requested.c.material_id,
+                    requested.c.parse_id,
+                    requested.c.segment_id,
+                    ResearchMaterialRow.status,
+                    ResearchMaterialBlockRow.content_hash,
+                    ResearchMaterialBlockRow.text,
+                )
+                .select_from(requested)
+                .outerjoin(
+                    ResearchMaterialRow,
+                    and_(
+                        ResearchMaterialRow.material_id == requested.c.material_id,
+                        ResearchMaterialRow.user_id == str(user_id),
+                        ResearchMaterialRow.task_id == str(task_id),
+                    ),
+                )
+                .outerjoin(
+                    ResearchMaterialBlockRow,
+                    and_(
+                        ResearchMaterialRow.status == MaterialStatus.READY.value,
+                        ResearchMaterialBlockRow.material_id == ResearchMaterialRow.material_id,
+                        ResearchMaterialBlockRow.parse_id == requested.c.parse_id,
+                        ResearchMaterialBlockRow.segment_id == requested.c.segment_id,
+                    ),
+                )
+            )
+            for material_id, parse_id, segment_id, status, content_hash, text in rows:
+                result[(UUID(material_id), UUID(parse_id), segment_id)] = MaterialAnchorSource(
+                    material_status=MaterialStatus(status) if status is not None else None,
+                    segment_content_hash=content_hash,
+                    segment_text=text,
+                )
+        return result
 
     def begin_reparse(
         self,

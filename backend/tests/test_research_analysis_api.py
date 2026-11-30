@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from qunxue_api.adapters.sqlite.professional_material_repository import (
     SqliteProfessionalMaterialRepository,
@@ -99,6 +100,36 @@ def _annotation(
     )
     assert response.status_code == 201, response.text
     return response.json()
+
+
+
+def test_analysis_snapshot_reads_repeated_anchor_once_and_preserves_rows(
+    plain_client: TestClient,
+) -> None:
+    _authenticate(plain_client)
+    task = _task(plain_client)
+    material, segment = _material(plain_client, task)
+    expected = [
+        _annotation(plain_client, task, material, segment, case_label=f"合成家庭 {i}")
+        for i in range(3)
+    ]
+    bind_counts = []
+
+    def count_anchor_read(_conn, _cursor, statement, parameters, _context, _many):
+        if statement.lstrip().startswith("WITH requested_analysis_anchors"):
+            bind_counts.append(len(parameters))
+
+    engine = plain_client.app.state.database.engine
+    event.listen(engine, "before_cursor_execute", count_anchor_read)
+    try:
+        response = plain_client.get(f"/api/research-tasks/{task}/analysis")
+    finally:
+        event.remove(engine, "before_cursor_execute", count_anchor_read)
+    assert response.status_code == 200
+    assert bind_counts == [6]
+    assert response.json()["annotations"] == sorted(
+        expected, key=lambda item: (item["created_at"], item["annotation_id"])
+    )
 
 
 def test_manual_only_annotation_quote_stays_out_of_model_context(client: TestClient) -> None:

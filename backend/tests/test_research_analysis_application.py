@@ -17,6 +17,7 @@ from qunxue_api.modules.research_analysis import (
     ResearchAnalysisService,
 )
 from qunxue_api.modules.research_materials import (
+    MaterialAnchorSource,
     MaterialBlock,
     MaterialKind,
     MaterialLocator,
@@ -83,6 +84,24 @@ class _MaterialSet:
             (item.material_id, item.parse_id, item.segment_id): item for item in blocks
         }
         self.deleted: set = set()
+
+    def read_analysis_anchor_sources(self, anchors, *, user_id, task_id):
+        result = {}
+        for material_id, parse_id, segment_id in anchors:
+            material = self.get(material_id, user_id=user_id, task_id=task_id, include_deleted=True)
+            block = (
+                self.get_segment(
+                    material_id, parse_id, segment_id, user_id=user_id, task_id=task_id
+                )
+                if material and material.status is MaterialStatus.READY
+                else None
+            )
+            result[(material_id, parse_id, segment_id)] = MaterialAnchorSource(
+                material_status=material.status if material else None,
+                segment_content_hash=block.content_hash if block else None,
+                segment_text=block.text if block else None,
+            )
+        return result
 
     def is_external_model_processable(self, material_id, *, user_id, task_id):
         return self.get(material_id, user_id=user_id, task_id=task_id) is not None
