@@ -68,12 +68,14 @@ ALLOWED_CROSS_MODULE_SYMBOLS = {
 }
 ALLOWED_TOP_LEVEL_DEPENDENCIES = {
     "account_extension": {"adapters", "api", "modules"},
+    "app_resources": {"adapters", "modules"},
     "modules": {"modules"},
     "application": {"application", "modules"},
     "api": {"api", "application", "modules", "settings"},
     "adapters": {"adapters", "modules"},
     "bootstrap": {
         "account_extension",
+        "app_resources",
         "adapters",
         "api",
         "application",
