@@ -1,6 +1,11 @@
-import { marked } from 'marked'
-
 import brandMarkSvg from '../../assets/qunxue-brand-mark.svg?raw'
+import {
+  escapePrintHtml,
+  openPrintPreview,
+  PRINT_DOCUMENT_POLICY,
+  printLinkHref,
+  renderPrintMarkdown,
+} from '../../ui/printDocument'
 import {
   referenceGroupTitles,
   type ResearchReferenceGroup,
@@ -116,21 +121,6 @@ const PRINT_CSS = `
   .note { margin-bottom: 10pt; color: #6b665c; font-size: 10.5pt; text-indent: 0; }
 `
 
-function escapeHtml(value: string) {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
-}
-
-function renderMarkdown(markdown: string) {
-  // 回答是模型生成的文本，任何看着像标签的东西都当字面量渲染，不进 DOM 当 HTML 执行。
-  const withoutRawHtml = markdown.replace(/<(?=\/?[A-Za-z!])/g, '&lt;')
-  return marked.parse(withoutRawHtml, { async: false })
-}
-
 function referencesHtml(report: ResearchReport) {
   if (!report.references.length) return ''
   const groups: ResearchReferenceGroup[] = ['knowledge', 'web', 'material']
@@ -138,13 +128,15 @@ function referencesHtml(report: ResearchReport) {
     const entries = report.references.filter((reference) => reference.group === group)
     if (!entries.length) return []
     const items = entries.map((reference) => {
-      const locator = reference.detail ? ` <span class="locator">· ${escapeHtml(reference.detail)}</span>` : ''
+      const locator = reference.detail ? ` <span class="locator">· ${escapePrintHtml(reference.detail)}</span>` : ''
+      const href = reference.url ? printLinkHref(reference.url) : null
       const url = reference.url
-        ? ` <a class="url" href="${escapeHtml(reference.url)}">${escapeHtml(reference.url)}</a>`
+        ? href === null ? ` <span class="url">${escapePrintHtml(reference.url)}</span>`
+          : ` <a class="url" href="${escapePrintHtml(href)}">${escapePrintHtml(reference.url)}</a>`
         : ''
-      return `<li>[${reference.index}] ${escapeHtml(reference.title)}${locator}${url}</li>`
+      return `<li>[${reference.index}] ${escapePrintHtml(reference.title)}${locator}${url}</li>`
     }).join('')
-    return [`<h3>${escapeHtml(referenceGroupTitles[group])}</h3><ol>${items}</ol>`]
+    return [`<h3>${escapePrintHtml(referenceGroupTitles[group])}</h3><ol>${items}</ol>`]
   }).join('')
   return `<section class="references">
     <h2>引用资料</h2>
@@ -156,22 +148,22 @@ function referencesHtml(report: ResearchReport) {
 export function buildResearchReportHtml(report: ResearchReport) {
   const sections = report.sections.map((section, index) => {
     const label = report.sections.length > 1
-      ? `${index + 1}　${escapeHtml(section.question)}`
-      : escapeHtml(section.question)
-    return `<section><h2>${label}</h2>${renderMarkdown(section.answer)}</section>`
+      ? `${index + 1}　${escapePrintHtml(section.question)}`
+      : escapePrintHtml(section.question)
+    return `<section><h2>${label}</h2>${renderPrintMarkdown(section.answer)}</section>`
   }).join('')
   return `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(report.title)}</title>
+<html lang="zh-CN"><head><meta charset="utf-8">${PRINT_DOCUMENT_POLICY}<title>${escapePrintHtml(report.title)}</title>
 <style>${PRINT_CSS}</style></head><body>
   <header class="letterhead">${brandMarkSvg}<b>群学致知</b></header>
   <div class="masthead">
-    <h1>${escapeHtml(report.title)}</h1>
-    <p class="subtitle">${escapeHtml(report.subtitle)}</p>
-    <p class="meta">${report.meta.map(escapeHtml).join('　·　')}</p>
+    <h1>${escapePrintHtml(report.title)}</h1>
+    <p class="subtitle">${escapePrintHtml(report.subtitle)}</p>
+    <p class="meta">${report.meta.map(escapePrintHtml).join('　·　')}</p>
   </div>
   <main>${sections}</main>
   ${referencesHtml(report)}
-  <p class="ai-notice">${escapeHtml(report.notice)}</p>
+  <p class="ai-notice">${escapePrintHtml(report.notice)}</p>
 </body></html>`
 }
 
@@ -180,13 +172,5 @@ export function buildResearchReportHtml(report: ResearchReport) {
  * 字体，打印管线用系统字体，排版和字形都更好，代价是最后一步落在系统的打印面板里。
  */
 export function openResearchReportPrintWindow(report: ResearchReport) {
-  const preview = window.open('', '_blank')
-  if (!preview) throw new Error('浏览器阻止了导出窗口，请允许弹出窗口后重试。')
-  preview.document.write(buildResearchReportHtml(report))
-  preview.document.close()
-  preview.focus()
-  const start = () => preview.print()
-  if (preview.document.readyState === 'complete') start()
-  else preview.addEventListener('load', start, { once: true })
-  return preview
+  return openPrintPreview(buildResearchReportHtml(report), '浏览器阻止了导出窗口，请允许弹出窗口后重试。')
 }
