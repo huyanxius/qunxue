@@ -37,6 +37,7 @@ from qunxue_api.api.dependencies import (
     CurrentSessionDependency,
     ResearchMaterialApplicationDependency,
 )
+from qunxue_api.api.request_id import REQUEST_ID_RESPONSE
 from qunxue_api.api.routes.research_materials import _material_response
 from qunxue_api.api.routes.research_tasks import _match_status, _navigation_response
 from qunxue_api.api.routes.stubs import IdempotencyKey
@@ -154,10 +155,37 @@ def list_agent_materials(
     )
 
 
+CONVERSATION_CORRELATED_OPERATIONS = frozenset({
+    "list_agent_conversations",
+    "get_agent_conversation",
+    "update_agent_conversation",
+    "delete_agent_conversation",
+})
+
+
+def _conversation_responses(success_status: int) -> dict[int, dict]:
+    return {
+        success_status: {"headers": REQUEST_ID_RESPONSE},
+        401: {
+            "model": ErrorResponse,
+            "headers": {
+                **REQUEST_ID_RESPONSE,
+                "Set-Cookie": {
+                    "description": "Clears the HttpOnly session cookie.",
+                    "schema": {"type": "string"},
+                },
+            },
+        },
+        404: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE},
+        422: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE},
+    }
+
+
 @router.get(
     "/conversations",
     response_model=AgentConversationListResponse,
     operation_id="list_agent_conversations",
+    responses=_conversation_responses(200),
 )
 def list_agent_conversations(
     request: Request, current: CurrentSessionDependency
@@ -172,6 +200,7 @@ def list_agent_conversations(
     "/conversations/{conversation_id}",
     response_model=AgentConversationResponse,
     operation_id="get_agent_conversation",
+    responses=_conversation_responses(200),
 )
 def get_agent_conversation(
     conversation_id: UUID,
@@ -196,6 +225,7 @@ def get_agent_conversation(
     "/conversations/{conversation_id}",
     response_model=AgentConversationSummaryResponse,
     operation_id="update_agent_conversation",
+    responses=_conversation_responses(200),
 )
 def update_agent_conversation(
     conversation_id: UUID,
@@ -251,6 +281,7 @@ def edit_agent_canvas_node(
     "/conversations/{conversation_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     operation_id="delete_agent_conversation",
+    responses=_conversation_responses(204),
 )
 def delete_agent_conversation(
     conversation_id: UUID,
