@@ -263,6 +263,7 @@ def delete_agent_conversation(
             user_id=current.user.user_id,
             conversation_id=conversation_id,
         )
+    request.app.state.memory_overview.invalidate_user(current.user.user_id)
 
 
 @router.get(
