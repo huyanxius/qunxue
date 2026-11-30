@@ -20,7 +20,15 @@ function document(value: SharedDocumentResponse): SharedDocument {
       relations: (value.knowledge.relations ?? []).map((relation) => ({ source: relation.source, target: relation.target, label: relation.label, segmentIds: relation.segment_ids })),
     } : null, knowledgeError: value.knowledge_error ?? null,
     indexError: value.index_error ?? null,
-    errorMessage: value.error_message ?? null, warnings: value.warnings ?? [], createdAt: value.created_at }
+    errorMessage: value.error_message ?? null, warnings: value.warnings ?? [], createdAt: value.created_at,
+    provenance: value.provenance ? {
+      uploadedByUserId: value.provenance.uploaded_by_user_id,
+      knowledgeBaseId: value.provenance.knowledge_base_id,
+      documentId: value.provenance.document_id,
+      parseId: value.provenance.parse_id,
+      contentHash: value.provenance.content_hash,
+      uploadedAt: value.provenance.uploaded_at,
+    } : null }
 }
 function course(value: SharedKnowledgeResponse): SharedCourse {
   return { id: value.id, name: value.name ?? null, description: value.description ?? null,
