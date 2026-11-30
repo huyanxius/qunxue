@@ -618,6 +618,7 @@ class SqliteAccountRepository:
             select(PersonalDataExportRow).where(
                 PersonalDataExportRow.export_id == str(export_id),
                 PersonalDataExportRow.user_id == str(user_id),
+                PersonalDataExportRow.expires_at > datetime.now(UTC),
             )
         )
         return self._export(row) if row is not None else None
@@ -639,6 +640,23 @@ class SqliteAccountRepository:
         if _as_utc(row.expires_at) <= datetime.now(UTC):
             return None
         return dict(row.payload)
+
+    def delete_expired_exports(self, *, now: datetime, limit: int = 100) -> int:
+        """Bounded retention cleanup; commit belongs to the enclosing DB scope."""
+        if not 1 <= limit <= 100:
+            raise ValueError("export cleanup limit must be between 1 and 100")
+        expired = (
+            select(PersonalDataExportRow.export_id)
+            .where(PersonalDataExportRow.expires_at <= now)
+            .order_by(PersonalDataExportRow.expires_at, PersonalDataExportRow.export_id)
+            .limit(limit)
+        )
+        result = self._db.execute(
+            delete(PersonalDataExportRow)
+            .where(PersonalDataExportRow.export_id.in_(expired))
+            .execution_options(synchronize_session=False)
+        )
+        return result.rowcount
 
     def deactivate_account(
         self,
