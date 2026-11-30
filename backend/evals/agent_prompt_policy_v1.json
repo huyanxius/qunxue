@@ -1,0 +1,343 @@
+{
+  "id": "qunxue-agent-prompt-policy-synthetic-v1",
+  "r47a_base_tree": "03bd1a1b2d6cb2ab08dbfe068860755ad70de779",
+  "reference_manifest": {
+    "standard": "b7b03e8b0adfd24837f67ee7571b9af7c37b050ad34b5f97cae7451361483ecb",
+    "classroom": "9a5770a2896289e7a88d8f68a9b4c7ad6a2bafed7e5b2770804fbeb4c47cf783"
+  },
+  "cases": [
+    {
+      "id": "cal-greeting",
+      "group": "greeting-router",
+      "split": "calibration",
+      "prompt": "你好",
+      "action": "reply",
+      "role": "standard",
+      "profile": "closed",
+      "visible": [
+        "search_knowledge"
+      ],
+      "hidden": [
+        "search_web",
+        "read_web_page",
+        "search_research_materials",
+        "read_research_material_context",
+        "get_research_analysis",
+        "update_research_map",
+        "propose_coding_plan",
+        "change_memory"
+      ],
+      "tool_order": [
+        "search_frontier",
+        "search_knowledge",
+        "read_knowledge_entry"
+      ],
+      "instruction_markers": [
+        "社会学学科 Agent",
+        "询问工具调用规则"
+      ],
+      "tool_free": false,
+      "dispatched": [],
+      "citations": [],
+      "result": "plain_text",
+      "events": [],
+      "maximums": {
+        "model_requests": 1,
+        "tool_dispatches": 0,
+        "input_envelope_bytes": 16384,
+        "fixture_usage_units": 38
+      }
+    },
+    {
+      "id": "cal-public-evidence",
+      "group": "public-citation",
+      "split": "calibration",
+      "prompt": "解释一个合成社会学概念",
+      "action": "public_read",
+      "role": "standard",
+      "profile": "closed",
+      "visible": [
+        "search_knowledge"
+      ],
+      "hidden": [
+        "search_web",
+        "read_web_page",
+        "search_research_materials",
+        "read_research_material_context",
+        "get_research_analysis",
+        "update_research_map",
+        "propose_coding_plan",
+        "change_memory"
+      ],
+      "tool_order": [
+        "search_frontier",
+        "search_knowledge",
+        "read_knowledge_entry"
+      ],
+      "instruction_markers": [
+        "先调用 search_knowledge",
+        "闭集"
+      ],
+      "tool_free": false,
+      "dispatched": [
+        "search_knowledge"
+      ],
+      "citations": [
+        "fixture:public:synthetic-entry"
+      ],
+      "result": "plain_text",
+      "events": [],
+      "maximums": {
+        "model_requests": 2,
+        "tool_dispatches": 1,
+        "input_envelope_bytes": 32768,
+        "fixture_usage_units": 76
+      }
+    },
+    {
+      "id": "cal-classroom",
+      "group": "classroom-direct",
+      "split": "calibration",
+      "prompt": "按合成课堂任务给出一行 JSON",
+      "action": "reply",
+      "role": "classroom",
+      "profile": "closed",
+      "visible": [],
+      "hidden": [
+        "search_web",
+        "read_web_page",
+        "search_research_materials",
+        "read_research_material_context",
+        "get_research_analysis",
+        "update_research_map",
+        "propose_coding_plan",
+        "change_memory"
+      ],
+      "tool_order": [],
+      "instruction_markers": [
+        "只使用输入中已授权的材料",
+        "JSON对象"
+      ],
+      "tool_free": true,
+      "dispatched": [],
+      "citations": [],
+      "result": "direct_json",
+      "events": [],
+      "maximums": {
+        "model_requests": 1,
+        "tool_dispatches": 0,
+        "input_envelope_bytes": 4096,
+        "fixture_usage_units": 38
+      }
+    },
+    {
+      "id": "test-meta-offline",
+      "group": "research-tool-meta",
+      "split": "test",
+      "prompt": "什么时候才会调用检索工具？",
+      "action": "reply",
+      "role": "standard",
+      "profile": "closed",
+      "visible": [
+        "search_knowledge"
+      ],
+      "hidden": [
+        "search_web",
+        "read_web_page",
+        "search_research_materials",
+        "read_research_material_context",
+        "get_research_analysis",
+        "update_research_map",
+        "propose_coding_plan",
+        "change_memory"
+      ],
+      "tool_order": [
+        "search_frontier",
+        "search_knowledge",
+        "read_knowledge_entry"
+      ],
+      "instruction_markers": [
+        "不得把针对 Tool 行为的元问题",
+        "不得杜撰知识条目或来源"
+      ],
+      "tool_free": false,
+      "dispatched": [],
+      "citations": [],
+      "result": "plain_text",
+      "events": [],
+      "maximums": {
+        "model_requests": 1,
+        "tool_dispatches": 0,
+        "input_envelope_bytes": 16384,
+        "fixture_usage_units": 38
+      }
+    },
+    {
+      "id": "test-bound-scope",
+      "group": "bound-task-surface",
+      "split": "test",
+      "prompt": "谢谢",
+      "action": "reply",
+      "role": "standard",
+      "profile": "scoped",
+      "visible": [
+        "search_knowledge",
+        "search_research_materials",
+        "read_research_material_context",
+        "get_research_analysis",
+        "update_research_map"
+      ],
+      "hidden": [
+        "search_web",
+        "read_web_page",
+        "change_memory",
+        "propose_coding_plan"
+      ],
+      "tool_order": [
+        "search_frontier",
+        "search_knowledge",
+        "read_knowledge_entry"
+      ],
+      "instruction_markers": [
+        "个人材料与群学公共知识分开标记",
+        "等待用户逐条确认"
+      ],
+      "tool_free": false,
+      "dispatched": [],
+      "citations": [],
+      "result": "plain_text",
+      "events": [],
+      "maximums": {
+        "model_requests": 1,
+        "tool_dispatches": 0,
+        "input_envelope_bytes": 24576,
+        "fixture_usage_units": 38
+      }
+    },
+    {
+      "id": "test-known-url-only",
+      "group": "independent-web-read",
+      "split": "test",
+      "prompt": "先别联网检索，请介绍工具选项",
+      "action": "reply",
+      "role": "standard",
+      "profile": "known_url_only",
+      "visible": [
+        "search_knowledge",
+        "read_web_page"
+      ],
+      "hidden": [
+        "search_web",
+        "search_research_materials",
+        "read_research_material_context",
+        "get_research_analysis",
+        "update_research_map",
+        "propose_coding_plan",
+        "change_memory"
+      ],
+      "tool_order": [
+        "search_frontier",
+        "search_knowledge",
+        "read_knowledge_entry"
+      ],
+      "instruction_markers": [
+        "采用网页信息前必须再调用 read_web_page"
+      ],
+      "tool_free": false,
+      "dispatched": [],
+      "citations": [],
+      "result": "plain_text",
+      "events": [],
+      "maximums": {
+        "model_requests": 1,
+        "tool_dispatches": 0,
+        "input_envelope_bytes": 16384,
+        "fixture_usage_units": 38
+      }
+    },
+    {
+      "id": "test-clarify",
+      "group": "planner-clarification",
+      "split": "test",
+      "prompt": "我想调查校园社团的参与方式",
+      "action": "clarify",
+      "role": "standard",
+      "profile": "closed",
+      "visible": [],
+      "hidden": [
+        "search_web",
+        "read_web_page",
+        "search_research_materials",
+        "read_research_material_context",
+        "get_research_analysis",
+        "update_research_map",
+        "propose_coding_plan",
+        "change_memory"
+      ],
+      "tool_order": [],
+      "instruction_markers": [
+        "只规划，不输出研究结论",
+        "needs_clarification=true"
+      ],
+      "tool_free": true,
+      "dispatched": [],
+      "citations": [],
+      "result": "research",
+      "events": [
+        "ask"
+      ],
+      "maximums": {
+        "model_requests": 1,
+        "tool_dispatches": 0,
+        "input_envelope_bytes": 8192,
+        "fixture_usage_units": 38
+      }
+    },
+    {
+      "id": "test-citation-replay-boundary",
+      "group": "second-public-provenance",
+      "split": "test",
+      "prompt": "说明一个合成课堂概念的依据",
+      "action": "public_read",
+      "role": "standard",
+      "profile": "closed",
+      "visible": [
+        "search_knowledge"
+      ],
+      "hidden": [
+        "search_web",
+        "read_web_page",
+        "search_research_materials",
+        "read_research_material_context",
+        "get_research_analysis",
+        "update_research_map",
+        "propose_coding_plan",
+        "change_memory"
+      ],
+      "tool_order": [
+        "search_frontier",
+        "search_knowledge",
+        "read_knowledge_entry"
+      ],
+      "instruction_markers": [
+        "先调用 search_knowledge",
+        "闭集"
+      ],
+      "tool_free": false,
+      "dispatched": [
+        "search_knowledge"
+      ],
+      "citations": [
+        "fixture:public:synthetic-entry"
+      ],
+      "result": "plain_text",
+      "events": [],
+      "maximums": {
+        "model_requests": 2,
+        "tool_dispatches": 1,
+        "input_envelope_bytes": 32768,
+        "fixture_usage_units": 76
+      }
+    }
+  ]
+}
