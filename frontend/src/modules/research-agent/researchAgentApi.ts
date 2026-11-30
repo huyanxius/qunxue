@@ -1,5 +1,16 @@
-import { editAgentCanvasNode, type AgentCanvasNodeEditRequest } from '../../api/generated'
-import { apiClient } from '../../api/client'
+import {
+  confirmAgentResearchStart,
+  deleteAgentConversation as deleteConversationRequest,
+  editAgentCanvasNode,
+  getAgentConversation as getConversationRequest,
+  getAgentResearchJourney,
+  listAgentConversations as listConversationsRequest,
+  stopAgentRun as stopRequest,
+  updateAgentConversation,
+  type AgentCanvasNodeEditRequest,
+} from '../../api/generated'
+import { apiClient, observeSessionRejection } from '../../api/client'
+import { ApiRequestError } from '../../api/error'
 import type {
   AgentResearchJourneyResponse,
   AgentRunStopResponse,
@@ -202,55 +213,56 @@ function isResearchMapRelation(value: unknown): boolean {
 }
 
 export async function listAgentConversations(signal?: AbortSignal): Promise<AgentConversationSummary[]> {
-  const response = await fetch(apiClient.buildUrl({ url: '/api/agent/conversations' }), {
-    credentials: 'include',
-    signal,
-  })
+  const { data, error, response } = await listConversationsRequest({ client: apiClient, parseAs: 'json', signal })
+  signal?.throwIfAborted()
+  if (!response) throw error
   if (!response.ok) throw new Error('无法加载对话记录')
-  return ((await response.json()) as { items: AgentConversationSummary[] }).items
+  if (data === undefined) throw error
+  return data.items
 }
 
 export async function getAgentConversation(
   conversationId: string,
   signal?: AbortSignal,
 ): Promise<AgentConversation> {
-  const response = await fetch(apiClient.buildUrl({
-    url: '/api/agent/conversations/{conversation_id}',
+  const { data, error, response } = await getConversationRequest({
+    client: apiClient,
     path: { conversation_id: conversationId },
-  }), {
-    credentials: 'include',
+    parseAs: 'json',
     signal,
   })
+  signal?.throwIfAborted()
+  if (!response) throw error
   if (!response.ok) throw new Error('无法加载这段对话')
-  return await response.json() as AgentConversation
+  if (data === undefined) throw error
+  // The transport schema types message roles as strings; retain the Agent view's existing union.
+  return data as AgentConversation
 }
 
-export async function renameAgentConversation(
-  conversationId: string,
-  title: string,
-): Promise<AgentConversationSummary> {
-  const response = await fetch(apiClient.buildUrl({
-    url: '/api/agent/conversations/{conversation_id}',
+export async function renameAgentConversation(conversationId: string, title: string): Promise<AgentConversationSummary> {
+  const key = globalThis.crypto.randomUUID?.()
+    ?? Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  const { data, error, response } = await updateAgentConversation({
+    client: apiClient,
     path: { conversation_id: conversationId },
-  }), {
-    method: 'PATCH',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title }),
+    headers: { 'Idempotency-Key': key },
+    body: { title },
+    parseAs: 'json',
   })
+  if (!response) throw error
   if (!response.ok) throw new Error(response.status === 404 ? '这段对话不存在或无权访问。' : '对话名称修改失败')
-  return await response.json() as AgentConversationSummary
+  if (data === undefined) throw error
+  return data
 }
 
 export async function deleteAgentConversation(conversationId: string): Promise<void> {
-  const response = await fetch(apiClient.buildUrl({
-    url: '/api/agent/conversations/{conversation_id}',
+  const { error, response } = await deleteConversationRequest({
+    client: apiClient,
     path: { conversation_id: conversationId },
-  }), {
-    method: 'DELETE',
-    credentials: 'include',
     headers: { 'Idempotency-Key': `delete-agent-conversation:${conversationId}` },
+    parseAs: 'stream',
   })
+  if (!response) throw error
   if (!response.ok) throw new Error(response.status === 404 ? '这段对话不存在或无权访问。' : '对话删除失败')
 }
 
@@ -258,17 +270,19 @@ export async function getResearchStartJourney(
   conversationId: string,
   signal?: AbortSignal,
 ): Promise<ResearchStartJourney> {
-  const response = await fetch(apiClient.buildUrl({
-    url: '/api/agent/conversations/{conversation_id}/journey',
+  const { data, error, response } = await getAgentResearchJourney({
+    client: apiClient,
     path: { conversation_id: conversationId },
-  }), {
-    credentials: 'include',
+    parseAs: 'json',
     signal,
   })
+  signal?.throwIfAborted()
+  if (!response) throw error
   if (!response.ok) throw new Error(response.status === 404
     ? '这段研究对话不存在或无权访问。'
     : '无法恢复这次研究的建立状态')
-  return toResearchStartJourney(await response.json() as AgentResearchJourneyResponse)
+  if (data === undefined) throw error
+  return toResearchStartJourney(data)
 }
 
 export async function confirmResearchStartProposal(
@@ -282,27 +296,25 @@ export async function confirmResearchStartProposal(
   },
   signal?: AbortSignal,
 ): Promise<ResearchStartJourney> {
-  const response = await fetch(apiClient.buildUrl({
-    url: '/api/agent/research-start-proposals/{proposal_id}/confirm',
+  const { data, error, response } = await confirmAgentResearchStart({
+    client: apiClient,
     path: { proposal_id: request.proposalId },
-  }), {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      'Idempotency-Key': request.idempotencyKey,
-    },
-    body: JSON.stringify({
+    headers: { 'Idempotency-Key': request.idempotencyKey },
+    body: {
       expected_version: request.expectedVersion,
       phenomenon: request.phenomenon,
       research_intent: request.researchIntent,
       context: request.context,
-    }),
+    },
+    parseAs: 'json',
     signal,
   })
-  if (response.ok) return toResearchStartJourney(await response.json() as AgentResearchJourneyResponse)
+  signal?.throwIfAborted()
+  if (!response) throw error
   if (response.status === 409) throw new Error('研究状态已更新，请重新加载后继续。')
-  throw new Error('研究暂时未能建立，你的内容已保留。')
+  if (!response.ok) throw new Error('研究暂时未能建立，你的内容已保留。')
+  if (data === undefined) throw error
+  return toResearchStartJourney(data)
 }
 
 async function streamAgentTurnOnce(
@@ -338,9 +350,13 @@ async function streamAgentTurnOnce(
     signal,
   })
   if (!response.ok) {
-    if (response.status === 401 || response.status === 403) throw new Error('登录状态已失效，请重新登录后继续研究。')
-    if (response.status === 422) throw new Error('问题长度或格式不符合要求，请修改后重试。')
-    throw new Error('Agent 暂时无法连接')
+    signal?.throwIfAborted()
+    observeSessionRejection(response, signal)
+    const { status } = response
+    if (status === 401 || status === 403) throw new ApiRequestError('登录状态已失效，请重新登录后继续研究。', status)
+    if (status === 422) throw new ApiRequestError('问题长度或格式不符合要求，请修改后重试。', status)
+    const retryAfter = status === 429 ? response.headers.get('Retry-After') ?? undefined : undefined
+    throw new ApiRequestError('Agent 暂时无法连接', status, { retryAfter })
   }
   if (!response.body) throw new Error('Agent 暂时无法连接')
   const reader = response.body.getReader()
@@ -411,15 +427,15 @@ export async function streamAgentTurn(
 export async function stopAgentRun(runId: string, options: { keepalive?: boolean } = {}): Promise<AgentRunStopResult> {
   const key = globalThis.crypto?.randomUUID?.() ?? `stop-agent-run:${runId}`
   for (let attempt = 0; ; attempt += 1) {
-    const response = await fetch(apiClient.buildUrl({
-      url: '/api/agent/runs/{run_id}/stop',
+    const { error, response } = await stopRequest({
+      client: apiClient,
       path: { run_id: runId },
-    }), {
-      method: 'POST',
-      credentials: 'include',
       headers: { 'Idempotency-Key': key },
       ...(options.keepalive ? { keepalive: true } : {}),
+      // Decode ordinary JSON ourselves; the historical bare 204 has no body.
+      parseAs: 'stream',
     })
+    if (!response) throw error
     if (!response.ok) throw new Error('无法暂停当前回答，请重试暂停。')
     // Older releases returned 204; retain compatibility during a rolling deployment.
     const result: AgentRunStopResult = response.status === 204
