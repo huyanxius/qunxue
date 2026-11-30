@@ -23,14 +23,10 @@
 .courses-page__card-link { justify-content: space-between; margin-top: auto; padding: 12px 0 0; }
 .courses-page .research-project-card h2 { font-family: var(--serif); font-size: 21px; font-weight: 500; }
 .courses-page .research-project-card p { color: var(--app-muted); font-size: 13px; line-height: 1.7; }
-.course-reference-selector { display: flex; align-items: center; gap: 8px; margin: 0 4px 10px; color: var(--app-muted); font-size: 12px; }
-.course-reference-selector select { max-width: 240px; border: 0; padding: 4px; color: var(--app-ink-soft); background: transparent; font: inherit; }
-.course-reference-selector a { color: inherit; }
 @media (max-width: 760px) {
   .courses-page__sharing, .courses-page__detail { flex-wrap: wrap; }
   .courses-page__sharing > div { flex-basis: 100%; }
   .courses-page__files table { min-width: 480px; }
-  .course-reference-selector { flex-wrap: wrap; }
 }
 
 .courses-page__identity { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--app-border); padding: 0 0 12px; color: var(--app-muted); font-size: 13px; }
