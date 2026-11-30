@@ -1116,7 +1116,15 @@ def create_app(
                 )
             from qunxue_api.adapters.research_agent.roadshow_runner import RoadshowRunner
 
-            runner = RoadshowRunner.wrap(runner)
+            unwrapped_runner = runner
+            runner = RoadshowRunner.wrap(unwrapped_runner)
+            # Wrapped runs may use an authored report and a different audit prompt.
+            # Leave their provenance unknown rather than attributing the normal recipe.
+            initial_prompt_manifest = (
+                getattr(unwrapped_runner, "initial_prompt_manifest", None)
+                if use_real_agent and runner is unwrapped_runner
+                else None
+            )
             try:
                 yield DisciplinaryAgentApplication(
                     shared_references=SharedKnowledgeReferences(
@@ -1130,6 +1138,7 @@ def create_app(
                     ),
                     conversations=conversations,
                     runner=runner,
+                    initial_prompt_manifest=initial_prompt_manifest,
                     teaching=teaching,
                     billing=billing,
                     rollback=session.rollback,

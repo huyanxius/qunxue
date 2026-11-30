@@ -1,7 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -10,7 +10,10 @@ from openai import AsyncOpenAI
 from sqlalchemy import text
 
 from qunxue_api.adapters.research_agent import pydantic_runner
+from qunxue_api.adapters.research_agent.roadshow_runner import RoadshowRunner
+from qunxue_api.adapters.sqlite.agent_conversation_repository import SqliteConversationRepository
 from qunxue_api.bootstrap import create_app
+from qunxue_api.modules.agent_conversation import AgentPromptManifest
 from qunxue_api.settings import Settings
 
 
@@ -507,3 +510,60 @@ def test_late_receipt_does_not_settle_the_reclaimed_run(make_agent, model_reques
                 text("SELECT billable FROM billing_attempts ORDER BY created_at, attempt_id")
             ).all() == [0, 1]
         assert wallet(second)[0] == before[0]
+
+
+@pytest.mark.parametrize("runner_mode", ["base", "mock", "wrapped"])
+def test_bootstrap_records_only_unwrapped_model_recipe(
+    unstarted_client, model_requests, monkeypatch, runner_mode
+):
+    requests = model_requests()
+    case = {
+        "keywords": ["人口流动"],
+        "title": "人口流动",
+        "question": "切入哪个方面？",
+        "options": ["迁移"],
+    }
+    configuration = {"cases": [case]}
+
+    def wrap(cls, runner):
+        return cls(runner, configuration) if runner_mode == "wrapped" else runner
+
+    monkeypatch.setattr(RoadshowRunner, "wrap", classmethod(wrap))
+    settings = product_settings(
+        unstarted_client,
+        **(
+            {"runtime_mode": "mock", "model_api_key": None}
+            if runner_mode == "mock"
+            else {}
+        ),
+    )
+    app = create_app(
+        settings=settings,
+        database=unstarted_client.app.state.database,
+        require_email_verification=False,
+    )
+    with TestClient(app) as client:
+        configuration["user_id"] = register(client, "manifest-bootstrap@example.com")
+        key = str(uuid4())
+        stream = turn(
+            client, key, message="人口流动" if runner_mode == "wrapped" else "你好"
+        )
+        assert AgentPromptManifest.SNAPSHOT_KEY not in stream
+        with client.app.state.database.session() as session:
+            run = SqliteConversationRepository(session).find_run(
+                user_id=UUID(configuration["user_id"]), idempotency_key=key
+            )
+            assert run is not None
+            manifest = AgentPromptManifest.read(run.request_snapshot)
+            if runner_mode == "base":
+                assert manifest is not None
+                assert len(requests) == 2
+                assert run.status == "completed"
+            else:
+                assert manifest is None
+                assert requests == []
+                if runner_mode == "wrapped":
+                    assert "切入哪个方面？" in stream
+                    assert run.status == "awaiting_clarification"
+                else:
+                    assert run.status == "completed"
