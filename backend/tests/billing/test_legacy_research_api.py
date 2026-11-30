@@ -1,24 +1,37 @@
 # ruff: noqa: F811
 import json
-from uuid import uuid4
+from collections.abc import Iterator
+from dataclasses import replace
+from pathlib import Path
+from uuid import UUID, uuid4
 
 import pytest
+from alembic.config import Config
 from conftest import alembic_config  # noqa: F401
+from fastapi.testclient import TestClient
 from sqlalchemy import text
-from test_account_management_api import client, register  # noqa: F401
+from test_account_management_api import account_test_client, client, register  # noqa: F401
+from test_theory_matching_service import RELEASE, _bundle
 
 from qunxue_api.adapters.model import ModelGateway
 from qunxue_api.adapters.model.openai_compatible_provider import OpenAICompatibleModelProvider
 from qunxue_api.adapters.sqlite.durable_billing import DurableBilling
+from qunxue_api.adapters.theory_evidence import TheoryProfileRetriever
+from qunxue_api.app_resources import AppResources, ConfirmedAnalysisEvidenceReader
 from qunxue_api.bootstrap import create_app
 from qunxue_api.modules.billing import PriceBook
+from qunxue_api.modules.knowledge_catalog import (
+    KnowledgeCatalog,
+    KnowledgeReleaseLevel,
+    KnowledgeReleaseRef,
+)
+from qunxue_api.modules.research_intake import ConfirmedPhenomenonSnapshot
+from qunxue_api.modules.theory_matching import EvidenceBundleSnapshot, TheoryEvidenceSource
 from qunxue_api.settings import Settings
 
 
 @pytest.mark.parametrize("mode", ["success", "insufficient", "persistence_failure"])
 def test_extraction_route_charges_on_success_and_preserves_replay(client, monkeypatch, mode):
-    from fastapi.testclient import TestClient
-
     database = client.app.state.database
     app = create_app(
         settings=Settings(
@@ -131,18 +144,58 @@ def test_extraction_route_charges_on_success_and_preserves_replay(client, monkey
         assert c.scalar(text("SELECT count(*) FROM billing_attempts")) == len(calls)
 
 
+MATCHING_RELEASE = replace(RELEASE, level=KnowledgeReleaseLevel.FINAL)
+
+
+class StaticMatchingEvidence:
+    def __init__(self, bundle: EvidenceBundleSnapshot) -> None:
+        self.bundle = bundle
+
+    def retrieve(
+        self,
+        *,
+        user_id: UUID | None = None,
+        phenomenon: ConfirmedPhenomenonSnapshot,
+        release: KnowledgeReleaseRef,
+    ) -> EvidenceBundleSnapshot:
+        assert user_id is not None
+        assert release == self.bundle.release
+        return self.bundle
+
+
+def static_matching_evidence_factory(
+    *,
+    catalog: KnowledgeCatalog,
+    retriever: TheoryProfileRetriever | None,
+    read_confirmed_analysis: ConfirmedAnalysisEvidenceReader,
+) -> TheoryEvidenceSource:
+    return StaticMatchingEvidence(replace(_bundle(3), release=MATCHING_RELEASE))
+
+
+@pytest.fixture
+def matching_client(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    alembic_config: Config,
+) -> Iterator[TestClient]:
+    with account_test_client(
+        tmp_path,
+        monkeypatch,
+        alembic_config,
+        app_resources=AppResources(theory_evidence_source_factory=static_matching_evidence_factory),
+    ) as test_client:
+        yield test_client
+
+
 @pytest.mark.parametrize("mode", ["success", "unknown_usage"])
 def test_unbilled_matching_and_retry_routes_keep_sqlite_owner_and_error_contract(
-    client, monkeypatch, mode
+    matching_client, monkeypatch, mode
 ):
-    from dataclasses import replace
     from types import SimpleNamespace
 
     from test_theory_matching_api import _create_confirmed_task, _start_payload
-    from test_theory_matching_service import RELEASE, _bundle
 
-    from qunxue_api.modules.knowledge_catalog import KnowledgeReleaseLevel
-
+    client = matching_client
     navigation, phenomenon = _create_confirmed_task(client)
     assert client.get("/api/account/credits").status_code == 200
     database = client.app.state.database
@@ -172,13 +225,8 @@ def test_unbilled_matching_and_retry_routes_keep_sqlite_owner_and_error_contract
         recorder=client.app.state.model_invocation_recorder,
         contract_version="synthetic",
     )
-    release = replace(RELEASE, level=KnowledgeReleaseLevel.FINAL)
+    release = MATCHING_RELEASE
     client.app.state.knowledge_catalog = SimpleNamespace(current_release=lambda **kwargs: release)
-    bundle = replace(_bundle(3), release=release)
-    monkeypatch.setattr(
-        "qunxue_api.bootstrap.CatalogTheoryEvidenceSource",
-        lambda *args, **kwargs: SimpleNamespace(retrieve=lambda **kwargs: bundle),
-    )
     calls = []
 
     class Response:

@@ -4,7 +4,6 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager, suppress
 from datetime import UTC, datetime, timedelta
-from inspect import Parameter, signature
 from threading import Lock
 from uuid import UUID, uuid4
 
@@ -123,9 +122,9 @@ from qunxue_api.adapters.sqlite.theory_matching import (
     SqliteMatchRunRepository,
 )
 from qunxue_api.adapters.theory_evidence import (
-    CatalogTheoryEvidenceSource,
     CatalogTheoryLexicalRetriever,
     TheoryModelContext,
+    TheoryProfileRetriever,
 )
 from qunxue_api.adapters.transcription import (
     DashScopeTranscriptionProvider,
@@ -160,6 +159,7 @@ from qunxue_api.api.routes.session import router as session_router
 from qunxue_api.api.routes.shared_knowledge import router as shared_knowledge_router
 from qunxue_api.api.routes.teaching import router as teaching_router
 from qunxue_api.api.routes.transcription import router as transcription_router
+from qunxue_api.app_resources import AppResources, build_theory_evidence_source
 from qunxue_api.application import (
     DisciplinaryAgentApplication,
     ProfessionalMaterialsApplication,
@@ -200,6 +200,7 @@ from qunxue_api.modules.identity import (
     Unauthenticated,
     VerificationCodeRateLimited,
 )
+from qunxue_api.modules.knowledge_catalog import KnowledgeCatalog
 from qunxue_api.modules.research_analysis import ResearchAnalysisService
 from qunxue_api.modules.research_framework import (
     ResearchDocumentProposalService,
@@ -222,7 +223,7 @@ from qunxue_api.modules.shared_knowledge import (
     SharedKnowledgeValidationError,
 )
 from qunxue_api.modules.teaching_assistant import TeachingError, require
-from qunxue_api.modules.theory_matching import TheoryMatchingService
+from qunxue_api.modules.theory_matching import TheoryEvidenceSource, TheoryMatchingService
 from qunxue_api.modules.transcription import (
     ProcessingLocation,
     TranscriptionProvider,
@@ -271,9 +272,14 @@ def create_app(
     model_probe_transport: httpx.AsyncBaseTransport | None = None,
     knowledge_retriever: HybridRetriever | None = None,
     require_email_verification: bool = True,
+    app_resources: AppResources | None = None,
 ) -> FastAPI:
     resolved_settings = settings or get_settings()
     resolved_database = database or Database(resolved_settings.database_url)
+    resources = (
+        app_resources if app_resources is not None
+        else AppResources(theory_evidence_source_factory=build_theory_evidence_source)
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -346,31 +352,15 @@ def create_app(
     def build_catalog_evidence_source(
         *,
         analysis_application: ResearchAnalysisApplication,
-    ) -> CatalogTheoryEvidenceSource:
-        """Build the release-bound source while tolerating older test doubles.
-
-        The comparison projection is an optional extension of the adapter
-        constructor.  Keeping the capability check at this composition point
-        lets narrow bootstrap tests replace the adapter with a legacy-shaped
-        double without weakening the production wiring.
-        """
-        kwargs: dict[str, object] = {"retriever": app.state.knowledge_retriever}
-        try:
-            parameters = signature(CatalogTheoryEvidenceSource).parameters
-        except (TypeError, ValueError):
-            parameters = {}
-        accepts_analysis = "get_confirmed_analysis_evidence" in parameters or any(
-            parameter.kind is Parameter.VAR_KEYWORD for parameter in parameters.values()
+    ) -> TheoryEvidenceSource:
+        # Resolve the shared app state at scope creation, preserving test overrides.
+        catalog: KnowledgeCatalog = app.state.knowledge_catalog
+        retriever: TheoryProfileRetriever | None = app.state.knowledge_retriever
+        return resources.theory_evidence_source_factory(
+            catalog=catalog,
+            retriever=retriever,
+            read_confirmed_analysis=analysis_application.confirmed_cycle_evidence,
         )
-        if accepts_analysis:
-            kwargs["get_confirmed_analysis_evidence"] = (
-                analysis_application.confirmed_cycle_evidence
-            )
-        elif "get_confirmed_comparison_projection" in parameters:
-            kwargs["get_confirmed_comparison_projection"] = (
-                analysis_application.get_confirmed_comparison_projection
-            )
-        return CatalogTheoryEvidenceSource(app.state.knowledge_catalog, **kwargs)
 
     app = FastAPI(
         title=resolved_settings.app_name,

@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -10,6 +9,7 @@ from qunxue_api.adapters.retrieval.hybrid import (
     HybridRetrievalResult,
 )
 from qunxue_api.adapters.theory_evidence import CatalogTheoryEvidenceSource
+from qunxue_api.app_resources import build_theory_evidence_source
 from qunxue_api.modules.knowledge_catalog import (
     KnowledgeEntryDetail,
     KnowledgeEntryPage,
@@ -23,6 +23,7 @@ from qunxue_api.modules.knowledge_catalog import (
     SourceVerificationStatus,
     TheoryProfileSnapshot,
 )
+from qunxue_api.modules.research_cycle import CycleEvidence, CycleEvidenceKind
 from qunxue_api.modules.research_intake import (
     ConfirmedPhenomenonSnapshot,
     PhenomenonEvidenceRefSnapshot,
@@ -315,17 +316,20 @@ def test_recall_preserves_an_auditable_empty_result_for_no_reliable_candidate() 
     assert bundle.retrieval.retrieved_chunk_ids == ()
 
 
-def test_recall_adds_only_owner_scoped_confirmed_comparison_evidence() -> None:
+def test_production_factory_projects_owner_scoped_confirmed_cycle_evidence() -> None:
     owner_id = UUID(int=77)
     calls: list[tuple[UUID, UUID]] = []
 
-    def confirmed_analysis_evidence(*, user_id: UUID, task_id: UUID):
+    def confirmed_analysis_evidence(*, user_id: UUID, task_id: UUID) -> tuple[CycleEvidence, ...]:
         calls.append((user_id, task_id))
         return (
-            SimpleNamespace(
+            CycleEvidence(
                 evidence_ref_id="analysis-comparison:1:finding:0:annotation:1",
-                kind=SimpleNamespace(value="counterexample"),
+                kind=CycleEvidenceKind.COUNTEREXAMPLE,
                 statement="第二个案例并未因成员流动而减少互助。",
+                source_kind="comparison",
+                source_id="fixture-comparison",
+                annotation_id=UUID(int=80),
                 quote="新成员仍会轮流照看孩子。",
                 material_id=UUID(int=81),
                 parse_id=UUID(int=82),
@@ -336,11 +340,15 @@ def test_recall_adds_only_owner_scoped_confirmed_comparison_evidence() -> None:
             ),
         )
 
-    bundle = CatalogTheoryEvidenceSource(
-        _CatalogFixture(entries=(_entry(1),)),
+    source = build_theory_evidence_source(
+        catalog=_CatalogFixture(entries=(_entry(1),)),
         retriever=_retriever(1),
-        get_confirmed_analysis_evidence=confirmed_analysis_evidence,
-    ).retrieve(user_id=owner_id, phenomenon=PHENOMENON, release=RELEASE)
+        read_confirmed_analysis=confirmed_analysis_evidence,
+    )
+    with pytest.raises(ValueError, match="authenticated owner"):
+        source.retrieve(phenomenon=PHENOMENON, release=RELEASE)
+    assert calls == []
+    bundle = source.retrieve(user_id=owner_id, phenomenon=PHENOMENON, release=RELEASE)
 
     assert calls == [(owner_id, PHENOMENON.task_id)]
     evidence = next(
