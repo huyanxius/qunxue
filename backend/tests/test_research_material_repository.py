@@ -114,6 +114,60 @@ def test_repository_round_trips_blob_parse_and_stable_segment() -> None:
     engine.dispose()
 
 
+
+def test_analysis_anchor_lookup_is_scoped_and_uses_bounded_batches() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    _create_tables(engine)
+    owner = {"user_id": UUID(int=1), "task_id": UUID(int=2)}
+    with Session(engine) as session:
+        repo = SqliteResearchMaterialRepository(session)
+        material = _upload(repo)
+        historical = repo.save_parse(_parse(material.material_id))
+        repo.save_parse(_parse(material.material_id, version=2, parse_id=UUID(int=4)))
+        session.commit()
+        block = historical.blocks[0]
+        key = (material.material_id, historical.parse_id, block.segment_id)
+        absent = tuple(
+            (material.material_id, historical.parse_id, f"synthetic-missing-{i}")
+            for i in range(200)
+        )
+        statements: list[tuple[str, int]] = []
+
+        def record(_conn, _cursor, statement, params, _context, _many):
+            statements.append((statement.strip(), len(params)))
+
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            assert repo.read_analysis_anchor_sources((), **owner) == {}
+            assert statements == []
+            resolved = repo.read_analysis_anchor_sources((key, key, *absent), **owner)
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
+
+        assert len(resolved) == 201
+        assert len(statements) == 2
+        assert sorted(count for _, count in statements) == [6, 603]
+        for sql, _ in statements:
+            assert sql.startswith("WITH requested_analysis_anchors")
+            assert "research_material_blobs" not in sql
+            assert "research_material_parse_versions" not in sql
+        assert resolved[key].material_status is MaterialStatus.READY
+        assert resolved[key].segment_text == block.text
+        assert resolved[key].segment_content_hash == block.content_hash
+        assert all(resolved[missing].material_status is MaterialStatus.READY for missing in absent)
+        assert all(resolved[missing].segment_text is None for missing in absent)
+
+        foreign_scopes = ((UUID(int=99), owner["task_id"]), (owner["user_id"], UUID(int=99)))
+        for user_id, task_id in foreign_scopes:
+            foreign = repo.read_analysis_anchor_sources(
+                (key,), user_id=user_id, task_id=task_id
+            )[key]
+            assert foreign.material_status is None
+            assert foreign.segment_content_hash is None
+            assert foreign.segment_text is None
+    engine.dispose()
+
+
 def test_repository_upload_is_idempotent_and_reads_are_strictly_owned() -> None:
     engine = create_engine("sqlite:///:memory:")
     _create_tables(engine)

@@ -31,6 +31,8 @@ from qunxue_api.modules.research_materials.literature_exchange import (
     import_literature_entries,
 )
 from qunxue_api.modules.research_materials.ports import (
+    MaterialAnchorKey,
+    MaterialAnchorSource,
     ResearchMaterialRepository,
     ResearchMaterialSearchRepository,
 )
@@ -66,6 +68,8 @@ from qunxue_api.modules.research_materials.service import ResearchMaterialServic
 
 __all__ = [
     "DoiMetadataUnavailable",
+    "MaterialAnchorKey",
+    "MaterialAnchorSource",
     "MaterialBlock",
     "MaterialDeleted",
     "MaterialFormat",

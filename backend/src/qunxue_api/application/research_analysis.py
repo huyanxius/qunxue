@@ -47,10 +47,20 @@ from qunxue_api.modules.research_intake import (
     ResearchTaskNotFound,
     ResearchTaskRepository,
 )
-from qunxue_api.modules.research_materials import MaterialBlock, MaterialStatus, ResearchMaterial
+from qunxue_api.modules.research_materials import (
+    MaterialAnchorKey,
+    MaterialAnchorSource,
+    MaterialBlock,
+    MaterialStatus,
+    ResearchMaterial,
+)
 
 
 class AnalysisMaterialReader(Protocol):
+    def read_analysis_anchor_sources(
+        self, anchors: tuple[MaterialAnchorKey, ...], *, user_id: UUID, task_id: UUID
+    ) -> dict[MaterialAnchorKey, MaterialAnchorSource]: ...
+
     def is_external_model_processable(
         self, material_id: UUID, *, user_id: UUID, task_id: UUID
     ) -> bool: ...
@@ -785,19 +795,19 @@ class ResearchAnalysisApplication:
         self._require_task(user_id=user_id, task_id=task_id)
         snapshot = self._analysis.snapshot(user_id=user_id, task_id=task_id)
         annotations = cast(tuple[AnalysisAnnotation, ...], snapshot["annotations"])
+        workspace = self._analysis.qualitative_workspace_snapshot(user_id=user_id, task_id=task_id)
+        keys = tuple(
+            (item.material_id, item.parse_id, item.segment_id) for item in annotations
+        )
+        sources = self._materials.read_analysis_anchor_sources(
+            keys, user_id=user_id, task_id=task_id
+        )
         return {
             **snapshot,
-            "workspace": self._analysis.qualitative_workspace_snapshot(
-                user_id=user_id,
-                task_id=task_id,
-            ),
+            "workspace": workspace,
             "annotations": tuple(
-                annotation
-                if self._annotation_is_readable(annotation)
-                else annotation.source_tombstone(
-                    reason=self._annotation_unavailable_reason(annotation)
-                )
-                for annotation in annotations
+                self._annotation_with_source(annotation, sources.get(key))
+                for annotation, key in zip(annotations, keys, strict=True)
             ),
         }
 
@@ -1754,16 +1764,21 @@ class ResearchAnalysisApplication:
             and block.text[annotation.quote_start : annotation.quote_end] == annotation.quote
         )
 
-    def _annotation_unavailable_reason(self, annotation: AnalysisAnnotation) -> str:
-        material = self._materials.get(
-            annotation.material_id,
-            user_id=annotation.user_id,
-            task_id=annotation.task_id,
-            include_deleted=True,
-        )
-        if material is None or material.status is MaterialStatus.DELETED:
-            return "source_deleted"
-        return "source_unavailable"
+    @staticmethod
+    def _annotation_with_source(
+        annotation: AnalysisAnnotation, source: MaterialAnchorSource | None
+    ) -> AnalysisAnnotation:
+        if source is None or source.material_status in (None, MaterialStatus.DELETED):
+            return annotation.source_tombstone(reason="source_deleted")
+        text = source.segment_text
+        if (
+            source.material_status is MaterialStatus.READY
+            and source.segment_content_hash == annotation.segment_content_hash
+            and text is not None
+            and text[annotation.quote_start : annotation.quote_end] == annotation.quote
+        ):
+            return annotation
+        return annotation.source_tombstone(reason="source_unavailable")
 
     def _reserve_agent_write(
         self,

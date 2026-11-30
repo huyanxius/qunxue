@@ -1,5 +1,6 @@
 """Persistence ports for research materials."""
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol, runtime_checkable
 from uuid import UUID
@@ -10,9 +11,21 @@ from qunxue_api.modules.research_materials.domain import (
     MaterialKind,
     MaterialParseVersion,
     MaterialReparseRequest,
+    MaterialStatus,
     ResearchMaterial,
     ResearchMaterialSearchResult,
 )
+
+type MaterialAnchorKey = tuple[UUID, UUID, str]
+
+
+@dataclass(frozen=True, slots=True)
+class MaterialAnchorSource:
+    """Read projection of a scoped source status and an immutable segment."""
+
+    material_status: MaterialStatus | None
+    segment_content_hash: str | None
+    segment_text: str | None
 
 
 @runtime_checkable
