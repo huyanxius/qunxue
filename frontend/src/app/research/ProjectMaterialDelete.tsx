@@ -38,7 +38,7 @@ export default function ProjectMaterialDelete({ filename, busy, fallbackFocus, o
           {children}
         </Button>
       </AlertDialogTrigger>
-      <AlertDialogContent className="qx-materials-delete-dialog" onCloseAutoFocus={(event) => {
+      <AlertDialogContent aria-modal="true" className="qx-materials-delete-dialog" onCloseAutoFocus={(event) => {
         event.preventDefault()
         if (trigger.current?.isConnected) trigger.current.focus()
         else if (document.activeElement === document.body) fallbackFocus.current?.focus()

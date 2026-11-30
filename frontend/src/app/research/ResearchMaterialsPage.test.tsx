@@ -199,6 +199,7 @@ describe('ResearchMaterialsPage', () => {
     removeButton.focus()
     fireEvent.click(removeButton)
     const dialog = screen.getByRole('alertdialog', { name: '确定删除“社区观察记录.pdf”？' })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
     expect(dialog).toHaveAccessibleDescription('删除后，Agent 将不能再检索或引用它。')
     const cancel = within(dialog).getByRole('button', { name: '取消' })
     expect(cancel).toHaveFocus()

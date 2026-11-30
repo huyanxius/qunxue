@@ -4,7 +4,6 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager, suppress
 from datetime import UTC, datetime, timedelta
-from inspect import Parameter, signature
 from threading import Lock
 from uuid import UUID, uuid4
 
@@ -12,7 +11,7 @@ import httpx
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -123,9 +122,9 @@ from qunxue_api.adapters.sqlite.theory_matching import (
     SqliteMatchRunRepository,
 )
 from qunxue_api.adapters.theory_evidence import (
-    CatalogTheoryEvidenceSource,
     CatalogTheoryLexicalRetriever,
     TheoryModelContext,
+    TheoryProfileRetriever,
 )
 from qunxue_api.adapters.transcription import (
     DashScopeTranscriptionProvider,
@@ -134,6 +133,8 @@ from qunxue_api.adapters.transcription import (
 )
 from qunxue_api.api.contracts.common import ErrorCode, ErrorDetail, ErrorResponse
 from qunxue_api.api.contracts.teaching import TeachingResult
+from qunxue_api.api.request_id import REQUEST_ID_HEADER, RequestIdMiddleware, request_id_for
+from qunxue_api.api.routes.agent import CONVERSATION_CORRELATED_OPERATIONS
 from qunxue_api.api.routes.agent import router as agent_router
 from qunxue_api.api.routes.frameworks import router as frameworks_router
 from qunxue_api.api.routes.frontier import router as frontier_router
@@ -160,6 +161,7 @@ from qunxue_api.api.routes.session import router as session_router
 from qunxue_api.api.routes.shared_knowledge import router as shared_knowledge_router
 from qunxue_api.api.routes.teaching import router as teaching_router
 from qunxue_api.api.routes.transcription import router as transcription_router
+from qunxue_api.app_resources import AppResources, build_theory_evidence_source
 from qunxue_api.application import (
     DisciplinaryAgentApplication,
     ProfessionalMaterialsApplication,
@@ -200,6 +202,7 @@ from qunxue_api.modules.identity import (
     Unauthenticated,
     VerificationCodeRateLimited,
 )
+from qunxue_api.modules.knowledge_catalog import KnowledgeCatalog
 from qunxue_api.modules.research_analysis import ResearchAnalysisService
 from qunxue_api.modules.research_framework import (
     ResearchDocumentProposalService,
@@ -222,7 +225,7 @@ from qunxue_api.modules.shared_knowledge import (
     SharedKnowledgeValidationError,
 )
 from qunxue_api.modules.teaching_assistant import TeachingError, require
-from qunxue_api.modules.theory_matching import TheoryMatchingService
+from qunxue_api.modules.theory_matching import TheoryEvidenceSource, TheoryMatchingService
 from qunxue_api.modules.transcription import (
     ProcessingLocation,
     TranscriptionProvider,
@@ -271,9 +274,14 @@ def create_app(
     model_probe_transport: httpx.AsyncBaseTransport | None = None,
     knowledge_retriever: HybridRetriever | None = None,
     require_email_verification: bool = True,
+    app_resources: AppResources | None = None,
 ) -> FastAPI:
     resolved_settings = settings or get_settings()
     resolved_database = database or Database(resolved_settings.database_url)
+    resources = (
+        app_resources if app_resources is not None
+        else AppResources(theory_evidence_source_factory=build_theory_evidence_source)
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -346,31 +354,15 @@ def create_app(
     def build_catalog_evidence_source(
         *,
         analysis_application: ResearchAnalysisApplication,
-    ) -> CatalogTheoryEvidenceSource:
-        """Build the release-bound source while tolerating older test doubles.
-
-        The comparison projection is an optional extension of the adapter
-        constructor.  Keeping the capability check at this composition point
-        lets narrow bootstrap tests replace the adapter with a legacy-shaped
-        double without weakening the production wiring.
-        """
-        kwargs: dict[str, object] = {"retriever": app.state.knowledge_retriever}
-        try:
-            parameters = signature(CatalogTheoryEvidenceSource).parameters
-        except (TypeError, ValueError):
-            parameters = {}
-        accepts_analysis = "get_confirmed_analysis_evidence" in parameters or any(
-            parameter.kind is Parameter.VAR_KEYWORD for parameter in parameters.values()
+    ) -> TheoryEvidenceSource:
+        # Resolve the shared app state at scope creation, preserving test overrides.
+        catalog: KnowledgeCatalog = app.state.knowledge_catalog
+        retriever: TheoryProfileRetriever | None = app.state.knowledge_retriever
+        return resources.theory_evidence_source_factory(
+            catalog=catalog,
+            retriever=retriever,
+            read_confirmed_analysis=analysis_application.confirmed_cycle_evidence,
         )
-        if accepts_analysis:
-            kwargs["get_confirmed_analysis_evidence"] = (
-                analysis_application.confirmed_cycle_evidence
-            )
-        elif "get_confirmed_comparison_projection" in parameters:
-            kwargs["get_confirmed_comparison_projection"] = (
-                analysis_application.get_confirmed_comparison_projection
-            )
-        return CatalogTheoryEvidenceSource(app.state.knowledge_catalog, **kwargs)
 
     app = FastAPI(
         title=resolved_settings.app_name,
@@ -387,7 +379,9 @@ def create_app(
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Accept", "Content-Type", "Idempotency-Key"],
+        expose_headers=[REQUEST_ID_HEADER, "Retry-After"],
     )
+    app.add_middleware(RequestIdMiddleware)
     app.state.settings = resolved_settings
     app.state.require_email_verification = require_email_verification
     app.state.email_provider = (
@@ -1382,14 +1376,14 @@ def create_app(
 
     @app.exception_handler(ConversationNotFound)
     async def handle_agent_conversation_not_found(
-        _request: Request,
+        request: Request,
         _error: ConversationNotFound,
     ) -> JSONResponse:
         body = ErrorResponse(
             error=ErrorDetail(
                 code=ErrorCode.NOT_FOUND,
                 message="对话不存在或无权访问。",
-                trace_id=str(uuid4()),
+                trace_id=public_error_trace(request, agent_only=True),
             )
         )
         return JSONResponse(
@@ -1397,9 +1391,30 @@ def create_app(
             content=body.model_dump(mode="json"),
         )
 
+    def public_error_trace(request: Request, *, agent_only: bool = False) -> str:
+        operation = getattr(request.scope.get("route"), "operation_id", None)
+        if operation in CONVERSATION_CORRELATED_OPERATIONS or (not agent_only and operation in {
+            "send_registration_code",
+            "login_session",
+            "get_current_session",
+            "logout_session",
+        }):
+            return request_id_for(request)
+        return str(uuid4())
+
+    @app.exception_handler(Exception)
+    async def handle_unhandled_error(request: Request, _error: Exception) -> PlainTextResponse:
+        # Keep Starlette's default production response, with the generated ID.
+        # ServerErrorMiddleware still chooses its own traceback response in debug mode.
+        return PlainTextResponse(
+            "Internal Server Error",
+            status_code=500,
+            headers={REQUEST_ID_HEADER: request_id_for(request)},
+        )
+
     @app.exception_handler(IdentityError)
     async def handle_identity_error(
-        _request: Request,
+        request: Request,
         error: IdentityError,
     ) -> JSONResponse:
         if isinstance(error, VerificationCodeRateLimited):
@@ -1421,7 +1436,7 @@ def create_app(
             error=ErrorDetail(
                 code=code,
                 message=str(error),
-                trace_id=str(uuid4()),
+                trace_id=public_error_trace(request),
             )
         )
         response = JSONResponse(
@@ -1498,14 +1513,14 @@ def create_app(
 
     @app.exception_handler(RequestValidationError)
     async def handle_request_validation_error(
-        _request: Request,
+        request: Request,
         _error: RequestValidationError,
     ) -> JSONResponse:
         body = ErrorResponse(
             error=ErrorDetail(
                 code="validation_error",
                 message="Request validation failed.",
-                trace_id=str(uuid4()),
+                trace_id=public_error_trace(request),
             )
         )
         return JSONResponse(
@@ -1515,7 +1530,7 @@ def create_app(
 
     @app.exception_handler(StarletteHTTPException)
     async def handle_http_exception(
-        _request: Request,
+        request: Request,
         error: StarletteHTTPException,
     ) -> JSONResponse:
         code, message = {
@@ -1544,11 +1559,12 @@ def create_app(
             error=ErrorDetail(
                 code=code,
                 message=message,
-                trace_id=str(uuid4()),
+                trace_id=public_error_trace(request),
             )
         )
         return JSONResponse(
             status_code=error.status_code,
+            headers=error.headers,
             content=body.model_dump(mode="json"),
         )
 
