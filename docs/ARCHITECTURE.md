@@ -27,6 +27,7 @@ React
 | `api/` | HTTP DTO、路由、依赖与异常映射 |
 | `adapters/` | SQLite 仓储、Markdown 知识解析、模型与检索端口的具体实现 |
 | `bootstrap.py` | 创建应用并装配路由、用例和具体实现 |
+| `app_resources.py` | 向应用装配层提供类型化的资源工厂；目前只装配理论证据源，仅依赖 `adapters` 和 `modules`，只由 `bootstrap.py` 引入 |
 | `retrieval_preflight.py` | 仅依赖 `settings`，只读检查检索模型配置与索引元数据 |
 
 ### 业务模块允许依赖

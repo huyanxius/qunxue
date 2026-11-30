@@ -1,6 +1,7 @@
 import json
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Barrier
@@ -22,6 +23,7 @@ from qunxue_api.adapters.sqlite import (
 from qunxue_api.adapters.sqlite.billing_model import CreditAccountRow
 from qunxue_api.adapters.sqlite.billing_repository import SqliteCreditRepository
 from qunxue_api.adapters.sqlite.database import Database
+from qunxue_api.app_resources import AppResources
 from qunxue_api.bootstrap import create_app
 from qunxue_api.modules.account_management import AccountManagementService
 from qunxue_api.settings import Settings
@@ -57,11 +59,13 @@ def test_create_app_installs_account_routes_when_admin_secret_is_configured(
         database.engine.dispose()
 
 
-@pytest.fixture
-def client(
+@contextmanager
+def account_test_client(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     alembic_config: Config,
+    *,
+    app_resources: AppResources | None = None,
 ) -> Iterator[TestClient]:
     # Lifecycle tests model separate sign-ins outside the existing 60-second cooldown.
     login_at = datetime(2026, 10, 1, tzinfo=UTC)
@@ -95,10 +99,21 @@ def client(
         settings=settings,
         database=database,
         require_email_verification=False,
+        app_resources=app_resources,
     )
     with TestClient(app) as test_client:
         yield test_client
     database.engine.dispose()
+
+
+@pytest.fixture
+def client(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    alembic_config: Config,
+) -> Iterator[TestClient]:
+    with account_test_client(tmp_path, monkeypatch, alembic_config) as test_client:
+        yield test_client
 
 
 def register(
