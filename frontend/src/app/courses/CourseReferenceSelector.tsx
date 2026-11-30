@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { listCourses, type SharedCourse } from '../../modules/shared-knowledge'
-import './courses.css'
+import './course-reference-selector.css'
 
 export function CourseReferenceSelector({ value, hasConversation, disabled, onChange }: {
   value: string
