@@ -1,0 +1,9 @@
+{
+  "kind": "exact-r47a-synthetic-reference",
+  "suite_sha256": "4c8f58c23187a2dc2803e5fe5c17e313fab7e8624688767996bf1ad9c35526b7",
+  "python": "3.12.14",
+  "pydantic-ai-slim": "1.107.10",
+  "pydantic": "2.13.4",
+  "calibration_stdout_sha256": "32d26f3164a63998cba8c38e857ca1730c7bef09b32457a3b36204d7d95b598c",
+  "test_stdout_sha256": "a348fc3d96d521519aa75a550bcfdfb562e82d3650764929d44f7ff66f53bdb5"
+}
