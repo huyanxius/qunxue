@@ -11,8 +11,12 @@ client.setConfig({
   fetch: (request) => globalThis.fetch(request),
 })
 
+export function observeSessionRejection(response: Response, signal?: AbortSignal): void {
+  if (response.status === 401 && !signal?.aborted) notifySessionRejected()
+}
+
 client.interceptors.response.use((response, request) => {
-  if (response.status === 401 && !request.signal.aborted) notifySessionRejected()
+  observeSessionRejection(response, request.signal)
   return response
 })
 

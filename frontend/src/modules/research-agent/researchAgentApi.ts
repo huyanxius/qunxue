@@ -1,5 +1,16 @@
-import { editAgentCanvasNode, type AgentCanvasNodeEditRequest } from '../../api/generated'
-import { apiClient } from '../../api/client'
+import {
+  confirmAgentResearchStart,
+  deleteAgentConversation as deleteConversationRequest,
+  editAgentCanvasNode,
+  getAgentConversation as getConversationRequest,
+  getAgentResearchJourney,
+  listAgentConversations as listConversationsRequest,
+  stopAgentRun as stopRequest,
+  updateAgentConversation,
+  type AgentCanvasNodeEditRequest,
+} from '../../api/generated'
+import { apiClient, observeSessionRejection } from '../../api/client'
+import { ApiRequestError } from '../../api/error'
 import type {
   AgentResearchJourneyResponse,
   AgentRunStopResponse,
@@ -14,6 +25,7 @@ import type {
   AgentTurnRequest,
   AgentRunStopResult,
 } from './model'
+import { AgentStreamTimeout, createAgentStreamWatchdog } from './agentStreamWatchdog'
 import type { ResearchStartJourney } from './researchStart'
 
 function toResearchStartJourney(response: AgentResearchJourneyResponse): ResearchStartJourney {
@@ -199,55 +211,56 @@ function isResearchMapRelation(value: unknown): boolean {
 }
 
 export async function listAgentConversations(signal?: AbortSignal): Promise<AgentConversationSummary[]> {
-  const response = await fetch(apiClient.buildUrl({ url: '/api/agent/conversations' }), {
-    credentials: 'include',
-    signal,
-  })
+  const { data, error, response } = await listConversationsRequest({ client: apiClient, parseAs: 'json', signal })
+  signal?.throwIfAborted()
+  if (!response) throw error
   if (!response.ok) throw new Error('无法加载对话记录')
-  return ((await response.json()) as { items: AgentConversationSummary[] }).items
+  if (data === undefined) throw error
+  return data.items
 }
 
 export async function getAgentConversation(
   conversationId: string,
   signal?: AbortSignal,
 ): Promise<AgentConversation> {
-  const response = await fetch(apiClient.buildUrl({
-    url: '/api/agent/conversations/{conversation_id}',
+  const { data, error, response } = await getConversationRequest({
+    client: apiClient,
     path: { conversation_id: conversationId },
-  }), {
-    credentials: 'include',
+    parseAs: 'json',
     signal,
   })
+  signal?.throwIfAborted()
+  if (!response) throw error
   if (!response.ok) throw new Error('无法加载这段对话')
-  return await response.json() as AgentConversation
+  if (data === undefined) throw error
+  // The transport schema types message roles as strings; retain the Agent view's existing union.
+  return data as AgentConversation
 }
 
-export async function renameAgentConversation(
-  conversationId: string,
-  title: string,
-): Promise<AgentConversationSummary> {
-  const response = await fetch(apiClient.buildUrl({
-    url: '/api/agent/conversations/{conversation_id}',
+export async function renameAgentConversation(conversationId: string, title: string): Promise<AgentConversationSummary> {
+  const key = globalThis.crypto.randomUUID?.()
+    ?? Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  const { data, error, response } = await updateAgentConversation({
+    client: apiClient,
     path: { conversation_id: conversationId },
-  }), {
-    method: 'PATCH',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title }),
+    headers: { 'Idempotency-Key': key },
+    body: { title },
+    parseAs: 'json',
   })
+  if (!response) throw error
   if (!response.ok) throw new Error(response.status === 404 ? '这段对话不存在或无权访问。' : '对话名称修改失败')
-  return await response.json() as AgentConversationSummary
+  if (data === undefined) throw error
+  return data
 }
 
 export async function deleteAgentConversation(conversationId: string): Promise<void> {
-  const response = await fetch(apiClient.buildUrl({
-    url: '/api/agent/conversations/{conversation_id}',
+  const { error, response } = await deleteConversationRequest({
+    client: apiClient,
     path: { conversation_id: conversationId },
-  }), {
-    method: 'DELETE',
-    credentials: 'include',
     headers: { 'Idempotency-Key': `delete-agent-conversation:${conversationId}` },
+    parseAs: 'stream',
   })
+  if (!response) throw error
   if (!response.ok) throw new Error(response.status === 404 ? '这段对话不存在或无权访问。' : '对话删除失败')
 }
 
@@ -255,17 +268,19 @@ export async function getResearchStartJourney(
   conversationId: string,
   signal?: AbortSignal,
 ): Promise<ResearchStartJourney> {
-  const response = await fetch(apiClient.buildUrl({
-    url: '/api/agent/conversations/{conversation_id}/journey',
+  const { data, error, response } = await getAgentResearchJourney({
+    client: apiClient,
     path: { conversation_id: conversationId },
-  }), {
-    credentials: 'include',
+    parseAs: 'json',
     signal,
   })
+  signal?.throwIfAborted()
+  if (!response) throw error
   if (!response.ok) throw new Error(response.status === 404
     ? '这段研究对话不存在或无权访问。'
     : '无法恢复这次研究的建立状态')
-  return toResearchStartJourney(await response.json() as AgentResearchJourneyResponse)
+  if (data === undefined) throw error
+  return toResearchStartJourney(data)
 }
 
 export async function confirmResearchStartProposal(
@@ -279,27 +294,25 @@ export async function confirmResearchStartProposal(
   },
   signal?: AbortSignal,
 ): Promise<ResearchStartJourney> {
-  const response = await fetch(apiClient.buildUrl({
-    url: '/api/agent/research-start-proposals/{proposal_id}/confirm',
+  const { data, error, response } = await confirmAgentResearchStart({
+    client: apiClient,
     path: { proposal_id: request.proposalId },
-  }), {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      'Idempotency-Key': request.idempotencyKey,
-    },
-    body: JSON.stringify({
+    headers: { 'Idempotency-Key': request.idempotencyKey },
+    body: {
       expected_version: request.expectedVersion,
       phenomenon: request.phenomenon,
       research_intent: request.researchIntent,
       context: request.context,
-    }),
+    },
+    parseAs: 'json',
     signal,
   })
-  if (response.ok) return toResearchStartJourney(await response.json() as AgentResearchJourneyResponse)
+  signal?.throwIfAborted()
+  if (!response) throw error
   if (response.status === 409) throw new Error('研究状态已更新，请重新加载后继续。')
-  throw new Error('研究暂时未能建立，你的内容已保留。')
+  if (!response.ok) throw new Error('研究暂时未能建立，你的内容已保留。')
+  if (data === undefined) throw error
+  return toResearchStartJourney(data)
 }
 
 async function streamAgentTurnOnce(
@@ -307,65 +320,112 @@ async function streamAgentTurnOnce(
   onEvent: (event: AgentEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const response = await fetch(apiClient.buildUrl({ url: '/api/agent/turns' }), {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      'Accept': 'text/event-stream',
-      'Idempotency-Key': payload.idempotencyKey,
-    },
-    body: JSON.stringify({
-      conversation_id: payload.conversation_id,
-      message: payload.message,
-      mode: payload.mode ?? 'standard',
-      workspace: payload.workspace ?? 'agent',
-      web_search: payload.web_search ?? false,
-      task_id: payload.task_id ?? null,
-      document_id: payload.document_id ?? null,
-      section_id: payload.section_id ?? null,
-      document_version: payload.document_version ?? null,
-      theory_plan_id: payload.theory_plan_id ?? null,
-      material_ids: payload.material_ids ?? [],
-      reference_knowledge_base_id: payload.reference_knowledge_base_id ?? null,
-      deep_research_run_id: payload.deep_research_run_id ?? null,
-      deep_research_action: payload.deep_research_action ?? null,
-      deep_research_selection: payload.deep_research_selection ?? null,
-    } satisfies AgentTurnRequestDto),
-    signal,
-  })
-  if (!response.ok) {
-    if (response.status === 401 || response.status === 403) throw new Error('登录状态已失效，请重新登录后继续研究。')
-    if (response.status === 422) throw new Error('问题长度或格式不符合要求，请修改后重试。')
-    throw new Error('Agent 暂时无法连接')
-  }
-  if (!response.body) throw new Error('Agent 暂时无法连接')
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-  let terminalEventSeen = false
-  while (true) {
-    const { done, value } = await reader.read()
-    buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
-    const blocks = buffer.split(/\n\n+/)
-    buffer = blocks.pop() ?? ''
-    for (const event of parseAgentEventStream(`${blocks.join('\n\n')}\n\n`)) {
-      if (event.type === 'turn_completed' || event.type === 'turn_interrupted' || event.type === 'turn_failed' || event.type === 'research_waiting') {
-        terminalEventSeen = true
-      }
-      onEvent(event)
+  const watchdog = createAgentStreamWatchdog(signal)
+  let unclaimedResponse: Response | undefined
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+  let readerDone = false
+  try {
+    watchdog.check()
+    watchdog.arm('headers')
+    const request = fetch(apiClient.buildUrl({ url: '/api/agent/turns' }), {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'text/event-stream',
+        'Idempotency-Key': payload.idempotencyKey,
+      },
+      body: JSON.stringify({
+        conversation_id: payload.conversation_id,
+        message: payload.message,
+        mode: payload.mode ?? 'standard',
+        workspace: payload.workspace ?? 'agent',
+        web_search: payload.web_search ?? false,
+        task_id: payload.task_id ?? null,
+        document_id: payload.document_id ?? null,
+        section_id: payload.section_id ?? null,
+        document_version: payload.document_version ?? null,
+        theory_plan_id: payload.theory_plan_id ?? null,
+        material_ids: payload.material_ids ?? [],
+        reference_knowledge_base_id: payload.reference_knowledge_base_id ?? null,
+        deep_research_run_id: payload.deep_research_run_id ?? null,
+        deep_research_action: payload.deep_research_action ?? null,
+        deep_research_selection: payload.deep_research_selection ?? null,
+      } satisfies AgentTurnRequestDto),
+      signal: watchdog.signal,
+    })
+    const response = await watchdog.wait(request.then((incoming) => {
+      // A custom transport can ignore an abort. Don't let its late body remain unread.
+      if (watchdog.signal.aborted) void incoming.body?.cancel().catch(() => undefined)
+      else unclaimedResponse = incoming
+      return incoming
+    }))
+    watchdog.clear()
+    watchdog.check()
+    unclaimedResponse = undefined
+    if (!response.ok) {
+      observeSessionRejection(response, watchdog.signal)
+      const { status } = response
+      if (status === 401 || status === 403) throw new ApiRequestError('登录状态已失效，请重新登录后继续研究。', status)
+      if (status === 422) throw new ApiRequestError('问题长度或格式不符合要求，请修改后重试。', status)
+      const retryAfter = status === 429 ? response.headers.get('Retry-After') ?? undefined : undefined
+      throw new ApiRequestError('Agent 暂时无法连接', status, { retryAfter })
     }
-    if (done) break
-  }
-  if (buffer.trim()) {
-    for (const event of parseAgentEventStream(buffer)) {
-      if (event.type === 'turn_completed' || event.type === 'turn_interrupted' || event.type === 'turn_failed' || event.type === 'research_waiting') {
-        terminalEventSeen = true
+    if (!response.body) throw new Error('Agent 暂时无法连接')
+    reader = response.body.getReader()
+    watchdog.arm('idle')
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let terminalEventSeen = false
+    while (true) {
+      const next = await watchdog.wait(reader.read()).catch((cause: unknown) => {
+        signal?.throwIfAborted()
+        // A settled terminal event should not turn into an error because EOF stalled.
+        if (terminalEventSeen && cause instanceof AgentStreamTimeout && cause.phase === 'idle') return undefined
+        throw cause
+      })
+      if (!next) return
+      const { done, value } = next
+      watchdog.check()
+      if (done) {
+        readerDone = true
+        watchdog.clear()
+      } else if (value?.byteLength) {
+        watchdog.arm('idle')
       }
-      onEvent(event)
+      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
+      const blocks = buffer.split(/\n\n+/)
+      buffer = blocks.pop() ?? ''
+      for (const event of parseAgentEventStream(`${blocks.join('\n\n')}\n\n`)) {
+        if (event.type === 'turn_completed' || event.type === 'turn_interrupted' || event.type === 'turn_failed' || event.type === 'research_waiting') {
+          terminalEventSeen = true
+        }
+        watchdog.check()
+        onEvent(event)
+      }
+      if (done) break
+    }
+    if (buffer.trim()) {
+      for (const event of parseAgentEventStream(buffer)) {
+        if (event.type === 'turn_completed' || event.type === 'turn_interrupted' || event.type === 'turn_failed' || event.type === 'research_waiting') {
+          terminalEventSeen = true
+        }
+        watchdog.check()
+        onEvent(event)
+      }
+    }
+    watchdog.check()
+    if (!terminalEventSeen) throw new Error('Agent 流在完成前中断，请重试。')
+  } finally {
+    watchdog.close()
+    if (reader) {
+      // Initiate cancellation without depending on an unresponsive source to finish.
+      if (!readerDone) void reader.cancel(watchdog.signal.reason).catch(() => undefined)
+      reader.releaseLock()
+    } else if (unclaimedResponse) {
+      void unclaimedResponse.body?.cancel().catch(() => undefined)
     }
   }
-  if (!terminalEventSeen) throw new Error('Agent 流在完成前中断，请重试。')
 }
 
 export async function streamAgentTurn(
@@ -378,14 +438,15 @@ export async function streamAgentTurn(
       await streamAgentTurnOnce(payload, onEvent, signal)
       return
     } catch (cause: unknown) {
-      if (signal?.aborted || (cause as { name?: string } | null)?.name === 'AbortError') throw cause
+      signal?.throwIfAborted()
+      if (cause instanceof AgentStreamTimeout || (cause as { name?: string } | null)?.name === 'AbortError') throw cause
       const recoverable = cause instanceof TypeError
         || (cause instanceof Error && cause.message.includes('完成前中断'))
       if (!recoverable || attempt >= 3) throw cause
       await new Promise<void>((resolve, reject) => {
         const abort = () => {
           globalThis.clearTimeout(timeout)
-          reject(new DOMException('Aborted', 'AbortError'))
+          reject(signal?.reason)
         }
         const timeout = globalThis.setTimeout(() => {
           signal?.removeEventListener('abort', abort)
@@ -400,15 +461,15 @@ export async function streamAgentTurn(
 export async function stopAgentRun(runId: string, options: { keepalive?: boolean } = {}): Promise<AgentRunStopResult> {
   const key = globalThis.crypto?.randomUUID?.() ?? `stop-agent-run:${runId}`
   for (let attempt = 0; ; attempt += 1) {
-    const response = await fetch(apiClient.buildUrl({
-      url: '/api/agent/runs/{run_id}/stop',
+    const { error, response } = await stopRequest({
+      client: apiClient,
       path: { run_id: runId },
-    }), {
-      method: 'POST',
-      credentials: 'include',
       headers: { 'Idempotency-Key': key },
       ...(options.keepalive ? { keepalive: true } : {}),
+      // Decode ordinary JSON ourselves; the historical bare 204 has no body.
+      parseAs: 'stream',
     })
+    if (!response) throw error
     if (!response.ok) throw new Error('无法暂停当前回答，请重试暂停。')
     // Older releases returned 204; retain compatibility during a rolling deployment.
     const result: AgentRunStopResult = response.status === 204

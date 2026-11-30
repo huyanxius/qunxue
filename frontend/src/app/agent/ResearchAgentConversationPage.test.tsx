@@ -105,14 +105,17 @@ function streamResponse(conversation: AgentConversation, runtimeMode: 'mock' | '
 function deferredStream(events: Array<[string, unknown]>) {
   const encoder = new TextEncoder()
   let controller: ReadableStreamDefaultController<Uint8Array> | null = null
+  const cancel = vi.fn(() => { controller = null })
   const response = new Response(new ReadableStream<Uint8Array>({
     start(streamController) {
       controller = streamController
       streamController.enqueue(encoder.encode(eventStream(events)))
     },
+    cancel,
   }), { headers: { 'Content-Type': 'text/event-stream' } })
   return {
     response,
+    cancel,
     finish(finalEvents: Array<[string, unknown]>) {
       controller?.enqueue(encoder.encode(eventStream(finalEvents)))
       controller?.close()
@@ -512,9 +515,9 @@ describe('ResearchAgentConversationPage', () => {
   it('renames and deletes a saved conversation from its overflow menu', async () => {
     const conversation = conversationFixture({ id: 'conversation-manage' })
     const renamedTitle = '青年婚姻研究'
-    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = urlFor(input)
-      if (url.pathname === '/api/agent/conversations' && !init?.method) {
+    const fetch = vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/agent/conversations' && request.method === 'GET') {
         return json({ items: [{
           conversation_id: conversation.conversation_id,
           title: conversation.title,
@@ -522,7 +525,7 @@ describe('ResearchAgentConversationPage', () => {
           turn_count: conversation.turn_count,
         }] })
       }
-      if (url.pathname === `/api/agent/conversations/${conversation.conversation_id}` && init?.method === 'PATCH') {
+      if (url.pathname === `/api/agent/conversations/${conversation.conversation_id}` && request.method === 'PATCH') {
         return json({
           conversation_id: conversation.conversation_id,
           title: renamedTitle,
@@ -530,7 +533,7 @@ describe('ResearchAgentConversationPage', () => {
           turn_count: conversation.turn_count,
         })
       }
-      if (url.pathname === `/api/agent/conversations/${conversation.conversation_id}` && init?.method === 'DELETE') {
+      if (url.pathname === `/api/agent/conversations/${conversation.conversation_id}` && request.method === 'DELETE') {
         return new Response(null, { status: 204 })
       }
       return json({}, 404)
@@ -546,20 +549,17 @@ describe('ResearchAgentConversationPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存对话名称' }))
 
     await waitFor(() => expect(within(history).getByText(renamedTitle)).toBeVisible())
-    expect(fetch).toHaveBeenCalledWith(
-      expect.stringContaining(`/api/agent/conversations/${conversation.conversation_id}`),
-      expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ title: renamedTitle }) }),
-    )
+    const patchRequest = fetch.mock.calls.find(([request]) => request.method === 'PATCH')?.[0]
+    expect(patchRequest?.url).toContain(`/api/agent/conversations/${conversation.conversation_id}`)
+    expect(await patchRequest?.json()).toEqual({ title: renamedTitle })
 
     fireEvent.click(within(history).getByRole('button', { name: '打开对话操作' }))
     fireEvent.click(screen.getByRole('menuitem', { name: '删除对话' }))
     fireEvent.click(screen.getByRole('button', { name: '确认删除对话' }))
 
     await waitFor(() => expect(within(history).queryByText(renamedTitle)).not.toBeInTheDocument())
-    expect(fetch).toHaveBeenCalledWith(
-      expect.stringContaining(`/api/agent/conversations/${conversation.conversation_id}`),
-      expect.objectContaining({ method: 'DELETE' }),
-    )
+    const deleteRequest = fetch.mock.calls.find(([request]) => request.method === 'DELETE')?.[0]
+    expect(deleteRequest?.url).toContain(`/api/agent/conversations/${conversation.conversation_id}`)
   })
 
   it('embeds the same Agent surface in a research document without rewriting its route', async () => {
@@ -1572,6 +1572,7 @@ describe('ResearchAgentConversationPage', () => {
     fireEvent.click(within(historyRail).getByRole('button', { name: new RegExp(saved.title) }))
 
     expect(await within(region).findByText(saved.turns[0].assistant.content)).toBeVisible()
+    await waitFor(() => expect(liveStream.cancel).toHaveBeenCalledTimes(1))
     liveStream.finish([
       ['assistant_delta', { delta: late.turns[0].assistant.content }],
       ['turn_completed', { conversation: late, knowledge_release_id: 'release-late' }],
@@ -1971,15 +1972,18 @@ describe('conversation lifecycle recovery', () => {
   })
 
   it('pauses on pagehide but continues when only visibility changes', async () => {
-    const pauses: RequestInit[] = []
+    const pauses: Request[] = []
     const running = deferredStream([
       ['turn_started', { conversation_id: 'leave-a', run_id: 'leave-run', replayed: false }],
       ['assistant_delta', { delta: '正在生成的文本' }],
     ])
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const path = urlFor(input).pathname
       if (path === '/api/agent/turns') return running.response
-      if (path.endsWith('/stop')) { pauses.push(init ?? {}); return json({ run_id: 'leave-run', status: 'interrupted', cancel_requested: true }) }
+      if (path.endsWith('/stop') && input instanceof Request) {
+        pauses.push(input)
+        return json({ run_id: 'leave-run', status: 'interrupted', cancel_requested: true })
+      }
       return json({ items: [] })
     }))
     renderPage('owner')
@@ -1991,7 +1995,7 @@ describe('conversation lifecycle recovery', () => {
     expect(pauses).toHaveLength(0)
     fireEvent(window, new Event('pagehide'))
     await waitFor(() => expect(pauses).toHaveLength(1))
-    expect(pauses[0]).toMatchObject({ keepalive: true })
+    expect(pauses[0].keepalive).toBe(true)
   })
 })
 
@@ -2044,6 +2048,7 @@ it('waits for stop confirmation and retries a rejected pause before allowing con
   fireEvent.click(await screen.findByRole('button', { name: '重试暂停' }))
   expect(screen.getByText('正在暂停，等待当前操作结束…')).toBeVisible()
   expect(screen.queryByRole('button', { name: '继续研究' })).not.toBeInTheDocument()
+  await waitFor(() => expect(confirmPause).toBeDefined())
   confirmPause?.(json({ run_id: 'pause-confirm-run', status: 'interrupted', cancel_requested: true }))
   expect(await screen.findByRole('button', { name: '继续研究' })).toBeEnabled()
   expect(screen.getByText('暂停确认中的输出')).toBeVisible()
@@ -2072,6 +2077,7 @@ it('cancels a bound conversation when props switch and ignores its late stream',
   page.rerender(<MemoryRouter><ResearchAgentConversationPage embedded userId="owner" conversationId="bound-b" /></MemoryRouter>)
   expect(await screen.findByText('B 的已保存回答')).toBeVisible()
   expect(pauses).toEqual(['/api/agent/runs/bound-run-a/stop'])
+  await waitFor(() => expect(old.cancel).toHaveBeenCalledTimes(1))
   old.finish([['assistant_delta', { delta: '不能污染 B 的迟到内容' }]])
   expect(screen.queryByText('A 的未完成内容')).not.toBeInTheDocument()
   expect(screen.queryByText('不能污染 B 的迟到内容')).not.toBeInTheDocument()
