@@ -1,4 +1,5 @@
 from dataclasses import asdict
+from datetime import UTC
 from typing import Annotated
 from uuid import UUID
 
@@ -9,6 +10,7 @@ from qunxue_api.api.contracts.shared_knowledge import (
     CourseProfileResponse,
     CreateSharedKnowledgeRequest,
     JoinSharedKnowledgeRequest,
+    SharedDocumentProvenanceResponse,
     SharedDocumentResponse,
     SharedDocumentSourceResponse,
     SharedKnowledgeJoinResponse,
@@ -42,8 +44,19 @@ def get_application(request: Request):
 Application = Annotated[SharedKnowledgeApplication, Depends(get_application)]
 
 
-def document_response(doc):
-    return SharedDocumentResponse(**asdict(doc))
+def document_response(doc, *, viewer_id: UUID, kb_id: UUID):
+    provenance = None
+    if doc.owner_user_id == viewer_id:
+        provenance = SharedDocumentProvenanceResponse(
+            uploaded_by_user_id=doc.owner_user_id,
+            knowledge_base_id=kb_id,
+            document_id=doc.id,
+            parse_id=doc.parse_id,
+            content_hash=doc.content_hash,
+            uploaded_at=doc.created_at.replace(tzinfo=UTC)
+            if doc.created_at.tzinfo is None else doc.created_at,
+        )
+    return SharedDocumentResponse(**asdict(doc), provenance=provenance)
 
 
 def projection(application, user_id, kb, *, detail=False):
@@ -61,7 +74,8 @@ def projection(application, user_id, kb, *, detail=False):
         viewer_access="owner" if owner else "reader",
         share_token=kb.share_token if owner and detail else None,
         ready_document_count=sum(doc.status == "ready" for doc in docs),
-        documents=[document_response(doc) for doc in docs] if detail else [],
+        documents=[document_response(doc, viewer_id=user_id, kb_id=kb.id) for doc in docs]
+        if detail else [],
     )
 
 
@@ -192,7 +206,9 @@ def upload_document(
             media_type=file.content_type or "",
             content=content,
             request_key=idempotency_key,
-        )
+        ),
+        viewer_id=current.user.user_id,
+        kb_id=kb_id,
     )
 
 
@@ -225,7 +241,7 @@ def source(
 ):
     doc = application.source(current.user.user_id, kb_id, document_id, segment_id)
     return SharedDocumentSourceResponse(
-        document=document_response(doc),
+        document=document_response(doc, viewer_id=current.user.user_id, kb_id=kb_id),
         knowledge_base_id=kb_id,
         knowledge_base_name=application.require_read(current.user.user_id, kb_id).name,
         segments=list(doc.segments),
@@ -274,4 +290,8 @@ def organize_document(
 ):
     application.require_manage(current.user.user_id, kb_id)
     application.source(current.user.user_id, kb_id, document_id)
-    return document_response(application.repository.retry_document(document_id))
+    return document_response(
+        application.repository.retry_document(document_id),
+        viewer_id=current.user.user_id,
+        kb_id=kb_id,
+    )
