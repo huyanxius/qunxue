@@ -379,12 +379,12 @@ describe('NewResearchWorkspacePage', () => {
     let releaseFirstConfirmation!: (response: Response) => void
     const firstConfirmation = new Promise<Response>((resolve) => { releaseFirstConfirmation = resolve })
     let confirmationAttempts = 0
-    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === 'string' ? new URL(input, 'http://localhost') : new URL(input instanceof Request ? input.url : input.toString())
+    const fetch = vi.fn(async (request: Request) => {
+      const url = new URL(request.url)
       if (url.pathname.endsWith('/journey')) return json(journey)
       if (url.pathname === `/api/agent/conversations/${conversation.conversation_id}`) return json(conversation)
       if (url.pathname === '/api/agent/conversations') return json({ items: [] })
-      if (url.pathname.endsWith('/confirm') && init?.method === 'POST') {
+      if (url.pathname.endsWith('/confirm') && request.method === 'POST') {
         confirmationAttempts += 1
         return confirmationAttempts === 1 ? firstConfirmation : json(confirmedResearchStart)
       }
@@ -415,16 +415,16 @@ describe('NewResearchWorkspacePage', () => {
     fireEvent.click(screen.getByRole('button', { name: '展开文档节点' }))
     expect(await screen.findByText('/server-owned-next')).toBeVisible()
 
-    const confirmationRequests = fetch.mock.calls.filter(([input, init]) => {
-      const url = typeof input === 'string' ? new URL(input, 'http://localhost') : new URL(input instanceof Request ? input.url : input.toString())
-      return url.pathname.endsWith('/confirm') && init?.method === 'POST'
+    const confirmationRequests = fetch.mock.calls.map(([request]) => request).filter((request) => {
+      const url = new URL(request.url)
+      return url.pathname.endsWith('/confirm') && request.method === 'POST'
     })
     expect(confirmationRequests).toHaveLength(2)
-    expect(confirmationRequests.map(([, init]) => new Headers(init?.headers).get('Idempotency-Key'))).toEqual([
+    expect(confirmationRequests.map((request) => request.headers.get('Idempotency-Key'))).toEqual([
       'research-start:proposal-research-new',
       'research-start:proposal-research-new',
     ])
-    expect(confirmationRequests.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+    expect(await Promise.all(confirmationRequests.map((request) => request.json()))).toEqual([
       {
         expected_version: 1,
         phenomenon: journey.proposal!.phenomenon,
