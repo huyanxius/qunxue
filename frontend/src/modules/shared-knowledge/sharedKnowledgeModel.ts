@@ -19,6 +19,7 @@ export interface SharedDocument {
   errorMessage: string | null
   warnings: string[]
   createdAt: string
+  enabled?: boolean
 }
 
 export interface SharedCourse {

@@ -9,12 +9,14 @@ from qunxue_api.api.contracts.shared_knowledge import (
     CourseProfileResponse,
     CreateSharedKnowledgeRequest,
     JoinSharedKnowledgeRequest,
+    SharedDocumentAvailabilityEventsResponse,
     SharedDocumentResponse,
     SharedDocumentSourceResponse,
     SharedKnowledgeJoinResponse,
     SharedKnowledgeListResponse,
     SharedKnowledgeResponse,
     UpdateCourseProfileRequest,
+    UpdateSharedDocumentAvailabilityRequest,
     UpdateSharedKnowledgeRequest,
 )
 from qunxue_api.api.dependencies import CurrentSessionDependency
@@ -43,7 +45,10 @@ Application = Annotated[SharedKnowledgeApplication, Depends(get_application)]
 
 
 def document_response(doc):
-    return SharedDocumentResponse(**asdict(doc))
+    values = asdict(doc)
+    if not doc.enabled:
+        values["knowledge"] = None
+    return SharedDocumentResponse(**values)
 
 
 def projection(application, user_id, kb, *, detail=False):
@@ -60,7 +65,7 @@ def projection(application, user_id, kb, *, detail=False):
         sharing_enabled=kb.sharing_enabled,
         viewer_access="owner" if owner else "reader",
         share_token=kb.share_token if owner and detail else None,
-        ready_document_count=sum(doc.status == "ready" for doc in docs),
+        ready_document_count=sum(doc.status == "ready" and doc.enabled for doc in docs),
         documents=[document_response(doc) for doc in docs] if detail else [],
     )
 
@@ -275,3 +280,29 @@ def organize_document(
     application.require_manage(current.user.user_id, kb_id)
     application.source(current.user.user_id, kb_id, document_id)
     return document_response(application.repository.retry_document(document_id))
+
+
+@router.patch(
+    "/shared-knowledge-bases/{kb_id}/documents/{document_id}/availability",
+    operation_id="update_shared_document_availability", response_model=SharedDocumentResponse,
+)
+def update_document_availability(
+    kb_id: UUID, document_id: UUID, payload: UpdateSharedDocumentAvailabilityRequest,
+    current: CurrentSessionDependency, application: Application, _idempotency_key: IdempotencyKey,
+):
+    return document_response(application.set_document_enabled(
+        current.user.user_id, kb_id, document_id, payload.enabled,
+    ))
+
+
+@router.get(
+    "/shared-knowledge-bases/{kb_id}/documents/{document_id}/availability-events",
+    operation_id="list_shared_document_availability_events",
+    response_model=SharedDocumentAvailabilityEventsResponse,
+)
+def document_availability_events(
+    kb_id: UUID, document_id: UUID, current: CurrentSessionDependency, application: Application,
+):
+    return SharedDocumentAvailabilityEventsResponse(items=application.document_availability_events(
+        current.user.user_id, kb_id, document_id,
+    ))

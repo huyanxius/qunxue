@@ -25,7 +25,7 @@ function courseProjection(course: SharedCourse | null) {
     const root = `course:${course.id}`
     nodes.push({ id: root, label: course.name ?? '课程', nodeType: 'dimension' })
     for (const doc of course.documents) {
-      if (doc.knowledgeStatus !== 'ready' || !doc.knowledge) continue
+      if (doc.enabled === false || doc.knowledgeStatus !== 'ready' || !doc.knowledge) continue
       const documentNode = `document:${doc.id}`
       nodes.push({ id: documentNode, label: doc.filename, nodeType: 'category' })
       edges.push({ id: `contains:${doc.id}`, source: root, target: documentNode, relationType: '课件', direction: 'directed', layer: 'structure' })
@@ -82,7 +82,7 @@ export function CourseKnowledgePage() {
     return () => { active = false }
   }, [id, retry])
   useEffect(() => {
-    if (!course?.documents.some((doc) => doc.status === 'ready' && ['queued', 'running'].includes(doc.knowledgeStatus))) return
+    if (!course?.documents.some((doc) => doc.enabled !== false && doc.status === 'ready' && ['queued', 'running'].includes(doc.knowledgeStatus))) return
     let active = true
     const timer = window.setInterval(() => {
       void getCourse(course.id).then((value) => { if (active) setCourse(value) })
@@ -121,7 +121,7 @@ export function CourseKnowledgePage() {
                 </section>
               </div>
             </> : <p role="status">{course.documents.length ? '课程知识尚未整理完成。资料仍可打开阅读，处理状态可在课程中查看。' : '上传课程资料后，将在这里生成知识点和课程导图。'}</p>}
-            {course.documents.filter((doc) => doc.knowledgeStatus === 'failed').map((doc) => <p key={doc.id} className="courses-page__failure">{doc.filename}：知识整理失败，可在课程资料页重试。</p>)}
+            {course.documents.filter((doc) => doc.enabled !== false && doc.knowledgeStatus === 'failed').map((doc) => <p key={doc.id} className="courses-page__failure">{doc.filename}：知识整理失败，可在课程资料页重试。</p>)}
           </> : null}
         </div>
       </div>

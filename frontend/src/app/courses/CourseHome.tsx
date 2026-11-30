@@ -21,8 +21,8 @@ export function CourseHome({ course, onRead, onMaterials, onTeaching }: { course
   const teacher = course.access === 'owner'
   const template = course.description?.includes('基于群学致知示范课程创建') ? courseTemplates.find((item) => item.title === course.name) : undefined
   const objectiveLines = (settings?.objectives || template?.outcomes.join('；') || '').split(/[；;\n]/).map((line) => line.trim()).filter(Boolean)
-  const orderedDocuments = [...course.documents].sort((a, b) => a.filename.localeCompare(b.filename, 'zh-CN', { numeric: true }))
-  const ready = course.documents.filter((document) => document.status === 'ready')
+  const orderedDocuments = course.documents.filter((doc) => doc.enabled !== false).sort((a, b) => a.filename.localeCompare(b.filename, 'zh-CN', { numeric: true }))
+  const ready = course.documents.filter((document) => document.status === 'ready' && document.enabled !== false)
   const pending = activities.filter((activity) => teacher ? activity.kind === 'assignment_review' && activity.state !== 'published' : activity.kind === 'learning_check' && activity.result?.stage !== 'feedback' && activity.result?.stage !== 'complete')
   return <div className="course-home course-home--dense">
     <header className="course-brief">

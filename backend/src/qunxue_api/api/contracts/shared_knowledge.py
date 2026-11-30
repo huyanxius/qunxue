@@ -73,6 +73,23 @@ class SharedDocumentResponse(BaseModel):
     error_message: str | None = None
     warnings: list[str] = Field(default_factory=list)
     created_at: datetime
+    enabled: bool = True
+
+
+class UpdateSharedDocumentAvailabilityRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+
+class SharedDocumentAvailabilityEventResponse(BaseModel):
+    event_id: UUID
+    actor_user_id: UUID
+    enabled: bool
+    created_at: datetime
+
+
+class SharedDocumentAvailabilityEventsResponse(BaseModel):
+    items: list[SharedDocumentAvailabilityEventResponse]
 
 
 class SharedKnowledgeResponse(BaseModel):

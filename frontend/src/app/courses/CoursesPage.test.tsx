@@ -97,6 +97,32 @@ it('shows independent processing stages and an entry to the course knowledge lib
   expect(screen.getByRole('button', { name: '重试处理 课件.pptx' })).toBeInTheDocument()
 })
 
+it('owner can disable and restore a document without removing its source', async () => {
+  let enabled = true
+  const transitions: boolean[] = []
+  const doc = () => ({ id: 'd1', filename: '可停用.txt', media_type: 'text/plain',
+    size_bytes: 10, parse_id: 'p1', status: 'ready', enabled, created_at: '2026-11-30',
+    knowledge_status: 'ready', index_status: 'ready' })
+  vi.stubGlobal('fetch', async (input: Request) => {
+    if (input.url.endsWith('/course-profile')) return json({ role: 'teacher' })
+    if (input.url.endsWith('/availability')) {
+      enabled = (await input.json()).enabled
+      transitions.push(enabled)
+      return json(doc())
+    }
+    if (input.url.endsWith('/kb-1')) return json({ ...course, documents: [doc()] })
+    return json({ items: [course] })
+  })
+  render(<MemoryRouter initialEntries={['/courses?kb_id=kb-1']}><CoursesPage /></MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', { name: '停用 可停用.txt' }))
+  expect(await screen.findByText('已停用')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '可停用.txt' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: '恢复 可停用.txt' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '停用 可停用.txt' })).toBeEnabled())
+  expect(screen.getByRole('button', { name: '可停用.txt' })).toBeEnabled()
+  expect(transitions).toEqual([false, true])
+})
+
 it('introduces courses before role choice and gives the selected role a first action', async () => {
   let role: string | null = null
   vi.stubGlobal('fetch', async (input: Request) => {
