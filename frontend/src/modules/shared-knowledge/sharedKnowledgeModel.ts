@@ -27,6 +27,7 @@ export interface SharedDocument {
     contentHash: string
     uploadedAt: string
   } | null
+  enabled?: boolean
 }
 
 export interface SharedCourse {

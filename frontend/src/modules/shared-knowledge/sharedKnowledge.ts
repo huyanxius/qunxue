@@ -14,5 +14,6 @@ export const readCourseDocument = (...args: Parameters<typeof api.readCourseDocu
 export const readCourseRole = (...args: Parameters<typeof api.readCourseRole>) => api.readCourseRole(...args)
 export const saveCourseRole = (...args: Parameters<typeof api.saveCourseRole>) => api.saveCourseRole(...args)
 export const retryCourseDocument = (...args: Parameters<typeof api.retryCourseDocument>) => api.retryCourseDocument(...args)
+export const setCourseDocumentEnabled = (...args: Parameters<typeof api.setCourseDocumentEnabled>) => api.setCourseDocumentEnabled(...args)
 
 export const readCourseProfile = (...args: Parameters<typeof api.readCourseProfile>) => api.readCourseProfile(...args)

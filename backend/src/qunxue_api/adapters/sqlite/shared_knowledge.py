@@ -1,8 +1,8 @@
 """Thin standalone document storage on the existing SQLite database."""
 
 from dataclasses import asdict
-from datetime import datetime
-from uuid import UUID
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
 
 from sqlalchemy import (
     JSON,
@@ -16,11 +16,16 @@ from sqlalchemy import (
     UniqueConstraint,
     delete,
     select,
+    update,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from qunxue_api.adapters.sqlite.base import Base
-from qunxue_api.modules.shared_knowledge import SharedDocument, SharedKnowledgeBase
+from qunxue_api.modules.shared_knowledge import (
+    SharedDocument,
+    SharedKnowledgeBase,
+    SharedKnowledgeUnavailable,
+)
 
 
 class CourseProfileRow(Base):
@@ -89,6 +94,18 @@ class SharedKnowledgeDocumentRow(Base):
     document_id: Mapped[str] = mapped_column(
         ForeignKey("shared_documents.id"), primary_key=True, index=True
     )
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
+
+
+class SharedDocumentAvailabilityEventRow(Base):
+    __tablename__ = "shared_document_availability_events"
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    knowledge_base_id: Mapped[str] = mapped_column(String(36), index=True)
+    document_id: Mapped[str] = mapped_column(String(36), index=True)
+    actor_user_id: Mapped[str] = mapped_column(String(36))
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 def _kb(row):
@@ -100,7 +117,7 @@ def _kb(row):
     )
 
 
-def _document(row):
+def _document(row, *, enabled=True):
     return SharedDocument(
         id=UUID(row.id),
         owner_user_id=UUID(row.owner_user_id),
@@ -119,6 +136,7 @@ def _document(row):
         knowledge_error=row.knowledge_error,
         index_status=row.index_status,
         index_error=row.index_error,
+        enabled=enabled,
     )
 
 
@@ -234,15 +252,57 @@ class SqliteSharedKnowledgeRepository:
 
     def documents(self, kb_id):
         return tuple(
-            _document(row)
-            for row in self.session.scalars(
-                select(SharedDocumentRow)
+            _document(row, enabled=enabled)
+            for row, enabled in self.session.execute(
+                select(SharedDocumentRow, SharedKnowledgeDocumentRow.enabled)
                 .join(
                     SharedKnowledgeDocumentRow,
                     SharedKnowledgeDocumentRow.document_id == SharedDocumentRow.id,
                 )
                 .where(SharedKnowledgeDocumentRow.knowledge_base_id == str(kb_id))
                 .order_by(SharedDocumentRow.created_at.desc())
+            )
+        )
+
+    def set_document_enabled(self, user_id, kb_id, document_id, enabled):
+        # Establish the SQLite write lock before checking state so concurrent
+        # identical requests cannot create duplicate transition events.
+        self.session.execute(
+            update(SharedKnowledgeDocumentRow)
+            .where(SharedKnowledgeDocumentRow.knowledge_base_id == str(kb_id),
+                   SharedKnowledgeDocumentRow.document_id == str(document_id))
+            .values(enabled=SharedKnowledgeDocumentRow.enabled)
+        )
+        link = self.session.get(SharedKnowledgeDocumentRow, (str(kb_id), str(document_id)),
+                                populate_existing=True)
+        if link is None:
+            raise SharedKnowledgeUnavailable()
+        if link.enabled == enabled:
+            return
+        link.enabled = enabled
+        # Fence any worker from the previous availability epoch, including a
+        # quick disable/enable cycle. Preserve completed derived data.
+        row = self.session.get(SharedDocumentRow, str(document_id), populate_existing=True)
+        row.job_token, row.job_started_at = None, None
+        for stage in ("knowledge", "index"):
+            if getattr(row, f"{stage}_status") == "running":
+                setattr(row, f"{stage}_status", "queued")
+        self.session.add(SharedDocumentAvailabilityEventRow(
+            event_id=str(uuid4()), knowledge_base_id=str(kb_id), document_id=str(document_id),
+            actor_user_id=str(user_id), enabled=enabled, created_at=datetime.now(UTC),
+        ))
+        self.session.flush()
+
+    def availability_events(self, kb_id, document_id):
+        return tuple(
+            {"event_id": row.event_id, "actor_user_id": row.actor_user_id,
+             "enabled": row.enabled, "created_at": row.created_at}
+            for row in self.session.scalars(
+                select(SharedDocumentAvailabilityEventRow)
+                .where(SharedDocumentAvailabilityEventRow.knowledge_base_id == str(kb_id),
+                       SharedDocumentAvailabilityEventRow.document_id == str(document_id))
+                .order_by(SharedDocumentAvailabilityEventRow.created_at.desc())
+                .limit(100)
             )
         )
 
@@ -309,6 +369,11 @@ class SharedDocumentVectorCache:
     def _row(self, chunk):
         document_id = chunk.chunk_id.split(":", 2)[1]
         if document_id not in self.allowed:
+            return None
+        if not self.session.scalar(select(SharedKnowledgeDocumentRow.document_id).where(
+            SharedKnowledgeDocumentRow.document_id == document_id,
+            SharedKnowledgeDocumentRow.enabled.is_(True),
+        )):
             return None
         row = self.session.get(SharedDocumentRow, document_id)
         return row if row and row.content_hash == self.allowed[document_id] else None
