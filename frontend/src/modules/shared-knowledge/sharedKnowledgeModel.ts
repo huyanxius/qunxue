@@ -19,6 +19,14 @@ export interface SharedDocument {
   errorMessage: string | null
   warnings: string[]
   createdAt: string
+  provenance?: {
+    uploadedByUserId: string
+    knowledgeBaseId: string
+    documentId: string
+    parseId: string
+    contentHash: string
+    uploadedAt: string
+  } | null
 }
 
 export interface SharedCourse {

@@ -97,6 +97,26 @@ it('shows independent processing stages and an entry to the course knowledge lib
   expect(screen.getByRole('button', { name: '重试处理 课件.pptx' })).toBeInTheDocument()
 })
 
+it.each(['owner', 'reader'] as const)('shows uploader labels only in the %s management view', async (access) => {
+  vi.stubGlobal('fetch', async (input: Request) => {
+    if (input.url.endsWith('/course-profile')) return json({ role: 'teacher' })
+    if (input.url.endsWith('/kb-1')) return json({ ...course, viewer_access: access, documents: [{
+      id: 'd1', filename: '来源.txt', media_type: 'text/plain', size_bytes: 10,
+      parse_id: 'p1', status: 'ready', created_at: '2026-11-30T00:00:00Z',
+      provenance: { uploaded_by_user_id: 'private-owner', knowledge_base_id: 'kb-1',
+        document_id: 'd1', parse_id: 'p1', content_hash: 'hash', uploaded_at: '2026-11-30T00:00:00Z' },
+    }] })
+    return json({ items: [course] })
+  })
+  render(<MemoryRouter initialEntries={['/courses?kb_id=kb-1']}><CoursesPage /></MemoryRouter>)
+  await screen.findByRole('button', { name: '来源.txt' })
+  if (access === 'owner') {
+    expect(screen.getByText(/由你上传/)).toBeInTheDocument()
+    expect(document.querySelector('time')).toHaveAttribute('datetime', '2026-11-30T00:00:00Z')
+  } else expect(screen.queryByText(/由你上传/)).not.toBeInTheDocument()
+  expect(screen.queryByText('private-owner')).not.toBeInTheDocument()
+})
+
 it('introduces courses before role choice and gives the selected role a first action', async () => {
   let role: string | null = null
   vi.stubGlobal('fetch', async (input: Request) => {

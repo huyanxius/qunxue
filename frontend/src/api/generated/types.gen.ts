@@ -10015,6 +10015,38 @@ export type SetQualitativeMethodRequest = {
 };
 
 /**
+ * SharedDocumentProvenanceResponse
+ *
+ * Server-owned upload lineage, exposed only to the document owner.
+ */
+export type SharedDocumentProvenanceResponse = {
+    /**
+     * Content Hash
+     */
+    content_hash: string;
+    /**
+     * Document Id
+     */
+    document_id: string;
+    /**
+     * Knowledge Base Id
+     */
+    knowledge_base_id: string;
+    /**
+     * Parse Id
+     */
+    parse_id: string;
+    /**
+     * Uploaded At
+     */
+    uploaded_at: string;
+    /**
+     * Uploaded By User Id
+     */
+    uploaded_by_user_id: string;
+};
+
+/**
  * SharedDocumentResponse
  */
 export type SharedDocumentResponse = {
@@ -10059,6 +10091,7 @@ export type SharedDocumentResponse = {
      * Parse Id
      */
     parse_id: string;
+    provenance?: SharedDocumentProvenanceResponse | null;
     /**
      * Size Bytes
      */
