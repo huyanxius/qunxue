@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { prefersReducedMotion, subscribeToReducedMotion } from './appearanceSubscriptions'
 import { useColorScheme } from './useColorScheme'
 import { stormLightFragment } from './storm-light.glsl'
 
@@ -77,14 +78,14 @@ export function SurfaceShader({ className, lightPalette = LIGHT_PALETTE, lightYs
     gl.uniform1f(uniform('u_yshift'), dark ? BASE_YSHIFT : lightYshift)
     const resolution = uniform('u_res'), clock = uniform('u_t')
     let time = 20.75, last = 0, request = 0
-    const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
     const draw = (now: number) => {
-      if (last && !motion.matches) time += .58 * 1.2 * motionScale * Math.min(.05, (now - last) / 1000)
+      const reducedMotion = prefersReducedMotion()
+      if (last && !reducedMotion) time += .58 * 1.2 * motionScale * Math.min(.05, (now - last) / 1000)
       last = now
       gl.viewport(0, 0, canvas.width, canvas.height)
       gl.uniform2f(resolution, canvas.width, canvas.height); gl.uniform1f(clock, time)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
-      if (!motion.matches && !document.hidden) request = requestAnimationFrame(draw)
+      if (!reducedMotion && !document.hidden) request = requestAnimationFrame(draw)
     }
     const restart = () => { cancelAnimationFrame(request); last = 0; request = requestAnimationFrame(draw) }
     const observer = new ResizeObserver(() => {
@@ -96,10 +97,11 @@ export function SurfaceShader({ className, lightPalette = LIGHT_PALETTE, lightYs
       restart()
     })
     observer.observe(canvas); restart()
-    motion.addEventListener('change', restart); document.addEventListener('visibilitychange', restart)
+    const stopMotion = subscribeToReducedMotion(restart)
+    document.addEventListener('visibilitychange', restart)
     return () => {
       cancelAnimationFrame(request); observer.disconnect()
-      motion.removeEventListener('change', restart); document.removeEventListener('visibilitychange', restart)
+      stopMotion(); document.removeEventListener('visibilitychange', restart)
       gl.deleteTexture(texture); gl.deleteBuffer(buffer)
       compiled.forEach(shader => gl.deleteShader(shader)); gl.deleteProgram(program)
     }
