@@ -5,11 +5,14 @@ import {
   listAgentMaterials as listAgentMaterialsRequest,
   deleteResearchMaterial as deleteResearchMaterialRequest,
   getResearchMaterial as getResearchMaterialRequest,
+  getResearchMaterialIngestion as getResearchMaterialIngestionRequest,
   getResearchMaterialSegment as getResearchMaterialSegmentRequest,
   listResearchMaterials as listResearchMaterialsRequest,
   reparseResearchMaterial as reparseResearchMaterialRequest,
   searchResearchMaterials as searchResearchMaterialsRequest,
   uploadResearchMaterial as uploadResearchMaterialRequest,
+  type ListResearchMaterialsErrors,
+  type ListResearchMaterialsResponses,
 } from '../../api/generated'
 import {
   normalizeResearchMaterial,
@@ -18,6 +21,7 @@ import {
   normalizeResearchMaterialSearchResult,
   type ResearchMaterial,
   type ResearchMaterialKind,
+  type ResearchMaterialIngestionStatus,
   type ResearchMaterialList,
   type ResearchMaterialSegment,
   type ResearchMaterialSearchResult,
@@ -110,6 +114,64 @@ export async function listResearchMaterials(
     signal,
   })
   return normalizeResearchMaterialList(requireData(result, '研究材料暂时无法加载。'), taskId)
+}
+
+export type ResearchMaterialPageCursor =
+  | { readonly kind: 'next'; readonly value: string }
+  | { readonly kind: 'end' }
+  | { readonly kind: 'unsupported' }
+
+export async function listResearchMaterialPage(
+  taskId: string,
+  cursor: string | null,
+  signal: AbortSignal,
+): Promise<ResearchMaterialList & { readonly cursor: ResearchMaterialPageCursor }> {
+  // The opt-in query has no generated query fields: the route preserves old
+  // unknown-parameter behavior. Reuse its generated response and shared client.
+  const result = await apiClient.get<ListResearchMaterialsResponses, ListResearchMaterialsErrors>({
+    url: '/api/research-tasks/{task_id}/materials',
+    path: { task_id: taskId },
+    query: { pagination: 'keyset-v1', cursor: cursor ?? undefined },
+    signal,
+  })
+  const page = normalizeResearchMaterialList(requireData(result, '研究材料暂时无法加载。'), taskId)
+  if (page.taskId !== taskId || page.items.some((item) => item.taskId !== taskId)) {
+    throw new ResearchMaterialsApiError('研究材料不属于当前研究。', statusOf(result))
+  }
+  const value = result.response?.headers.get('X-Qunxue-Materials-Cursor')
+  return {
+    ...page,
+    cursor: value === 'end' ? { kind: 'end' }
+      : value && /^v1\.[A-Za-z0-9_-]{1,381}$/.test(value) ? { kind: 'next', value }
+      : { kind: 'unsupported' },
+  }
+}
+
+type MaterialIngestionObservation = {
+  readonly ingestionStatus: ResearchMaterialIngestionStatus
+  readonly ingestionJobId: string | null
+  readonly errorCode: string | null
+  readonly unavailableReason: string | null
+}
+
+export async function getMaterialIngestionState(
+  taskId: string, materialId: string, signal: AbortSignal,
+): Promise<MaterialIngestionObservation> {
+  const result = await getResearchMaterialIngestionRequest({
+    client: apiClient,
+    path: { task_id: taskId, material_id: materialId },
+    signal,
+  })
+  const item = requireData(result, '材料解析状态暂时无法加载。')
+  if (item.material_id !== materialId) {
+    throw new ResearchMaterialsApiError('解析状态不属于当前材料。', statusOf(result))
+  }
+  return {
+    ingestionStatus: item.ingestion_status,
+    ingestionJobId: item.ingestion_job_id,
+    errorCode: item.error_code,
+    unavailableReason: item.unavailable_reason,
+  }
 }
 
 export async function getResearchMaterial(

@@ -98,6 +98,10 @@ type MaterialLibraryViewProps = {
   readonly searchError: string | null
   readonly onSearchQueryChange: (query: string) => void
   readonly onOpenSearchResult: (hit: ResearchMaterialSearchHit) => void
+  readonly browseStatus?: 'next' | 'end'
+  readonly loadingMore?: boolean
+  readonly pageError?: string | null
+  readonly onLoadMore?: () => void
 }
 
 /**
@@ -127,6 +131,10 @@ export function MaterialLibraryView({
   searchError,
   onSearchQueryChange,
   onOpenSearchResult,
+  browseStatus,
+  loadingMore = false,
+  pageError,
+  onLoadMore,
 }: MaterialLibraryViewProps) {
   const readyCount = materials.filter((material) => material.status === 'ready').length
   const empty = !loading && !materials.length
@@ -170,7 +178,7 @@ export function MaterialLibraryView({
         <h2 id="research-materials-heading">研究材料</h2>
         <p className="qx-library__summary">
           {materials.length
-            ? `${materials.length} 份材料${readyCount ? ` · ${readyCount} 份可检索` : ''}`
+            ? `${browseStatus ? '已显示 ' : ''}${materials.length} 份材料${readyCount ? ` · ${readyCount} 份可检索` : ''}`
             : '把论文、访谈和田野记录放在同一处'}
         </p>
       </header>
@@ -268,6 +276,17 @@ export function MaterialLibraryView({
               )
             })}
           </ul>
+
+          {browseStatus && !loading && !searchQuery.trim() ? (
+            <div className="qx-library__page-controls">
+              {browseStatus === 'next' ? (
+                <button type="button" className="qx-button" disabled={loadingMore || uploading || Boolean(busyMaterialId)} onClick={onLoadMore}>
+                  {loadingMore ? '正在加载更早的材料…' : '加载更多材料'}
+                </button>
+              ) : <p role="status">没有更早的材料</p>}
+              {pageError ? <p role="alert">{pageError}</p> : null}
+            </div>
+          ) : null}
 
           <div className="qx-library__add">
             <div className="qx-library__add-copy">
