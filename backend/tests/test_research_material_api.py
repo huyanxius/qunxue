@@ -3,6 +3,7 @@ from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from qunxue_api.adapters.sqlite.research_material_repository import (
     SqliteResearchMaterialRepository,
@@ -106,6 +107,48 @@ def test_upload_lists_and_reads_exact_segment(client: TestClient) -> None:
     )
     assert segment.status_code == 200
     assert segment.json() == paragraph
+
+
+def test_material_listing_does_not_load_parse_bodies_or_query_per_material(
+    unstarted_client: TestClient,
+) -> None:
+    client = unstarted_client
+    _authenticate(client)
+    task_id = _task(client)
+    engine = client.app.state.database.engine
+
+    def read_list() -> int:
+        statements = []
+
+        def capture(_conn, _cursor, statement, _parameters, _context, _executemany):
+            statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", capture)
+        try:
+            listing = client.get(f"/api/research-tasks/{task_id}/materials")
+        finally:
+            event.remove(engine, "before_cursor_execute", capture)
+        assert listing.status_code == 200
+        items = listing.json()["items"]
+        assert [item["material_id"] for item in items] == list(reversed(created))
+        for item in items:
+            assert item["segments"] is None
+            assert item["segment_count"] == 2
+            assert item["parse_version"] == 1
+            assert item["is_current_parse"] is True
+            assert item["ingestion_status"] == "ready"
+        sql = "\n".join(statements)
+        assert "research_material_parse_versions.full_text" not in sql
+        assert "research_material_parse_versions.structured_document" not in sql
+        assert "research_material_blocks.text" not in sql
+        assert "research_material_blobs" not in sql
+        return len(statements)
+
+    created = [_upload(client, task_id).json()["material_id"]]
+    first_count = read_list()
+    for suffix in range(3):
+        created.append(_upload(client, task_id, filename=f"采访{suffix}.txt").json()["material_id"])
+    assert read_list() == first_count
 
 
 def test_material_routes_hide_other_users_tasks(client: TestClient) -> None:

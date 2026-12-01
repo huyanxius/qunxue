@@ -5,10 +5,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import String, and_, column, delete, or_, select, update, values
+from sqlalchemy import String, and_, column, delete, func, or_, select, update, values
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from qunxue_api.adapters.model.material_access import track_material_access
 from qunxue_api.adapters.sqlite.research_intake_model import MaterialIntakeRunRow, ResearchTaskRow
@@ -30,6 +30,7 @@ from qunxue_api.modules.research_materials import (
     MaterialIngestionJob,
     MaterialIngestionStatus,
     MaterialKind,
+    MaterialListSource,
     MaterialParseVersion,
     MaterialReparseRequest,
     MaterialStatus,
@@ -255,6 +256,67 @@ class SqliteResearchMaterialRepository:
         if not include_deleted:
             query = query.where(ResearchMaterialRow.status != MaterialStatus.DELETED.value)
         return tuple(self._to_domain(row) for row in self._session.scalars(query))
+
+    def list_summary_sources(
+        self, *, user_id: UUID, task_id: UUID
+    ) -> tuple[MaterialListSource, ...]:
+        page = (
+            select(ResearchMaterialRow)
+            .where(
+                ResearchMaterialRow.user_id == str(user_id),
+                ResearchMaterialRow.task_id == str(task_id),
+                ResearchMaterialRow.status != MaterialStatus.DELETED.value,
+            )
+            .order_by(ResearchMaterialRow.created_at.desc(), ResearchMaterialRow.material_id.desc())
+            .limit(100)
+            .subquery()
+        )
+        material = aliased(ResearchMaterialRow, page)
+        parse = ResearchMaterialParseVersionRow
+        job = ResearchMaterialIngestionJobRow
+        segment_count = (
+            select(func.count())
+            .where(ResearchMaterialBlockRow.parse_id == parse.parse_id)
+            .correlate(parse)
+            .scalar_subquery()
+        )
+        # Match get_material_ingestion: the latest scoped job need not target the current parse.
+        latest_job_id = (
+            select(job.job_id)
+            .where(
+                job.material_id == material.material_id,
+                job.user_id == material.user_id,
+                job.task_id == material.task_id,
+            )
+            .order_by(job.created_at.desc())
+            .limit(1)
+            .correlate(material)
+            .scalar_subquery()
+        )
+        query = (
+            select(material, parse.parse_id, parse.version, segment_count, job)
+            .outerjoin(
+                parse,
+                and_(
+                    parse.parse_id == material.current_parse_id,
+                    parse.material_id == material.material_id,
+                ),
+            )
+            .outerjoin(job, job.job_id == latest_job_id)
+            .order_by(material.created_at.desc(), material.material_id.desc())
+        )
+        sources = []
+        for material_row, parse_id, version, count, ingestion_row in self._session.execute(query):
+            item = self._to_domain(material_row)
+            assert item is not None
+            sources.append(MaterialListSource(
+                material=item,
+                parse_id=UUID(parse_id) if parse_id else None,
+                parse_version=version,
+                segment_count=count,
+                ingestion_job=self._to_ingestion(ingestion_row),
+            ))
+        return tuple(sources)
 
     def get_original(
         self, material_id: UUID, *, user_id: UUID, task_id: UUID

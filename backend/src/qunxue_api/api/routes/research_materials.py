@@ -235,10 +235,26 @@ def list_research_materials(
     current: CurrentSessionDependency,
     application: ResearchMaterialApplicationDependency,
 ) -> ResearchMaterialListResponse:
-    materials = application.list(user_id=current.user.user_id, task_id=task_id)
+    summaries = application.list_summaries(user_id=current.user.user_id, task_id=task_id)
     return ResearchMaterialListResponse(
         task_id=task_id,
-        items=[_material_response(application, item) for item in materials],
+        items=[
+            ResearchMaterialResponse.from_domain(
+                source.material,
+                parse_id=source.parse_id,
+                parse_version=source.parse_version,
+            ).model_copy(
+                update={
+                    "segment_count": source.segment_count,
+                    "ingestion_job_id": (
+                        source.ingestion_job.job_id if source.ingestion_job else None
+                    ),
+                    "ingestion_status": ingestion_status,
+                    "unavailable_reason": unavailable_reason,
+                }
+            )
+            for source, ingestion_status, unavailable_reason in summaries
+        ],
     )
 
 

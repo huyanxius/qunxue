@@ -13,6 +13,7 @@ from qunxue_api.modules.research_materials import (
     MaterialIngestionJob,
     MaterialIngestionStatus,
     MaterialKind,
+    MaterialListSource,
     MaterialNotFound,
     MaterialParseError,
     MaterialParseVersion,
@@ -139,6 +140,11 @@ class ResearchMaterialApplication:
             user_id=user_id,
             task_id=task_id,
         )
+        return self._ingestion_state_for(material, job)
+
+    def _ingestion_state_for(
+        self, material: ResearchMaterial, job: MaterialIngestionJob | None
+    ) -> tuple[MaterialIngestionStatus, MaterialIngestionJob | None, str | None]:
         if (
             material.status is MaterialStatus.FAILED
             and (job is None or job.ingestion_status is MaterialIngestionStatus.READY)
@@ -289,6 +295,18 @@ class ResearchMaterialApplication:
     def list(self, *, user_id: UUID, task_id: UUID) -> tuple[ResearchMaterial, ...]:
         self._require_task(user_id=user_id, task_id=task_id)
         return self._materials.list(user_id=user_id, task_id=task_id)
+
+    def list_summaries(
+        self, *, user_id: UUID, task_id: UUID
+    ) -> tuple[tuple[MaterialListSource, MaterialIngestionStatus, str | None], ...]:
+        self._require_task(user_id=user_id, task_id=task_id)
+        summaries = []
+        for source in self._materials.list_summary_sources(user_id=user_id, task_id=task_id):
+            if source.material.current_parse_id is not None and source.parse_id is None:
+                raise MaterialNotFound(str(source.material.current_parse_id))
+            status, _, reason = self._ingestion_state_for(source.material, source.ingestion_job)
+            summaries.append((source, status, reason))
+        return tuple(summaries)
 
     def search(
         self,
