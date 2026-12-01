@@ -1,5 +1,5 @@
 import { BrandLoading } from '../../ui/BrandLoading'
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, type ChangeEvent } from 'react'
 
 import {
   createCorrectedTranscriptVersion,
@@ -54,7 +54,7 @@ export function MediaTranscriptWorkspace({ taskId, materialId, mediaType, initia
   const [transcriptionStartedAt, setTranscriptionStartedAt] = useState<number | null>(null)
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
 
-  const load = useCallback(async (signal?: AbortSignal, selectCurrent = false) => {
+  const load = useEffectEvent(async (signal?: AbortSignal, selectCurrent = false) => {
     setLoading(true)
     setError(null)
     try {
@@ -74,7 +74,7 @@ export function MediaTranscriptWorkspace({ taskId, materialId, mediaType, initia
     } finally {
       if (!signal?.aborted) setLoading(false)
     }
-  }, [initialParseId, materialId, taskId])
+  })
 
   useEffect(() => {
     const controller = new AbortController()
@@ -84,7 +84,7 @@ export function MediaTranscriptWorkspace({ taskId, materialId, mediaType, initia
     setDraft([])
     void load(controller.signal)
     return () => controller.abort()
-  }, [load, materialId, taskId])
+  }, [materialId, taskId])
 
   const selectedVersion = workspace?.versions.find((version) => version.versionId === selectedVersionId)
     ?? workspace?.currentVersion
