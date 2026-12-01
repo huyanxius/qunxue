@@ -132,6 +132,7 @@ from qunxue_api.adapters.transcription import (
     parse_imported_transcript,
 )
 from qunxue_api.api.contracts.common import ErrorCode, ErrorDetail, ErrorResponse
+from qunxue_api.api.contracts.material_pagination import MATERIAL_CURSOR_HEADER
 from qunxue_api.api.contracts.teaching import TeachingResult
 from qunxue_api.api.request_id import REQUEST_ID_HEADER, RequestIdMiddleware, request_id_for
 from qunxue_api.api.routes.agent import CONVERSATION_CORRELATED_OPERATIONS
@@ -379,7 +380,7 @@ def create_app(
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Accept", "Content-Type", "Idempotency-Key"],
-        expose_headers=[REQUEST_ID_HEADER, "Retry-After"],
+        expose_headers=[REQUEST_ID_HEADER, "Retry-After", MATERIAL_CURSOR_HEADER],
     )
     app.add_middleware(RequestIdMiddleware)
     app.state.settings = resolved_settings

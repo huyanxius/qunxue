@@ -13,6 +13,7 @@ from qunxue_api.modules.research_materials import (
     MaterialIngestionJob,
     MaterialIngestionStatus,
     MaterialKind,
+    MaterialListBoundary,
     MaterialListSource,
     MaterialNotFound,
     MaterialParseError,
@@ -25,6 +26,8 @@ from qunxue_api.modules.research_materials import (
     ResearchMaterialSearchRepository,
     ResearchMaterialSearchResult,
 )
+
+type MaterialSummary = tuple[MaterialListSource, MaterialIngestionStatus, str | None]
 
 
 class ResearchMaterialApplication:
@@ -296,12 +299,32 @@ class ResearchMaterialApplication:
         self._require_task(user_id=user_id, task_id=task_id)
         return self._materials.list(user_id=user_id, task_id=task_id)
 
-    def list_summaries(
-        self, *, user_id: UUID, task_id: UUID
-    ) -> tuple[tuple[MaterialListSource, MaterialIngestionStatus, str | None], ...]:
+    def list_summaries(self, *, user_id: UUID, task_id: UUID) -> tuple[MaterialSummary, ...]:
         self._require_task(user_id=user_id, task_id=task_id)
+        return self._summarize_sources(
+            self._materials.list_summary_sources(user_id=user_id, task_id=task_id)
+        )
+
+    def list_summary_page(
+        self, *, user_id: UUID, task_id: UUID, limit: int, after: MaterialListBoundary | None
+    ) -> tuple[tuple[MaterialSummary, ...], MaterialListBoundary | None]:
+        self._require_task(user_id=user_id, task_id=task_id)
+        sources, has_more = self._materials.list_summary_page(
+            user_id=user_id, task_id=task_id, limit=limit, after=after
+        )
+        summaries = self._summarize_sources(sources)
+        next_boundary = (
+            MaterialListBoundary(sources[-1].material.created_at, sources[-1].material.material_id)
+            if has_more
+            else None
+        )
+        return summaries, next_boundary
+
+    def _summarize_sources(
+        self, sources: tuple[MaterialListSource, ...]
+    ) -> tuple[MaterialSummary, ...]:
         summaries = []
-        for source in self._materials.list_summary_sources(user_id=user_id, task_id=task_id):
+        for source in sources:
             if source.material.current_parse_id is not None and source.parse_id is None:
                 raise MaterialNotFound(str(source.material.current_parse_id))
             status, _, reason = self._ingestion_state_for(source.material, source.ingestion_job)

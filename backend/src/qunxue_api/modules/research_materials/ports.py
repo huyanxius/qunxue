@@ -39,6 +39,14 @@ class MaterialListSource:
     ingestion_job: MaterialIngestionJob | None
 
 
+@dataclass(frozen=True, slots=True)
+class MaterialListBoundary:
+    """Last visible key in the descending task list."""
+
+    created_at: datetime
+    material_id: UUID
+
+
 @runtime_checkable
 class ResearchMaterialRepository(Protocol):
     def create(
@@ -79,6 +87,10 @@ class ResearchMaterialRepository(Protocol):
     def list_summary_sources(
         self, *, user_id: UUID, task_id: UUID
     ) -> tuple[MaterialListSource, ...]: ...
+
+    def list_summary_page(
+        self, *, user_id: UUID, task_id: UUID, limit: int, after: MaterialListBoundary | None
+    ) -> tuple[tuple[MaterialListSource, ...], bool]: ...
 
     def get_original(
         self, material_id: UUID, *, user_id: UUID, task_id: UUID

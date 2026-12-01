@@ -33,6 +33,7 @@ from qunxue_api.modules.research_materials.literature_exchange import (
 from qunxue_api.modules.research_materials.ports import (
     MaterialAnchorKey,
     MaterialAnchorSource,
+    MaterialListBoundary,
     MaterialListSource,
     ResearchMaterialRepository,
     ResearchMaterialSearchRepository,
@@ -78,6 +79,7 @@ __all__ = [
     "MaterialKind",
     "MaterialIngestionJob",
     "MaterialIngestionStatus",
+    "MaterialListBoundary",
     "MaterialListSource",
     "MaterialLocator",
     "MaterialNotFound",
