@@ -84,7 +84,7 @@ export const defaultBoundaryPolicy = Object.freeze({
     'api/system.ts',
     'api/roadshow.ts',
   ]),
-  httpRuntimeAdapters: Object.freeze(['api/client.ts', 'modules/research-agent/researchAgentApi.ts']),
+  httpRuntimeAdapters: Object.freeze(['api/client.ts']),
 })
 
 const sourceExtension = /\.tsx?$/

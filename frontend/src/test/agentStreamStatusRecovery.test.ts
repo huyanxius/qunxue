@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { apiClient } from '../api/client'
 import { ApiRequestError } from '../api/error'
 import { subscribeToSessionRejected } from '../api/sessionEvents'
 import { streamAgentTurn } from '../modules/research-agent'
 
 const turn = { conversation_id: 'conversation-1', message: '保留的问题', idempotencyKey: 'same-run-key' }
+const terminal = 'event: turn_failed\ndata: {"code":"turn_timeout","message":"等待响应超时"}\n\n'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -118,5 +120,133 @@ describe('Agent raw streaming HTTP rejection', () => {
     } finally {
       unsubscribe()
     }
+  })
+
+  it('uses the configured SDK transport for streams without borrowing its JSON parser', async () => {
+    const initial = apiClient.getConfig()
+    const configured = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(terminal))
+    const fallback = vi.fn(async () => new Response(terminal))
+    const onEvent = vi.fn()
+    apiClient.setConfig({ baseUrl: 'https://api.qunxue.test/root', credentials: 'same-origin', fetch: configured })
+    vi.stubGlobal('fetch', fallback)
+    try {
+      await streamAgentTurn(turn, onEvent)
+      expect(configured).toHaveBeenCalledTimes(1)
+      const [url, init] = configured.mock.calls[0]
+      expect(url).toBe('https://api.qunxue.test/root/api/agent/turns')
+      expect(init).toMatchObject({ method: 'POST', credentials: 'same-origin' })
+      expect(new Headers(init?.headers).get('Accept')).toBe('text/event-stream')
+      expect(new Headers(init?.headers).get('Idempotency-Key')).toBe(turn.idempotencyKey)
+      expect(fallback).not.toHaveBeenCalled()
+      expect(onEvent).toHaveBeenCalledWith({ type: 'turn_failed', code: 'turn_timeout', message: '等待响应超时' })
+    } finally {
+      apiClient.setConfig(initial)
+    }
+  })
+
+  it('never replays a turn when the event subscriber throws a TypeError', async () => {
+    vi.useFakeTimers()
+    const fetch = vi.fn(async () => new Response('event: assistant_delta\ndata: {"delta":"片段"}\n\n'))
+    vi.stubGlobal('fetch', fetch)
+    const failure = new TypeError('event consumer fault')
+    const onEvent = vi.fn(() => { throw failure })
+    const checked = expect(streamAgentTurn(turn, onEvent)).rejects.toBe(failure)
+    await vi.advanceTimersByTimeAsync(1750)
+    await checked
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(onEvent).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('preserves the caller deadline reason if canceling a pending replay', async () => {
+    vi.useFakeTimers()
+    const fetch = vi.fn(async () => { throw new TypeError('offline') })
+    vi.stubGlobal('fetch', fetch)
+    const controller = new AbortController()
+    const reason = new DOMException('caller deadline', 'TimeoutError')
+    const promise = streamAgentTurn(turn, () => {}, controller.signal).catch((error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(vi.getTimerCount()).toBe(1)
+    controller.abort(reason)
+    await vi.advanceTimersByTimeAsync(1750)
+    expect(await promise).toBe(reason)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each([200, 401])('releases the unread body of a late %i after the calling scope ends', async (status) => {
+    const controller = new AbortController()
+    const reason = new DOMException('旧页面已关闭', 'AbortError')
+    const cancel = vi.fn()
+    const onEvent = vi.fn()
+    let send!: (response: Response) => void
+    const fetch = vi.fn(() => new Promise<Response>((resolve) => { send = resolve }))
+    vi.stubGlobal('fetch', fetch)
+    const checked = expect(streamAgentTurn(turn, onEvent, controller.signal)).rejects.toBe(reason)
+    controller.abort(reason)
+    send(new Response(new ReadableStream({ cancel }), { status }))
+    await checked
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(reason)
+    expect(onEvent).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancels a held read when the caller stops even if the body ignores the fetch signal', async () => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    const reason = new DOMException('已取消本次读取', 'AbortError')
+    const cancel = vi.fn()
+    let close!: () => void
+    const fetch = vi.fn(async () => new Response(new ReadableStream({
+      start(source) { close = () => source.close() },
+      cancel,
+    })))
+    vi.stubGlobal('fetch', fetch)
+    let settled = false
+    const run = streamAgentTurn(turn, () => {}, controller.signal).catch((error: unknown) => {
+      settled = true
+      return error
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    controller.abort(reason)
+    await vi.advanceTimersByTimeAsync(0)
+    const settledOnAbort = settled
+    if (!settledOnAbort) close() // make the old implementation settle for the comparison
+    expect(await run).toBe(reason)
+    expect(settledOnAbort).toBe(true)
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(reason)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('has no local retry or deadline while headers and idle SSE are expected', async () => {
+    vi.useFakeTimers()
+    const onEvent = vi.fn()
+    let send!: (response: Response) => void
+    const fetch = vi.fn(() => new Promise<Response>((resolve) => { send = resolve }))
+    vi.stubGlobal('fetch', fetch)
+    const run = streamAgentTurn(turn, onEvent)
+    await vi.advanceTimersByTimeAsync(35_000)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(onEvent).not.toHaveBeenCalled()
+
+    let emit!: (bytes: Uint8Array) => void
+    const cancel = vi.fn()
+    send(new Response(new ReadableStream({
+      start(controller) { emit = (bytes) => controller.enqueue(bytes) },
+      cancel,
+    })))
+    const encode = new TextEncoder()
+    for (let i = 0; i < 60; i++) {
+      emit(encode.encode(': heartbeat\n\n'))
+      await vi.advanceTimersByTimeAsync(5_000)
+    }
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(onEvent).not.toHaveBeenCalled()
+    emit(encode.encode(terminal))
+    await run
+    expect(onEvent).toHaveBeenCalledExactlyOnceWith({ type: 'turn_failed', code: 'turn_timeout', message: '等待响应超时' })
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
