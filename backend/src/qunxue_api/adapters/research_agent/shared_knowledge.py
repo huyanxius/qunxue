@@ -65,6 +65,12 @@ class SharedKnowledgeReferences:
                 reverse=True,
             )
             selected = [key for score, key in ranked if score > 0][:8]
+        # Retrieval may call an external service while availability changes.
+        # Refresh membership before returning evidence from its old snapshot.
+        allowed = {
+            str(doc.id) for doc in self.application.documents(user_id, kb_id, ready_only=True)
+        }
+        selected = [key for key in selected if str(coordinates[key][0].id) in allowed]
         items = []
         for key in selected:
             doc, segment = coordinates[key]

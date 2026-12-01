@@ -63,7 +63,6 @@ export function MediaTranscriptWorkspace({ taskId, materialId, mediaType, initia
       setWorkspace(next)
       setSelectedVersionId((current) => {
         if (selectCurrent) return next.currentVersion?.versionId ?? next.versions[0]?.versionId ?? null
-        if (initialParseId && next.versions.some((version) => version.versionId === initialParseId)) return initialParseId
         if (current && next.versions.some((version) => version.versionId === current)) return current
         return next.currentVersion?.versionId ?? next.versions[0]?.versionId ?? null
       })
@@ -74,7 +73,7 @@ export function MediaTranscriptWorkspace({ taskId, materialId, mediaType, initia
     } finally {
       if (!signal?.aborted) setLoading(false)
     }
-  }, [initialParseId, materialId, taskId])
+  }, [materialId, taskId])
 
   useEffect(() => {
     const controller = new AbortController()

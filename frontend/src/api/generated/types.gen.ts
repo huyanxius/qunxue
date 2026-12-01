@@ -10015,6 +10015,70 @@ export type SetQualitativeMethodRequest = {
 };
 
 /**
+ * SharedDocumentAvailabilityEventResponse
+ */
+export type SharedDocumentAvailabilityEventResponse = {
+    /**
+     * Actor User Id
+     */
+    actor_user_id: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+    /**
+     * Event Id
+     */
+    event_id: string;
+};
+
+/**
+ * SharedDocumentAvailabilityEventsResponse
+ */
+export type SharedDocumentAvailabilityEventsResponse = {
+    /**
+     * Items
+     */
+    items: Array<SharedDocumentAvailabilityEventResponse>;
+};
+
+/**
+ * SharedDocumentProvenanceResponse
+ *
+ * Server-owned upload lineage, exposed only to the document owner.
+ */
+export type SharedDocumentProvenanceResponse = {
+    /**
+     * Content Hash
+     */
+    content_hash: string;
+    /**
+     * Document Id
+     */
+    document_id: string;
+    /**
+     * Knowledge Base Id
+     */
+    knowledge_base_id: string;
+    /**
+     * Parse Id
+     */
+    parse_id: string;
+    /**
+     * Uploaded At
+     */
+    uploaded_at: string;
+    /**
+     * Uploaded By User Id
+     */
+    uploaded_by_user_id: string;
+};
+
+/**
  * SharedDocumentResponse
  */
 export type SharedDocumentResponse = {
@@ -10022,6 +10086,10 @@ export type SharedDocumentResponse = {
      * Created At
      */
     created_at: string;
+    /**
+     * Enabled
+     */
+    enabled?: boolean;
     /**
      * Error Message
      */
@@ -10059,6 +10127,7 @@ export type SharedDocumentResponse = {
      * Parse Id
      */
     parse_id: string;
+    provenance?: SharedDocumentProvenanceResponse | null;
     /**
      * Size Bytes
      */
@@ -11630,6 +11699,16 @@ export type UpdateResearchTaskRequest = {
      * Project Title
      */
     project_title?: string | null;
+};
+
+/**
+ * UpdateSharedDocumentAvailabilityRequest
+ */
+export type UpdateSharedDocumentAvailabilityRequest = {
+    /**
+     * Enabled
+     */
+    enabled: boolean;
 };
 
 /**
@@ -19756,6 +19835,104 @@ export type DetachSharedDocumentResponses = {
 };
 
 export type DetachSharedDocumentResponse = DetachSharedDocumentResponses[keyof DetachSharedDocumentResponses];
+
+export type UpdateSharedDocumentAvailabilityData = {
+    body: UpdateSharedDocumentAvailabilityRequest;
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Kb Id
+         */
+        kb_id: string;
+        /**
+         * Document Id
+         */
+        document_id: string;
+    };
+    query?: never;
+    url: '/api/shared-knowledge-bases/{kb_id}/documents/{document_id}/availability';
+};
+
+export type UpdateSharedDocumentAvailabilityErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * Not Found
+     */
+    404: ErrorResponse;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorResponse;
+};
+
+export type UpdateSharedDocumentAvailabilityError = UpdateSharedDocumentAvailabilityErrors[keyof UpdateSharedDocumentAvailabilityErrors];
+
+export type UpdateSharedDocumentAvailabilityResponses = {
+    /**
+     * Successful Response
+     */
+    200: SharedDocumentResponse;
+};
+
+export type UpdateSharedDocumentAvailabilityResponse = UpdateSharedDocumentAvailabilityResponses[keyof UpdateSharedDocumentAvailabilityResponses];
+
+export type ListSharedDocumentAvailabilityEventsData = {
+    body?: never;
+    path: {
+        /**
+         * Kb Id
+         */
+        kb_id: string;
+        /**
+         * Document Id
+         */
+        document_id: string;
+    };
+    query?: never;
+    url: '/api/shared-knowledge-bases/{kb_id}/documents/{document_id}/availability-events';
+};
+
+export type ListSharedDocumentAvailabilityEventsErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * Not Found
+     */
+    404: ErrorResponse;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorResponse;
+};
+
+export type ListSharedDocumentAvailabilityEventsError = ListSharedDocumentAvailabilityEventsErrors[keyof ListSharedDocumentAvailabilityEventsErrors];
+
+export type ListSharedDocumentAvailabilityEventsResponses = {
+    /**
+     * Successful Response
+     */
+    200: SharedDocumentAvailabilityEventsResponse;
+};
+
+export type ListSharedDocumentAvailabilityEventsResponse = ListSharedDocumentAvailabilityEventsResponses[keyof ListSharedDocumentAvailabilityEventsResponses];
 
 export type OrganizeSharedDocumentData = {
     body?: never;

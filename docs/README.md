@@ -8,6 +8,7 @@
 - [`ARCHITECTURE.md`](ARCHITECTURE.md)：模块职责、依赖方向、公共入口和改动位置。
 - [`DECISIONS.md`](DECISIONS.md)：工程决策记录。
 - [`engineering/STATUS.md`](engineering/STATUS.md)：当前工程能力、未完成边界与风险。
+- [`security/README.md`](security/README.md)：互联网产品安全建设范围、任务卡与交付规范；学校私有化另作扩展。
 - [`../CONTRIBUTING.md`](../CONTRIBUTING.md)：Issue、分支、提交、PR 与 Review 流程。
 
 ## 产品文档

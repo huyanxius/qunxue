@@ -55,6 +55,7 @@ class SharedDocument:
     knowledge_error: str | None = None
     index_status: str = "queued"
     index_error: str | None = None
+    enabled: bool = True
 
 
 class SharedKnowledgeRepository(Protocol):
@@ -69,6 +70,9 @@ class SharedKnowledgeRepository(Protocol):
     def documents(self, kb_id: UUID) -> tuple[SharedDocument, ...]: ...
     def detach(self, kb_id: UUID, document_id: UUID | None = None) -> None: ...
     def commit(self) -> None: ...
+    def set_document_enabled(self, user_id: UUID, kb_id: UUID, document_id: UUID,
+                             enabled: bool) -> None: ...
+    def availability_events(self, kb_id: UUID, document_id: UUID) -> tuple[dict, ...]: ...
 
 
 class SharedKnowledgeService:
@@ -140,7 +144,10 @@ class SharedKnowledgeService:
             doc
             for doc in self.repository.documents(kb_id)
             if doc.owner_user_id == kb.owner_user_id
-            and (not ready_only and user_id == kb.owner_user_id or doc.status == "ready")
+            and (
+                not ready_only and user_id == kb.owner_user_id
+                or doc.status == "ready" and doc.enabled
+            )
         )
 
     def source(self, user_id: UUID, kb_id: UUID, document_id: UUID, segment_id: str | None = None):
@@ -148,7 +155,7 @@ class SharedKnowledgeService:
             (
                 doc
                 for doc in self.documents(user_id, kb_id)
-                if doc.id == document_id and doc.status == "ready"
+                if doc.id == document_id and doc.status == "ready" and doc.enabled
             ),
             None,
         )
@@ -162,3 +169,18 @@ class SharedKnowledgeService:
         self.require_manage(user_id, kb_id)
         self.repository.detach(kb_id, document_id)
         self.repository.commit()
+
+    def set_document_enabled(self, user_id: UUID, kb_id: UUID, document_id: UUID,
+                             enabled: bool):
+        self.require_manage(user_id, kb_id)
+        if not any(doc.id == document_id for doc in self.documents(user_id, kb_id)):
+            raise SharedKnowledgeUnavailable()
+        self.repository.set_document_enabled(user_id, kb_id, document_id, enabled)
+        self.repository.commit()
+        return next(doc for doc in self.documents(user_id, kb_id) if doc.id == document_id)
+
+    def document_availability_events(self, user_id: UUID, kb_id: UUID, document_id: UUID):
+        self.require_manage(user_id, kb_id)
+        if not any(doc.id == document_id for doc in self.documents(user_id, kb_id)):
+            raise SharedKnowledgeUnavailable()
+        return self.repository.availability_events(kb_id, document_id)
