@@ -5,7 +5,7 @@ import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
 import { CheckCircleIcon, CircleNotchIcon, DownloadSimpleIcon, WarningCircleIcon } from '@phosphor-icons/react'
-import { type CSSProperties, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type ErrorInfo, type KeyboardEvent, type RefObject, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 
 import {
@@ -37,6 +37,8 @@ import {
   type ResearchCycleSnapshot,
 } from '../../modules/research-materials'
 import type { AgentConversation } from '../../modules/research-agent'
+import { ErrorState } from '../../ui/FeedbackStates'
+import { RecoveryBoundary } from '../../ui/RecoveryBoundary'
 import { openPrintPreview } from '../../ui/printDocument'
 import { PageContent, PageShell } from '../ui/PageShell'
 import { M5ResearchDeliveryController } from './M5ResearchDeliveryController'
@@ -177,6 +179,39 @@ function selectCurrentDocument(
     ?? (currentId ? items.find((item) => mode === 'framework' ? item.document_id === currentId : item.theory_plan_id === currentId) : undefined)
     ?? items[0]
     ?? null
+}
+
+type ResearchEditor = ReturnType<typeof useEditor>
+
+function ResearchEditorSurface({ editor, restoreFocus }: { editor: ResearchEditor; restoreFocus: RefObject<boolean> }) {
+  useEffect(() => {
+    if (!editor || !restoreFocus.current) return
+    restoreFocus.current = false
+    editor.commands.focus()
+  }, [editor, restoreFocus])
+  return <EditorContent editor={editor} className="research-document-editor" aria-label="研究文档正文" />
+}
+
+function reportEditorRenderError(error: unknown, info: ErrorInfo) {
+  console.error('Research document editor render error', error, info.componentStack)
+}
+
+function RecoverableResearchEditor({ editor, scope }: { editor: ResearchEditor; scope: string }) {
+  const restoreFocus = useRef(false)
+  // The editor and the autosave controller stay above this view-only boundary.
+  return <RecoveryBoundary
+    resetKey={scope}
+    onError={reportEditorRenderError}
+    renderFallback={(retry) => <ErrorState
+      title="编辑器暂时无法显示"
+      detail="你的编辑内容仍在本页。重试不会刷新页面。"
+      retryLabel="重试编辑器"
+      onRetry={() => { restoreFocus.current = true; retry() }}
+      focusRetry
+    />}
+  >
+    <ResearchEditorSurface editor={editor} restoreFocus={restoreFocus} />
+  </RecoveryBoundary>
 }
 
 export function ResearchDocumentWorkbench({
@@ -1011,7 +1046,7 @@ export function ResearchDocumentWorkbench({
                 <label className="qx-field-control document-formatting__file">导入模板 CSS<input aria-label="导入模板 CSS" type="file" accept=".css,text/css" onChange={(event) => void importPrintCss(event.target.files?.[0])} /></label>
                 <button className="qx-tool-control" type="button" onClick={() => void applyFormatting()}>应用格式并形成新版本</button>
               </section>
-              {!wholeDocument ? <EditorContent editor={editor} className="research-document-editor" aria-label="研究文档正文" /> : null}
+              {!wholeDocument ? <RecoverableResearchEditor editor={editor} scope={`${document.document_id}:${activeSectionId}`} /> : null}
               {activeSection?.citation_refs?.length ? <aside className="document-citations" aria-label="结构化引用">
                 <span>结构化引用</span>
                 <ul>{activeSection.citation_refs.map((citation) => <li key={citation.citation_id}>

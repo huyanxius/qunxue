@@ -398,6 +398,7 @@ export async function findBoundaryViolations({
   allowed = sourceRoot === defaultSourceRoot ? baseline.moduleBoundaries : [],
 } = {}) {
   const appRoot = path.join(sourceRoot, 'app')
+  const uiRoot = path.join(sourceRoot, 'ui')
   const modulesRoot = path.join(sourceRoot, 'modules')
   const apiRoot = path.join(sourceRoot, 'api')
   const generatedRoot = path.join(apiRoot, 'generated')
@@ -455,6 +456,7 @@ export async function findBoundaryViolations({
     const relative = path.relative(sourceRoot, sourcePath).split(path.sep).join('/')
     const sourceModule = moduleNameFor(sourcePath, modulesRoot, moduleNames)
     const inApp = isWithin(appRoot, sourcePath)
+    const inUi = isWithin(uiRoot, sourcePath)
     const inApi = isWithin(apiRoot, sourcePath)
     const inGenerated = isWithin(generatedRoot, sourcePath)
     const isPublicIndex =
@@ -468,6 +470,9 @@ export async function findBoundaryViolations({
       `${relative} uses HTTP outside the runtime adapter`)
     report(sourceModule && facts.usesBrowserRouting,
       `${relative} uses browser routing APIs in a product module`)
+
+    report(inUi && facts.usesBrowserRouting,
+      `${relative} uses browser routing APIs in shared UI`)
 
     for (const specifier of facts.references) {
       const httpPackage = httpPackages.find((name) =>
@@ -486,12 +491,18 @@ export async function findBoundaryViolations({
         `${relative} imports routing in a product module`,
       )
 
+      report(inUi && routerPackages.some((name) => packageMatches(specifier, name)),
+        `${relative} imports routing in shared UI`)
+
       const target = resolve(sourceFile, specifier)
       if (!target) continue
       const targetModule = moduleNameFor(target, modulesRoot, moduleNames)
       const targetApp = isWithin(appRoot, target)
       const targetApi = isWithin(apiRoot, target)
       const targetGenerated = isWithin(generatedRoot, target)
+
+      report(inUi && (targetApp || targetApi || targetModule),
+        `${relative} imports app, product module or API code in shared UI`)
 
       report(isPublicIndex && moduleAdapters.has(path.resolve(target)) && !publicModuleAdapters.has(path.resolve(target)),
         `${relative} imports module adapter from its public index`)

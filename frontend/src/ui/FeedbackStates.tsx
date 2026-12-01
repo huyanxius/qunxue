@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react'
-import { BrandLoading } from '../../ui/BrandLoading'
+import { useEffect, useRef, type ReactNode } from 'react'
+import { BrandLoading } from './BrandLoading'
 
 type ActionStateProps = {
   title?: string
@@ -29,37 +29,33 @@ export function ErrorState({
   title = '页面暂时无法加载',
   detail = '请稍后重试；若问题持续存在，请保留当前地址。',
   onRetry,
-}: ActionStateProps & { onRetry?: () => void }) {
+  focusRetry = false,
+  retryLabel = '重试',
+}: ActionStateProps & { onRetry?: () => void; focusRetry?: boolean; retryLabel?: string }) {
+  const retry = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (focusRetry) retry.current?.focus() }, [focusRetry])
   return (
     <section className="state-panel" role="alert">
       <h2>{title}</h2>
       <p>{detail}</p>
       {onRetry ? (
-        <button className="state-panel__action" type="button" onClick={onRetry}>
-          重试
+        <button ref={retry} className="state-panel__action" type="button" onClick={onRetry}>
+          {retryLabel}
         </button>
       ) : null}
     </section>
   )
 }
 
-export function SessionRecoveryState({ onRetry }: { onRetry: () => void }) {
-  return (
-    <ErrorState
-      title="暂时无法确认登录状态"
-      detail="请检查网络后重试；你的研究内容不会因这次连接失败而被删除。"
-      onRetry={onRetry}
-    />
-  )
-}
-
-export function NotFoundState({ homeHref = '/' }: { homeHref?: string }) {
+export function NotFoundState({ action }: { action: ReactNode }) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { heading.current?.focus() }, [])
   return (
     <section className="not-found-state" role="alert">
       <p className="eyebrow">404 / NOT FOUND</p>
-      <h1>找不到这个页面</h1>
+      <h1 ref={heading} tabIndex={-1}>找不到这个页面</h1>
       <p>地址可能已经失效，或页面还没有开放。</p>
-      <a className="primary-action" href={homeHref}>回到首页</a>
+      {action}
     </section>
   )
 }

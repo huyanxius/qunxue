@@ -29,7 +29,7 @@ import { useResearchTask, type ResearchTask } from '../../modules/socio-match-wo
 import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { ResearchAgentConversationPage } from '../agent/ResearchAgentConversationPage'
 import { PageContent, PageShell } from '../ui/PageShell'
-import { ErrorState, LoadingState } from '../ui/States'
+import { ErrorState, LoadingState } from '../../ui/FeedbackStates'
 import { ResearchDocumentWorkbench, type ResearchDocumentWorkspaceContext } from './ResearchDocumentWorkbench'
 import {
   readResearchWorkspaceResumePath,

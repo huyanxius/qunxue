@@ -1,9 +1,5 @@
-import type { ErrorInfo, PropsWithChildren, ReactNode } from 'react'
-import { Component } from 'react'
-
-type State = {
-  error: Error | null
-}
+import type { ErrorInfo, PropsWithChildren } from 'react'
+import { RecoveryBoundary } from '../ui/RecoveryBoundary'
 
 export function FatalErrorState({
   onReload,
@@ -25,21 +21,12 @@ export function FatalErrorState({
   )
 }
 
-export class ErrorBoundary extends Component<PropsWithChildren, State> {
-  state: State = { error: null }
+function reportApplicationError(error: unknown, info: ErrorInfo) {
+  console.error('Uncaught application error', error, info.componentStack)
+}
 
-  static getDerivedStateFromError(error: Error): State {
-    return { error }
-  }
-
-  componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('Uncaught application error', error, info.componentStack)
-  }
-
-  render(): ReactNode {
-    if (this.state.error) {
-      return <FatalErrorState />
-    }
-    return this.props.children
-  }
+export function ErrorBoundary({ children }: PropsWithChildren) {
+  return <RecoveryBoundary onError={reportApplicationError} renderFallback={() => <FatalErrorState />}>
+    {children}
+  </RecoveryBoundary>
 }
