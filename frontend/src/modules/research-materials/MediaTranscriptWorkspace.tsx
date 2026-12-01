@@ -1,5 +1,5 @@
 import { BrandLoading } from '../../ui/BrandLoading'
-import { useEffect, useEffectEvent, useRef, useState, type ChangeEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 
 import {
   createCorrectedTranscriptVersion,
@@ -54,7 +54,12 @@ export function MediaTranscriptWorkspace({ taskId, materialId, mediaType, initia
   const [transcriptionStartedAt, setTranscriptionStartedAt] = useState<number | null>(null)
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
 
-  const load = useEffectEvent(async (signal?: AbortSignal, selectCurrent = false) => {
+  const initialParseIdRef = useRef(initialParseId)
+  useEffect(() => {
+    initialParseIdRef.current = initialParseId
+  }, [initialParseId])
+
+  const load = useCallback(async (signal?: AbortSignal, selectCurrent = false) => {
     setLoading(true)
     setError(null)
     try {
@@ -63,7 +68,8 @@ export function MediaTranscriptWorkspace({ taskId, materialId, mediaType, initia
       setWorkspace(next)
       setSelectedVersionId((current) => {
         if (selectCurrent) return next.currentVersion?.versionId ?? next.versions[0]?.versionId ?? null
-        if (initialParseId && next.versions.some((version) => version.versionId === initialParseId)) return initialParseId
+        const requestedParseId = initialParseIdRef.current
+        if (requestedParseId && next.versions.some((version) => version.versionId === requestedParseId)) return requestedParseId
         if (current && next.versions.some((version) => version.versionId === current)) return current
         return next.currentVersion?.versionId ?? next.versions[0]?.versionId ?? null
       })
@@ -74,7 +80,7 @@ export function MediaTranscriptWorkspace({ taskId, materialId, mediaType, initia
     } finally {
       if (!signal?.aborted) setLoading(false)
     }
-  })
+  }, [materialId, taskId])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -84,7 +90,7 @@ export function MediaTranscriptWorkspace({ taskId, materialId, mediaType, initia
     setDraft([])
     void load(controller.signal)
     return () => controller.abort()
-  }, [materialId, taskId])
+  }, [load, materialId, taskId])
 
   const selectedVersion = workspace?.versions.find((version) => version.versionId === selectedVersionId)
     ?? workspace?.currentVersion
