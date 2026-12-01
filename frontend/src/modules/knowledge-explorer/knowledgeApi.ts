@@ -135,8 +135,13 @@ function entryDetail(
   }
 }
 
-export async function readCurrentKnowledgeRelease() {
-  const { data } = await getCurrentKnowledgeRelease({ client: apiClient })
+export async function readCurrentKnowledgeRelease(
+  options?: { signal?: AbortSignal },
+) {
+  const { data } = await getCurrentKnowledgeRelease({
+    client: apiClient,
+    signal: options?.signal,
+  })
   if (!data) throw new Error('知识服务暂时不可用')
   return release(data)
 }
@@ -157,9 +162,13 @@ export async function readKnowledgeEntry(input: {
   return entryDetail(data)
 }
 
-export async function readKnowledgeDirectory(releaseId: string) {
+export async function readKnowledgeDirectory(
+  releaseId: string,
+  options?: { signal?: AbortSignal },
+) {
   const { data } = await getKnowledgeDirectory({
     client: apiClient,
+    signal: options?.signal,
     query: { knowledge_release_id: releaseId },
   })
   if (!data) throw new Error('知识服务暂时不可用')
@@ -191,9 +200,11 @@ export async function searchKnowledgeEntries(input: {
   categoryId?: string
   cursor?: string
   limit?: number
+  signal?: AbortSignal
 }) {
   const { data } = await listKnowledgeEntries({
     client: apiClient,
+    signal: input.signal,
     query: {
       knowledge_release_id: input.releaseId,
       query: input.query,

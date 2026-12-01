@@ -13,13 +13,31 @@ import { KnowledgeEntryList } from './KnowledgeEntryList'
 import { KnowledgeLibraryShader } from './KnowledgeLibraryShader'
 import type { KnowledgeDirectoryDimension } from './directoryTree'
 import type { KnowledgeEntrySummary } from './types'
-import type { KnowledgeUrlState } from './urlState'
-import { describeTaxonomyNode, dimensionTone } from './taxonomyPresentation'
+import {
+  clearKnowledgeFilters,
+  normalizeKnowledgeQuery,
+  withKnowledgeCategory,
+  withKnowledgeDimension,
+  withKnowledgeQuery,
+  type KnowledgeUrlState,
+} from './urlState'
+import {
+  describeTaxonomyNode,
+  dimensionTone,
+} from './taxonomyPresentation'
 import './knowledge-ui.css'
 import './knowledge-library.css'
 
-export type KnowledgeReleaseViewState = 'loading' | 'ready' | 'unavailable'
-export type KnowledgeResultViewState = 'loading' | 'ready' | 'empty' | 'error'
+export type KnowledgeReleaseViewState =
+  | 'loading'
+  | 'ready'
+  | 'unavailable'
+
+export type KnowledgeResultViewState =
+  | 'loading'
+  | 'ready'
+  | 'empty'
+  | 'error'
 
 interface KnowledgeLibraryViewProps {
   state: KnowledgeUrlState
@@ -28,6 +46,7 @@ interface KnowledgeLibraryViewProps {
   releaseError: string
   resultState: KnowledgeResultViewState
   resultError: string
+  loadMoreError?: string
   directory: readonly KnowledgeDirectoryDimension[]
   selectedDimension?: KnowledgeDirectoryDimension
   selectedCategoryTitle?: string
@@ -54,14 +73,26 @@ function DimensionOverview({
   onSelectCategory: (categoryId: string) => void
 }) {
   const tone = dimensionTone(dimension.nodeId)
+
   return (
-    <section className="knowledge-collection" aria-labelledby="knowledge-collection-title" data-dimension-tone={tone}>
+    <section
+      className="knowledge-collection"
+      aria-labelledby="knowledge-collection-title"
+      data-dimension-tone={tone}
+    >
       <header className="knowledge-collection__hero">
         <span>{dimension.nodeId}</span>
         <h2 id="knowledge-collection-title">{dimension.title}</h2>
-        <p>{dimension.entryCount} 条知识，按固定 taxonomy 归入 {dimension.categories.length} 个一级目录。</p>
+        <p>
+          {dimension.entryCount} 条知识，按固定 taxonomy 归入{' '}
+          {dimension.categories.length} 个一级目录。
+        </p>
       </header>
-      <section className="knowledge-collection__index" aria-labelledby="knowledge-collection-index-title">
+
+      <section
+        className="knowledge-collection__index"
+        aria-labelledby="knowledge-collection-index-title"
+      >
         <header>
           <h3 id="knowledge-collection-index-title">目录</h3>
           <span>{dimension.categories.length} 个分类</span>
@@ -70,20 +101,29 @@ function DimensionOverview({
           {dimension.categories.map((category) => {
             const presentation = describeTaxonomyNode(category.title)
             return (
-            <li key={category.nodeId} data-node-kind={presentation.kind}>
-              <button
-                type="button"
-                aria-label={`浏览 ${category.title}`}
-                onClick={() => onSelectCategory(category.nodeId)}
+              <li
+                key={category.nodeId}
+                data-node-kind={presentation.kind}
               >
-                <span className="knowledge-collection__node-badge">{presentation.badge ?? '·'}</span>
-                <span className="knowledge-collection__node-copy">
-                  <strong>{presentation.label}</strong>
-                  <small>{category.entryCount} 条知识</small>
-                </span>
-                <ArrowRightIcon size={15} weight="regular" aria-hidden="true" />
-              </button>
-            </li>
+                <button
+                  type="button"
+                  aria-label={`浏览 ${category.title}`}
+                  onClick={() => onSelectCategory(category.nodeId)}
+                >
+                  <span className="knowledge-collection__node-badge">
+                    {presentation.badge ?? '·'}
+                  </span>
+                  <span className="knowledge-collection__node-copy">
+                    <strong>{presentation.label}</strong>
+                    <small>{category.entryCount} 条知识</small>
+                  </span>
+                  <ArrowRightIcon
+                    size={15}
+                    weight="regular"
+                    aria-hidden="true"
+                  />
+                </button>
+              </li>
             )
           })}
         </ol>
@@ -99,6 +139,7 @@ export function KnowledgeLibraryView({
   releaseError,
   resultState,
   resultError,
+  loadMoreError,
   directory,
   selectedDimension,
   selectedCategoryTitle,
@@ -117,13 +158,16 @@ export function KnowledgeLibraryView({
   onRetry,
 }: KnowledgeLibraryViewProps) {
   const [mobileCatalogOpen, setMobileCatalogOpen] = useState(false)
-  const showEntries = Boolean(state.query || state.categoryId)
-  const hasFilters = Boolean(state.query || state.dimensionId || state.categoryId)
+  const normalizedQuery = normalizeKnowledgeQuery(state.query)
+  const showEntries = Boolean(normalizedQuery || state.categoryId)
+  const hasFilters = Boolean(
+    normalizedQuery || state.dimensionId || state.categoryId,
+  )
   const activeDimension = selectedDimension ?? directory[0]
 
   function updateState(nextState: KnowledgeUrlState) {
     setMobileCatalogOpen(false)
-    onStateChange({ ...nextState, loadedPages: undefined })
+    onStateChange(nextState)
   }
 
   function submitSearch(event: FormEvent<HTMLFormElement>) {
@@ -136,20 +180,46 @@ export function KnowledgeLibraryView({
     <section
       className="knowledge-surface knowledge-library"
       data-release-state={releaseState}
-      data-dimension-tone={activeDimension ? dimensionTone(activeDimension.nodeId) : undefined}
+      data-dimension-tone={
+        activeDimension
+          ? dimensionTone(activeDimension.nodeId)
+          : undefined
+      }
     >
       <KnowledgeLibraryShader />
-      <aside className="knowledge-library__sidebar" data-mobile-open={mobileCatalogOpen}>
+
+      <aside
+        className="knowledge-library__sidebar"
+        data-mobile-open={mobileCatalogOpen}
+      >
         <header className="knowledge-library__identity">
           <BooksIcon size={18} weight="regular" aria-hidden="true" />
           <h1>知识库</h1>
-          <button className="mobile-only" type="button" aria-expanded={mobileCatalogOpen} onClick={() => setMobileCatalogOpen((open) => !open)}>{mobileCatalogOpen ? '收起目录' : '浏览目录'}</button>
+          <button
+            className="mobile-only"
+            type="button"
+            aria-expanded={mobileCatalogOpen}
+            onClick={() => setMobileCatalogOpen((open) => !open)}
+          >
+            {mobileCatalogOpen ? '收起目录' : '浏览目录'}
+          </button>
           {releaseState === 'ready' ? <small>{catalogTotal}</small> : null}
         </header>
 
-        <form className="knowledge-library__search" aria-label="搜索知识库" onSubmit={submitSearch}>
-          <MagnifyingGlassIcon size={15} weight="regular" aria-hidden="true" />
-          <label htmlFor="knowledge-query" className="knowledge-ui__visually-hidden">
+        <form
+          className="knowledge-library__search"
+          aria-label="搜索知识库"
+          onSubmit={submitSearch}
+        >
+          <MagnifyingGlassIcon
+            size={15}
+            weight="regular"
+            aria-hidden="true"
+          />
+          <label
+            htmlFor="knowledge-query"
+            className="knowledge-ui__visually-hidden"
+          >
             搜索理论、概念或方法
           </label>
           <input
@@ -159,8 +229,16 @@ export function KnowledgeLibraryView({
             onChange={(event) => onQueryInputChange(event.target.value)}
             placeholder="搜索知识库"
           />
-          <button type="submit" aria-label="提交搜索" disabled={releaseState === 'loading'}>
-            <ArrowRightIcon size={14} weight="bold" aria-hidden="true" />
+          <button
+            type="submit"
+            aria-label="提交搜索"
+            disabled={releaseState === 'loading'}
+          >
+            <ArrowRightIcon
+              size={14}
+              weight="bold"
+              aria-hidden="true"
+            />
           </button>
         </form>
 
@@ -169,8 +247,12 @@ export function KnowledgeLibraryView({
             directory={directory}
             selectedDimension={selectedDimension}
             selectedCategoryId={state.categoryId}
-            onSelectDimension={(dimensionId) => updateState({ ...state, dimensionId, categoryId: undefined })}
-            onSelectCategory={(dimensionId, categoryId) => updateState({ ...state, dimensionId, categoryId })}
+            onSelectDimension={(dimensionId) => updateState(
+              withKnowledgeDimension(state, dimensionId),
+            )}
+            onSelectCategory={(dimensionId, categoryId) => updateState(
+              withKnowledgeCategory(state, dimensionId, categoryId),
+            )}
           />
         ) : null}
       </aside>
@@ -179,14 +261,26 @@ export function KnowledgeLibraryView({
         <header className="knowledge-library__topbar">
           <p>
             <span>知识库</span>
-            {activeDimension ? <><b>/</b>{activeDimension.title}</> : null}
-            {selectedCategoryTitle ? <><b>/</b>{selectedCategoryTitle}</> : null}
+            {activeDimension ? (
+              <><b>/</b>{activeDimension.title}</>
+            ) : null}
+            {selectedCategoryTitle ? (
+              <><b>/</b>{selectedCategoryTitle}</>
+            ) : null}
           </p>
           <div className="knowledge-library__toolbar">
             <span>{catalogTotal} 条知识</span>
             {onOpenGraph ? (
-              <button type="button" aria-label="打开知识图谱" onClick={onOpenGraph}>
-                <TreeStructureIcon size={15} weight="regular" aria-hidden="true" />
+              <button
+                type="button"
+                aria-label="打开知识图谱"
+                onClick={onOpenGraph}
+              >
+                <TreeStructureIcon
+                  size={15}
+                  weight="regular"
+                  aria-hidden="true"
+                />
                 <span>打开知识图谱</span>
               </button>
             ) : null}
@@ -195,23 +289,71 @@ export function KnowledgeLibraryView({
 
         <div className="knowledge-library__content">
           {hasFilters ? (
-            <div className="knowledge-library__filters" aria-label="当前筛选条件">
-              {state.query ? (
-                <button type="button" data-filter-role="query" aria-label={`移除关键词 ${state.query}`} onClick={() => updateState({ ...state, query: undefined })}>
+            <div
+              className="knowledge-library__filters"
+              aria-label="当前筛选条件"
+            >
+              {normalizedQuery ? (
+                <button
+                  type="button"
+                  data-filter-role="query"
+                  aria-label={`移除关键词 ${state.query}`}
+                  onClick={() => updateState(
+                    withKnowledgeQuery(state, undefined),
+                  )}
+                >
                   关键词 · {state.query}<b aria-hidden="true">×</b>
                 </button>
               ) : null}
+
               {state.dimensionId ? (
-                <button type="button" data-filter-role="dimension" aria-label={`移除维度 ${selectedDimension?.title ?? state.dimensionId}`} onClick={() => updateState({ ...state, dimensionId: undefined, categoryId: undefined })}>
-                  维度 · {selectedDimension?.title ?? state.dimensionId}<b aria-hidden="true">×</b>
+                <button
+                  type="button"
+                  data-filter-role="dimension"
+                  aria-label={`移除维度 ${
+                    selectedDimension?.title ?? state.dimensionId
+                  }`}
+                  onClick={() => updateState(
+                    withKnowledgeDimension(state, undefined),
+                  )}
+                >
+                  维度 · {selectedDimension?.title ?? state.dimensionId}
+                  <b aria-hidden="true">×</b>
                 </button>
               ) : null}
+
               {state.categoryId ? (
-                <button type="button" data-filter-role="category" aria-label={`移除分类 ${selectedCategoryTitle ?? state.categoryId}`} onClick={() => updateState({ ...state, categoryId: undefined })}>
-                  分类 · {selectedCategoryTitle ?? state.categoryId}<b aria-hidden="true">×</b>
+                <button
+                  type="button"
+                  data-filter-role="category"
+                  aria-label={`移除分类 ${
+                    selectedCategoryTitle ?? state.categoryId
+                  }`}
+                  onClick={() => updateState(
+                    state.dimensionId
+                      ? withKnowledgeCategory(
+                          state,
+                          state.dimensionId,
+                          undefined,
+                        )
+                      : {
+                          ...state,
+                          categoryId: undefined,
+                          loadedPages: undefined,
+                        },
+                  )}
+                >
+                  分类 · {selectedCategoryTitle ?? state.categoryId}
+                  <b aria-hidden="true">×</b>
                 </button>
               ) : null}
-              <button className="knowledge-library__clear" type="button" aria-label="清除全部条件" onClick={() => updateState({ releaseId: state.releaseId, returnTo: state.returnTo })}>
+
+              <button
+                className="knowledge-library__clear"
+                type="button"
+                aria-label="清除全部条件"
+                onClick={() => updateState(clearKnowledgeFilters(state))}
+              >
                 清除全部
               </button>
             </div>
@@ -220,41 +362,62 @@ export function KnowledgeLibraryView({
           {releaseState === 'loading' ? (
             <BrandLoading message="正在读取知识目录" />
           ) : null}
+
           {releaseState === 'unavailable' ? (
             <div className="knowledge-ui__state" role="alert">
-              <strong>知识目录暂时无法读取</strong><p>{releaseError}</p>
-              <button type="button" onClick={onRetry}>重新读取</button>
+              <strong>知识目录暂时无法读取</strong>
+              <p>{releaseError}</p>
+              <button type="button" onClick={onRetry}>
+                重新读取
+              </button>
             </div>
           ) : null}
 
           {releaseState === 'ready' && !showEntries && activeDimension ? (
             <DimensionOverview
               dimension={activeDimension}
-              onSelectCategory={(categoryId) => updateState({
-                ...state,
-                dimensionId: activeDimension.nodeId,
-                categoryId,
-              })}
+              onSelectCategory={(categoryId) => updateState(
+                withKnowledgeCategory(
+                  state,
+                  activeDimension.nodeId,
+                  categoryId,
+                ),
+              )}
             />
           ) : null}
 
           {releaseState === 'ready' && showEntries ? (
-            <section className="knowledge-library__results-view" aria-label="知识条目结果">
+            <section
+              className="knowledge-library__results-view"
+              aria-label="知识条目结果"
+            >
               {state.categoryId && selectedDimension ? (
                 <button
                   className="knowledge-library__results-back"
                   type="button"
                   aria-label={`返回 ${selectedDimension.title} 目录`}
-                  onClick={() => updateState({ ...state, query: undefined, categoryId: undefined })}
+                  onClick={() => updateState(
+                    withKnowledgeCategory(
+                      withKnowledgeQuery(state, undefined),
+                      selectedDimension.nodeId,
+                      undefined,
+                    ),
+                  )}
                 >
-                  <ArrowLeftIcon size={14} weight="bold" aria-hidden="true" />
+                  <ArrowLeftIcon
+                    size={14}
+                    weight="bold"
+                    aria-hidden="true"
+                  />
                   返回 {selectedDimension.title} 目录
                 </button>
               ) : null}
+
               <KnowledgeEntryList
                 entries={results}
                 state={resultState}
                 error={resultError}
+                loadMoreError={loadMoreError}
                 hasNextPage={hasNextPage}
                 totalEntries={resultTotal}
                 loadingMore={loadingMore}
