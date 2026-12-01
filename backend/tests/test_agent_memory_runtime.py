@@ -18,12 +18,13 @@ def test_real_runner_injects_memory_and_executes_explicit_write(plain_client):
     client = plain_client
     user_id = UUID(register(client))
     assert save(client).status_code == 201
+    conversation_id, _ = seed_learning_source(client, str(user_id))
     tools = SimpleNamespace(
         memory=AgentMemoryTools(
             client.app.state.memory_service_scope,
             user_id=user_id,
             task_id=None,
-            conversation_id=uuid4(),
+            conversation_id=conversation_id,
             run_id=uuid4(),
             prompt="记住：先给结论",
         ),

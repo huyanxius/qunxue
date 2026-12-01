@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from qunxue_api.adapters.sqlite import AgentConversationRow, AgentMessageRow, AgentRunRow
 from qunxue_api.adapters.sqlite.agent_conversation_model import has_unattributed_source_runs
+from qunxue_api.adapters.sqlite.agent_memory_repository import SqliteMemoryRepository
 from qunxue_api.adapters.sqlite.research_material_model import (
     ResearchMaterialBlockRow,
     ResearchMaterialRow,
@@ -312,16 +313,32 @@ class SqliteConversationRepository:
         return self.get(user_id=user_id, conversation_id=conversation_id)
 
     def delete(self, *, user_id: UUID, conversation_id: UUID) -> None:
-        row = self._session.scalar(
-            select(AgentConversationRow).where(
-                AgentConversationRow.conversation_id == str(conversation_id),
-                AgentConversationRow.user_id == str(user_id),
+        with self._session.begin_nested():
+            # Serialize source-memory writes and worker completion with deletion.
+            # The ownership predicate is checked before any cleanup takes place.
+            locked = self._session.execute(
+                update(AgentConversationRow)
+                .where(
+                    AgentConversationRow.conversation_id == str(conversation_id),
+                    AgentConversationRow.user_id == str(user_id),
+                )
+                .values(version=AgentConversationRow.version)
             )
-        )
-        if row is None:
-            raise ConversationNotFound(str(conversation_id))
-        self._session.delete(row)
-        self._session.flush()
+            if locked.rowcount != 1:
+                raise ConversationNotFound(str(conversation_id))
+            row = self._session.scalar(
+                select(AgentConversationRow).where(
+                    AgentConversationRow.conversation_id == str(conversation_id),
+                    AgentConversationRow.user_id == str(user_id),
+                )
+            )
+            if row is None:
+                raise ConversationNotFound(str(conversation_id))
+            SqliteMemoryRepository(self._session).delete_conversation_sources(
+                user_id, conversation_id
+            )
+            self._session.delete(row)
+            self._session.flush()
 
     def release_ids_by_turn(self, *, conversation_id: UUID) -> dict[UUID, str]:
         return {
