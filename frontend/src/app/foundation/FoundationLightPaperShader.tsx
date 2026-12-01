@@ -1,4 +1,5 @@
 import { useColorScheme } from '../../styles/useColorScheme'
+import { useReducedMotion } from '../../styles/useReducedMotion'
 import { GrainGradient } from '@paper-design/shaders-react'
 import { useEffect, useRef, useState } from 'react'
 
@@ -6,11 +7,9 @@ export function FoundationLightPaperShader() {
   const dark = useColorScheme()
   const fieldRef = useRef<HTMLDivElement>(null)
   const [nearby, setNearby] = useState(false)
-  const [reduceMotion, setReduceMotion] = useState(false)
+  const reduceMotion = useReducedMotion()
 
   useEffect(() => {
-    setReduceMotion(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
-
     const field = fieldRef.current
     const section = field?.closest('#knowledge-preview')
     if (!field || !section) return

@@ -1,4 +1,5 @@
 import { useColorScheme } from '../../styles/useColorScheme'
+import { useReducedMotion } from '../../styles/useReducedMotion'
 import { ShaderMount } from '@paper-design/shaders-react'
 
 const grainFragmentShader = `#version 300 es
@@ -64,8 +65,7 @@ void main() {
 
 export function FoundationAgentShader() {
   const dark = useColorScheme()
-  const reduceMotion = typeof window !== 'undefined'
-    && (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
+  const reduceMotion = useReducedMotion()
 
   return (
     <ShaderMount

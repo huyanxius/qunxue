@@ -78,8 +78,8 @@ export function SurfaceShader({ className, lightPalette = LIGHT_PALETTE, lightYs
     gl.uniform1f(uniform('u_yshift'), dark ? BASE_YSHIFT : lightYshift)
     const resolution = uniform('u_res'), clock = uniform('u_t')
     let time = 20.75, last = 0, request = 0
+    let reducedMotion = prefersReducedMotion()
     const draw = (now: number) => {
-      const reducedMotion = prefersReducedMotion()
       if (last && !reducedMotion) time += .58 * 1.2 * motionScale * Math.min(.05, (now - last) / 1000)
       last = now
       gl.viewport(0, 0, canvas.width, canvas.height)
@@ -96,8 +96,15 @@ export function SurfaceShader({ className, lightPalette = LIGHT_PALETTE, lightYs
       canvas.height = Math.max(1, Math.round(rect.height * ratio * scale))
       restart()
     })
-    observer.observe(canvas); restart()
-    const stopMotion = subscribeToReducedMotion(restart)
+    observer.observe(canvas)
+    // Sample on notification, not every animation frame. Polling the active
+    // MediaQueryList can consume its pending change before React subscribers see it.
+    const updateMotion = () => {
+      reducedMotion = prefersReducedMotion()
+      restart()
+    }
+    const stopMotion = subscribeToReducedMotion(updateMotion)
+    updateMotion()
     document.addEventListener('visibilitychange', restart)
     return () => {
       cancelAnimationFrame(request); observer.disconnect()
