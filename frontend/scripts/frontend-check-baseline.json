@@ -57,7 +57,6 @@
     "modules/knowledge-graph/knowledgeGraphApi.ts exposes raw generated API in readIncidentCandidatePage return type",
     "modules/knowledge-graph/knowledgeGraphApi.ts exposes raw generated API in readIncidentRelationPage return type",
     "modules/knowledge-graph/knowledgeGraphApi.ts exposes raw generated API in readStructuralConnectionPage return type",
-    "modules/m4-theory-judgment/m4TheoryJudgmentApi.ts exposes raw generated API in createM4TheoryJudgmentGateway parameter transport",
     "modules/research-agent/researchAgentApi.ts exposes raw generated API in saveCanvasNode parameter body",
     "modules/research-materials/researchMaterialsApi.ts exposes raw generated API in prepareAgentMaterialContext return type",
     "modules/shared-knowledge/sharedKnowledgeApi.ts exposes raw generated API in createCourse parameter body",
