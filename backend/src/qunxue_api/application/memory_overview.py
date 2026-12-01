@@ -59,6 +59,12 @@ class MemoryOverview:
         with self._lock:
             self._cache.pop((user_id, task_id), None)
 
+    def invalidate_user(self, user_id: UUID) -> None:
+        with self._lock:
+            for key in list(self._cache):
+                if key[0] == user_id:
+                    del self._cache[key]
+
     def summarize(
         self,
         user_id: UUID,

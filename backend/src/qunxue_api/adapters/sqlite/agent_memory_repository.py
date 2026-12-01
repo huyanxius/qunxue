@@ -242,6 +242,15 @@ class SqliteMemoryRepository:
         if len(entries) >= MAX_MEMORIES:
             raise ValueError("记忆条目已达上限，请先整理已有条目")
         self.lock_scope(scope, manual=True)
+        # Acquire the SQLite writer before checking the source. A delayed tool
+        # request must not recreate memory after conversation deletion commits.
+        if source_conversation_id is not None and not self.session.scalar(
+            select(AgentConversationRow.conversation_id).where(
+                AgentConversationRow.conversation_id == str(source_conversation_id),
+                AgentConversationRow.user_id == str(user_id),
+            )
+        ):
+            raise MemoryNotFound("来源对话不存在")
         self.store(memory)
         self.session.add(
             MemoryRequestRow(
@@ -281,8 +290,11 @@ class SqliteMemoryRepository:
         current = self.get(user_id, memory_id)
         if current.version != expected_version:
             raise MemoryConflict("记忆已更新，请重新读取后删除")
+        self._clear_content(current)
+
+    def _clear_content(self, current: Memory) -> None:
         self.session.execute(
-            delete(MemoryRevisionRow).where(MemoryRevisionRow.memory_id == str(memory_id))
+            delete(MemoryRevisionRow).where(MemoryRevisionRow.memory_id == str(current.memory_id))
         )
         self.store(
             replace(
@@ -296,6 +308,29 @@ class SqliteMemoryRepository:
                 updated_at=datetime.now(UTC),
             )
         )
+
+    def delete_conversation_sources(self, user_id: UUID, conversation_id: UUID) -> None:
+        """Called under the conversation deletion's write lock and transaction."""
+        source = str(conversation_id)
+        rows = self.session.scalars(
+            select(MemoryRow).where(MemoryRow.user_id == str(user_id))
+        ).all()
+        for row in rows:
+            if row.source_conversation_id == source:
+                current = memory_from_row(row)
+                # Do not apply manual-forget's global learn_after fence: other
+                # conversations must remain eligible for background learning.
+                self.lock_scope(self.scope(user_id, current.task_id))
+                self._clear_content(current)
+            else:
+                # A manual edit can sever the current source while old revisions
+                # still contain its quotes. Preserve the current independent note.
+                self.session.execute(
+                    delete(MemoryRevisionRow).where(
+                        MemoryRevisionRow.memory_id == row.memory_id,
+                        MemoryRevisionRow.snapshot["source_conversation_id"].as_string() == source,
+                    )
+                )
 
     def revisions(self, user_id: UUID, memory_id: UUID) -> tuple[Memory, ...]:
         self.get(user_id, memory_id)
