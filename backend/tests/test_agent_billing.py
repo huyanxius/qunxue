@@ -6,7 +6,6 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from openai import AsyncOpenAI
 from sqlalchemy import text
 
 from qunxue_api.adapters.research_agent import pydantic_runner
@@ -112,15 +111,13 @@ def model_requests(monkeypatch):
                 ),
             )
 
-        def model_client(**kwargs):
-            return AsyncOpenAI(
-                **kwargs,
-                http_client=httpx.AsyncClient(
-                    transport=httpx.MockTransport(respond), trust_env=False
-                ),
+        def model_http_client(**kwargs):
+            assert kwargs["follow_redirects"] is False
+            return httpx.AsyncClient(
+                transport=httpx.MockTransport(respond), trust_env=False, **kwargs,
             )
 
-        monkeypatch.setattr(pydantic_runner, "AsyncOpenAI", model_client)
+        monkeypatch.setattr(pydantic_runner, "DefaultAsyncHttpxClient", model_http_client)
         return requests
 
     return install

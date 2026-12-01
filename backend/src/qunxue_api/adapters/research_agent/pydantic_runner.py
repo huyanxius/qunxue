@@ -11,7 +11,7 @@ from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 from openai.types.shared import ReasoningEffort
 from pydantic import BaseModel, Field
 from pydantic_ai import (
@@ -702,6 +702,7 @@ class PydanticAIKnowledgeRunner:
                     base_url=endpoint_url,
                     api_key=endpoint_key,
                     max_retries=0,
+                    http_client=DefaultAsyncHttpxClient(follow_redirects=False),
                 )
             )
             return MeteredOpenAIChatModel(
@@ -738,6 +739,7 @@ class PydanticAIKnowledgeRunner:
                     base_url=base_url,
                     api_key=api_key,
                     max_retries=0,
+                    http_client=DefaultAsyncHttpxClient(follow_redirects=False),
                 )
             ),
             settings=primary_model_settings,

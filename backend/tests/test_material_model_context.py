@@ -7,7 +7,6 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from openai import AsyncOpenAI
 from sqlalchemy import delete
 from test_agent_conversation import _agent_route_executor
 from test_agent_memory import seed_learning_source
@@ -125,16 +124,13 @@ def _capture_agent(
             },
         )
 
-    def local_client(**kwargs):
-        return AsyncOpenAI(
-            **kwargs,
-            http_client=httpx.AsyncClient(
-                transport=httpx.MockTransport(respond),
-                trust_env=False,
-            ),
+    def local_http_client(**kwargs):
+        assert kwargs["follow_redirects"] is False
+        return httpx.AsyncClient(
+            transport=httpx.MockTransport(respond), trust_env=False, **kwargs,
         )
 
-    monkeypatch.setattr(pydantic_runner, "AsyncOpenAI", local_client)
+    monkeypatch.setattr(pydantic_runner, "DefaultAsyncHttpxClient", local_http_client)
     return requests, pydantic_runner.PydanticAIKnowledgeRunner(
         **OPTIONS,
         timeout_seconds=5,
