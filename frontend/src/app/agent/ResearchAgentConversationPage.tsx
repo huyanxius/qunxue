@@ -49,6 +49,19 @@ import { createPortal, flushSync } from 'react-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { remarkProgressParagraphs } from './remarkProgressParagraphs'
+import {
+  attachLocalToolSteps,
+  DELETED_MATERIAL_ANSWER,
+  formatToolPayload,
+  interruptedSteps,
+  reduceStreamingTurn,
+  reduceToolSteps,
+  toolLabels,
+  type AgentToolEvent,
+  type ResearchToolStep,
+  type StreamingTurn,
+  type StreamingTurnAction,
+} from './conversationEventReducer'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 
 import {
@@ -131,7 +144,6 @@ const DEEP_RESEARCH_INTRO_TIMEOUT_MS = 10_000
 // 退场动画时长，和 research-agent-conversation.css 里 agent-rail-leave 保持一致。
 const RAIL_EXIT_MS = 220
 
-const DELETED_MATERIAL_ANSWER = '该回答引用的个人研究材料已删除，原回答内容已隐藏。'
 type AgentComposerMode = 'standard' | 'deep-research'
 type DeepResearchMockStage = 'idle' | 'clarifying' | 'planning' | 'researching' | 'completed'
 type DeepResearchExportState = 'idle' | 'docx' | 'pdf'
@@ -354,28 +366,6 @@ const researchMaterialTools = new Set([
   'read_research_material_context',
 ])
 
-// Labels also cover historical traces created before workspace tool scopes were
-// narrowed; displaying them does not make those tools callable from /agent.
-const toolLabels: Record<string, string> = {
-  search_knowledge: '检索知识库',
-  read_knowledge_entry: '读取知识条目',
-  read_sources: '读取来源',
-  browse_knowledge_directory: '浏览知识目录',
-  search_research_materials: '检索研究材料',
-  read_research_material_context: '读取研究材料原文',
-  search_web: '搜索公开网页',
-  read_web_page: '读取网页正文',
-  ask_research_question: '讨论研究下一步',
-  update_research_map: '更新研究地图',
-  propose_start_research: '整理研究起点',
-  get_research_workflow_state: '读取研究进度',
-  start_theory_matching: '启动理论匹配',
-  save_confirmed_theory_plan: '保存已确认理论方案',
-  read_research_document: '读取研究文档',
-  propose_document_revision: '整理文档修订提议',
-  propose_document_creation: '整理文档创建提议',
-}
-
 const englishToolLabels: Record<string, string> = {
   search_knowledge: 'Search knowledge base',
   read_knowledge_entry: 'Read knowledge entry',
@@ -464,21 +454,6 @@ function localizedTurnFailure(code: string, message: string, locale: AppLocale) 
 }
 
 type AgentPageStatus = 'idle' | 'loading' | 'thinking' | 'retrieving' | 'answering' | 'pausing' | 'pause-failed' | 'error'
-type AgentToolEvent = Extract<AgentEvent, { type: 'tool_started' | 'tool_finished' | 'tool_failed' }>
-type ResearchToolStep = AgentToolStep & { interrupted?: boolean }
-type StreamingTurn = {
-  runId?: string | null
-  progressEnd?: number
-  question: string
-  answer: string
-  citations: AgentCitation[]
-  toolSteps: ResearchToolStep[]
-  canvasPatches: ResearchCanvasStreamingTurn['canvasPatches']
-  startedAt: number
-  interrupted?: boolean
-  failure?: string
-  creditsDepleted?: boolean
-}
 type PendingTurnAttempt = {
   question: string
   idempotencyKey: string
@@ -772,23 +747,6 @@ function readStoredRuntimeModes(userId: string | null): Record<string, AgentRunt
   )
 }
 
-function formatToolPayload(value: unknown): string | null {
-  if (value === null || value === undefined) return null
-  if (typeof value === 'string') return value
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  if (Array.isArray(value)) return value.map(formatToolPayload).filter(Boolean).join(' · ') || null
-  if (typeof value === 'object') {
-    return Object.entries(value as Record<string, unknown>)
-      .map(([key, item]) => {
-        const label = formatToolPayload(item)
-        return label ? `${key}: ${label}` : null
-      })
-      .filter(Boolean)
-      .join(' · ') || null
-  }
-  return null
-}
-
 function outputCandidates(output: unknown): unknown[] {
   if (Array.isArray(output)) return output
   if (!output || typeof output !== 'object') return []
@@ -952,39 +910,6 @@ function toActivity(step: ResearchToolStep, locale: AppLocale): ResearchActivity
   }
 }
 
-function updateToolSteps(steps: ResearchToolStep[], event: AgentToolEvent): ResearchToolStep[] {
-  if (event.type === 'tool_started') {
-    const id = event.call_id || `${event.tool}:${steps.filter((step) => step.tool === event.tool).length + 1}`
-    const next: ResearchToolStep = {
-      id,
-      tool: event.tool,
-      label: toolLabels[event.tool] || event.tool,
-      status: 'running',
-      input: event.input,
-      detail: event.detail,
-    }
-    const existing = steps.findIndex((step) => step.id === id)
-    return existing < 0 ? [...steps, next] : steps.map((step, index) => index === existing ? next : step)
-  }
-
-  const index = event.call_id
-    ? steps.findIndex((step) => step.id === event.call_id)
-    : steps.findLastIndex((step) => step.tool === event.tool && step.status === 'running')
-  const existing = index >= 0 ? steps[index] : undefined
-  const next: ResearchToolStep = {
-    id: existing?.id || event.call_id || `${event.tool}:${steps.length + 1}`,
-    tool: event.tool,
-    label: existing?.label || toolLabels[event.tool] || event.tool,
-    status: event.type === 'tool_failed' ? 'failed' : 'completed',
-    input: existing?.input ?? (event.type === 'tool_failed' ? event.input : undefined),
-    output: event.type === 'tool_finished' ? event.output : existing?.output,
-    detail: event.type === 'tool_failed'
-      ? event.detail || event.message
-      : event.detail || formatToolPayload(event.output),
-  }
-  return index < 0 ? [...steps, next] : steps.map((step, stepIndex) => stepIndex === index ? next : step)
-}
-
 function researchStepForTools(steps: ResearchToolStep[]): number {
   const active = [...steps].reverse().find((step) => step.status === 'running')
   const tool = active?.tool || steps[steps.length - 1]?.tool
@@ -1030,42 +955,9 @@ function persistedToolSteps(traces: AgentToolTrace[] | undefined): ResearchToolS
             detail: trace.detail ?? null,
           }
         : { type: 'tool_finished', tool: trace.tool, call_id: trace.call_id, output: trace.output, detail: trace.detail }
-    steps = updateToolSteps(steps, event)
+    steps = reduceToolSteps(steps, event)
   }
   return steps
-}
-
-function attachLocalToolSteps(conversation: AgentConversation, steps: ResearchToolStep[]): AgentConversation {
-  if (!steps.length || !conversation.turns.length) return conversation
-  const lastIndex = conversation.turns.length - 1
-  const lastTurn = conversation.turns[lastIndex]
-  const existingIds = new Set((lastTurn.tool_traces ?? []).map((trace) => trace.call_id))
-  const localTraces: AgentToolTrace[] = steps
-    .filter((step) => !existingIds.has(step.id))
-    .map((step) => ({
-      tool: step.tool,
-      phase: step.status === 'failed' ? 'failed' : 'finished',
-      call_id: step.id,
-      input: step.input && typeof step.input === 'object' && !Array.isArray(step.input)
-        ? step.input as Record<string, unknown>
-        : null,
-      output: step.output,
-      detail: step.detail,
-      error: step.status === 'failed' ? 'tool_failed' : null,
-    }))
-  if (!localTraces.length) return conversation
-  return {
-    ...conversation,
-    turns: conversation.turns.map((turn, index) => index === lastIndex
-      ? { ...turn, tool_traces: [...(turn.tool_traces ?? []), ...localTraces] }
-      : turn),
-  }
-}
-
-function interruptedSteps(steps: ResearchToolStep[], locale: AppLocale) {
-  return steps.map((step) => step.status === 'running'
-    ? { ...step, status: 'failed' as const, interrupted: true, detail: locale === 'en-US' ? 'Stopped' : '已停止' }
-    : step)
 }
 
 function hasKnowledgeActivity(steps: ResearchToolStep[]) {
@@ -2585,6 +2477,10 @@ export function ResearchAgentConversationPage({
     }
   }
 
+  function applyStreamingTurn(action: StreamingTurnAction) {
+    setStreamingTurn((current) => reduceStreamingTurn(current, action))
+  }
+
   async function submitQuestion(rawQuestion: string, retryIdempotencyKey?: string, deepAction?: { action: 'clarify' | 'confirm' | 'skip'; selection?: string }, researchEntry = false): Promise<AgentConversation | null> {
     const question = retryIdempotencyKey || deepAction || researchEntry ? rawQuestion.trim() : composeResearchDiscussion(rawQuestion.trim(), discussion)
     if (!rawQuestion.trim()) return null
@@ -2681,7 +2577,7 @@ export function ResearchAgentConversationPage({
               persistDraft(storageScope.current, '')
               storageScope.current = nextScope
             }
-            setStreamingTurn((current) => current ? { ...current, runId: event.run_id } : current)
+            applyStreamingTurn(event)
             persistPendingTurnAttempt(storageScope.current, startedAttempt)
             setConversations((current) => current.some((item) => item.conversation_id === event.conversation_id) ? current : [{
               conversation_id: event.conversation_id, task_id: taskId,
@@ -2699,13 +2595,7 @@ export function ResearchAgentConversationPage({
             }
             if (event.replayed) {
               pendingToolSteps.current = []
-              setStreamingTurn((current) => current ? {
-                ...current,
-                answer: '',
-                citations: [],
-                toolSteps: [],
-                canvasPatches: [],
-              } : current)
+              applyStreamingTurn({ type: 'turn_replayed' })
             }
             if (!pausePending.current) setStatus('thinking')
           } else if (event.type === 'agent_status') {
@@ -2732,7 +2622,7 @@ export function ResearchAgentConversationPage({
             settleDeepResearchElapsed()
             setDeepResearchMockStage('completed')
           } else if (event.type === 'tool_started' || event.type === 'tool_finished' || event.type === 'tool_failed') {
-            const next = updateToolSteps(pendingToolSteps.current, event)
+            const next = reduceToolSteps(pendingToolSteps.current, event)
             pendingToolSteps.current = next
             if (turnMode === 'deep-research' && event.type === 'tool_started') {
               if (deepResearchStartedAt.current === null) deepResearchStartedAt.current = Date.now()
@@ -2740,16 +2630,11 @@ export function ResearchAgentConversationPage({
               setDeepResearchMockStep(researchStepForTools(next))
             }
             if (!pausePending.current) setStatus(event.type === 'tool_started' ? 'retrieving' : 'thinking')
-            // 工具开始前的文字是阶段说明；之后的最终回答仍保留原段落。
-            setStreamingTurn((current) => current ? {
-              ...current,
-              toolSteps: next,
-              progressEnd: event.type === 'tool_started' ? current.answer.length : current.progressEnd,
-            } : current)
+            applyStreamingTurn({ type: 'tool_steps_updated', toolSteps: next, captureProgress: event.type === 'tool_started' })
           } else if (event.type === 'assistant_delta') {
             if (!pausePending.current) setStatus('answering')
             if (!redactedStreamingMaterialIds.current.size) {
-              setStreamingTurn((current) => current ? { ...current, answer: current.answer + event.delta } : current)
+              applyStreamingTurn(event)
             }
           } else if (event.type === 'citation_added') {
             const materialId = materialCitationFields(event.citation).materialId
@@ -2757,11 +2642,7 @@ export function ResearchAgentConversationPage({
               ? tombstoneMaterialCitation(event.citation, materialId)
               : event.citation
             if (materialId && citation.deleted) redactedStreamingMaterialIds.current.add(materialId)
-            setStreamingTurn((current) => current ? {
-              ...current,
-              answer: citation.deleted ? DELETED_MATERIAL_ANSWER : current.answer,
-              citations: [...current.citations, citation],
-            } : current)
+            applyStreamingTurn({ type: 'citation_added', citation })
           } else if (event.type === 'research_waiting') {
             deepResearchLifecycleStarted.current = true
             activeRunId.current = event.run_id
@@ -2776,7 +2657,7 @@ export function ResearchAgentConversationPage({
             // user's answer; it is part of the conversation history.
             setStatus('idle')
           } else if (event.type === 'canvas_patch') {
-            setStreamingTurn((current) => current ? { ...current, canvasPatches: [...current.canvasPatches, event.patch] } : current)
+            applyStreamingTurn(event)
           } else if (event.type === 'turn_completed') {
             pausePending.current = false
             if (turnMode === 'deep-research' && deepResearchLifecycleStarted.current) {
@@ -2818,7 +2699,7 @@ export function ResearchAgentConversationPage({
               },
               ...current.filter((item) => item.conversation_id !== completedConversation.conversation_id),
             ])
-            setStreamingTurn(null)
+            applyStreamingTurn({ type: 'turn_completed' })
             setAttachedMaterials([])
             setStatus('idle')
             if (!embedded) {
@@ -2848,10 +2729,9 @@ export function ResearchAgentConversationPage({
               ? undefined
               : localizedTurnFailure(event.code, event.message, locale)
             setStreamingTurn((current) => {
-              if (!current) return current
-              const failedTurn = { ...current, interrupted: true, failure, creditsDepleted }
-              persistInterruptedTurn(storageScope.current, failedTurn)
-              return failedTurn
+              const failed = reduceStreamingTurn(current, { type: 'turn_failed', failure, creditsDepleted })
+              if (failed) persistInterruptedTurn(storageScope.current, failed)
+              return failed
             })
             setStatus('error')
           }
@@ -2876,9 +2756,8 @@ export function ResearchAgentConversationPage({
         persistPendingTurnAttempt(storageScope.current, failedAttempt)
         updateDraft(question)
         setStreamingTurn((current) => {
-          if (!current) return current
-          const failed = { ...current, failure: message }
-          persistInterruptedTurn(storageScope.current, { ...failed, interrupted: true })
+          const failed = reduceStreamingTurn(current, { type: 'transport_failed', failure: message })
+          if (failed) persistInterruptedTurn(storageScope.current, { ...failed, interrupted: true })
           return failed
         })
         setError(message)
@@ -2984,10 +2863,9 @@ export function ResearchAgentConversationPage({
     const next = interruptedSteps(pendingToolSteps.current, locale)
     pendingToolSteps.current = next
     setStreamingTurn((current) => {
-      if (!current) return current
-      const interruptedTurn = { ...current, interrupted: true, toolSteps: next, failure: undefined }
-      persistInterruptedTurn(storageScope.current, interruptedTurn)
-      return interruptedTurn
+      const interrupted = reduceStreamingTurn(current, { type: 'turn_interrupted', toolSteps: next })
+      if (interrupted) persistInterruptedTurn(storageScope.current, interrupted)
+      return interrupted
     })
     setStatus('idle')
   }

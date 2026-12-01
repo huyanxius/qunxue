@@ -5,7 +5,8 @@ import remarkGfm from 'remark-gfm'
 import { remarkProgressParagraphs } from './remarkProgressParagraphs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { AgentCitation, AgentConversation } from '../../modules/research-agent'
+import type { AgentCitation, AgentConversation, AgentResearchMapPatch } from '../../modules/research-agent'
+import type { ResearchCanvasStreamingTurn } from '../../modules/research-workspace'
 import { AppLocaleProvider } from '../../i18n/AppLocaleProvider'
 import { ResearchAgentConversationPage } from './ResearchAgentConversationPage'
 
@@ -1481,6 +1482,100 @@ describe('ResearchAgentConversationPage', () => {
       expect.objectContaining({ message: question, workspace: 'agent' }),
     ])
     expect(randomUUID).toHaveBeenCalledTimes(1)
+  })
+
+  it('replaces provisional text, citations, tools and map patches when the same turn is replayed', async () => {
+    const question = '回放时应该只保留新的研究过程。'
+    const citation = (id: string): AgentCitation => ({ citation_id: id, label: id, kind: 'source' })
+    const patch = (removedId: string): AgentResearchMapPatch => ({
+      schema_version: 1, nodes: [], relations: [], remove_node_ids: [removedId], remove_relation_ids: [],
+    })
+    const oldCitation = citation('old-citation')
+    const newCitation = citation('new-citation')
+    const oldPatch = patch('old-node')
+    const newPatch = patch('new-node')
+    const completed = conversationFixture({
+      id: 'conversation-replayed', prompt: question, answer: '服务器最终答复。', citations: [newCitation],
+    })
+    const started = { conversation_id: completed.conversation_id, run_id: 'run-replayed' }
+    const replay = deferredStream([
+      ['turn_started', { ...started, replayed: true }],
+      ['tool_started', { tool: 'search_web', call_id: 'new-tool' }],
+      ['tool_finished', { tool: 'search_web', call_id: 'new-tool', output: { title: '新检索结果' } }],
+      ['assistant_delta', { delta: '回放中的新回答。' }],
+      ['citation_added', newCitation],
+      ['canvas_patch', newPatch],
+    ])
+    let allowReplay!: () => void
+    const replayAllowed = new Promise<void>((resolve) => { allowReplay = resolve })
+    const requests: RequestInit[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = urlFor(input)
+      if (url.pathname === '/api/agent/turns') {
+        requests.push(init ?? {})
+        if (requests.length === 1) {
+          return new Response(eventStream([
+            ['turn_started', { ...started, replayed: false }],
+            ['tool_started', { tool: 'search_knowledge', call_id: 'old-tool' }],
+            ['assistant_delta', { delta: '断开前的旧回答。' }],
+            ['citation_added', oldCitation],
+            ['canvas_patch', oldPatch],
+          ]), { headers: { 'Content-Type': 'text/event-stream' } })
+        }
+        await replayAllowed
+        return replay.response
+      }
+      if (url.pathname === '/api/agent/conversations') return json({ items: [] })
+      return json({}, 404)
+    }))
+    const observeTurn = vi.fn<(turn: ResearchCanvasStreamingTurn | null) => void>()
+    const observeConversation = vi.fn<(conversation: AgentConversation) => void>()
+    render(
+      <MemoryRouter initialEntries={['/agent']}>
+        <ResearchAgentConversationPage userId="user-replay" onStreamingTurnChange={observeTurn} onConversationChange={observeConversation} />
+      </MemoryRouter>,
+    )
+
+    try {
+      const composer = await screen.findByRole('textbox', { name: '问社会学 Agent' })
+      fireEvent.change(composer, { target: { value: question } })
+      fireEvent.submit(composer.closest('form') as HTMLFormElement)
+      expect(await screen.findByText('断开前的旧回答。')).toBeVisible()
+      await waitFor(() => expect(observeTurn).toHaveBeenLastCalledWith(expect.objectContaining({
+        answer: '断开前的旧回答。',
+        citations: [oldCitation],
+        canvasPatches: [oldPatch],
+        toolSteps: [expect.objectContaining({ id: 'old-tool' })],
+      })))
+
+      allowReplay()
+      expect(await screen.findByText('回放中的新回答。')).toBeVisible()
+      expect(screen.queryByText('断开前的旧回答。')).not.toBeInTheDocument()
+      await waitFor(() => expect(observeTurn).toHaveBeenLastCalledWith(expect.objectContaining({
+        answer: '回放中的新回答。',
+        citations: [newCitation],
+        canvasPatches: [newPatch],
+        toolSteps: [expect.objectContaining({ id: 'new-tool', status: 'completed' })],
+      })))
+      const keys = requests.map((request) => new Headers(request.headers).get('Idempotency-Key'))
+      expect(keys).toHaveLength(2)
+      expect(keys[0]).toBeTruthy()
+      expect(keys[1]).toBe(keys[0])
+
+      await act(async () => {
+        replay.finish([['turn_completed', { conversation: completed, knowledge_release_id: 'release-agent' }]])
+      })
+      expect(await screen.findByText('服务器最终答复。')).toBeVisible()
+      expect(screen.queryByText('回放中的新回答。')).not.toBeInTheDocument()
+      await waitFor(() => {
+        expect(observeTurn).toHaveBeenLastCalledWith(null)
+        expect(observeConversation.mock.lastCall?.[0].turns[0].tool_traces).toEqual([
+          expect.objectContaining({ call_id: 'new-tool', phase: 'finished' }),
+        ])
+      })
+    } finally {
+      allowReplay()
+    }
   })
 
   it('keeps copy and regenerate controls live without leaking internal citation tokens', async () => {
