@@ -15,7 +15,10 @@ from qunxue_api.api.private_cache import PrivateResponseCacheMiddleware
     ("/api/session", True), ("/api/session/login", True),
     ("/api/account/data-exports/example/download", True), ("/api/admin/users", True),
     ("/api/agent/turns", True), ("/api/memories/settings", True),
+    ("/api/research-tasks", True), ("/api/research-tasks/", True),
+    ("/api/research-tasks/example/materials/example/content", True),
     ("/api/agents", False), ("/api/accounting", False),
+    ("/api/research-tasks-extra", False), ("/api/research-task", False),
     ("/api/knowledge/directory", False), ("/assets/app.js", False),
 ])
 def test_cache_policy_preserves_stream_messages_and_headers(path, private):

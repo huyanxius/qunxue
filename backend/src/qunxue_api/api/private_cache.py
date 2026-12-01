@@ -3,7 +3,10 @@
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-_PRIVATE_ROOTS = ("/api/session", "/api/account", "/api/admin", "/api/agent", "/api/memories")
+_PRIVATE_ROOTS = (
+    "/api/session", "/api/account", "/api/admin", "/api/agent", "/api/memories",
+    "/api/research-tasks",
+)
 
 
 class PrivateResponseCacheMiddleware:
