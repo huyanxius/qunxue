@@ -61,6 +61,7 @@ import {
   type ResearchCitation,
   type ResearchContextTab,
 } from '../research-workspace/ResearchContextRail'
+import { getResearchContextRailCopy } from '../research-workspace/researchContextRailCopy'
 import { PageContent, PageShell } from '../ui/PageShell'
 import {
   deleteAgentConversation,
@@ -2442,15 +2443,17 @@ export function ResearchAgentConversationPage({
   ) : undefined
 
   const composerCopy = agentComposerCopy(locale)
+  const { shell: shellCopy } = composerCopy
+  const researchPanelTitle = getResearchContextRailCopy(locale).panel.title
   const conversationSurface = (
         <section
           className={`research-agent-page new-research research-agent-conversation${embedded ? ' research-agent-conversation--embedded new-research__agent-panel is-agent-synced' : ''} ${isEmpty ? 'is-empty' : 'is-conversation'}${landingBackdropPhase === 'leaving' ? ' is-transitioning' : ''}${!embedded && railMounted ? ' is-rail-mounted' : ''}${!embedded && contextOpen ? ' is-rail-open' : ''}`}
-          aria-label={embedded ? text('研究 Agent 对话栏', 'Research Agent conversation panel') : text('社会学 Agent 对话', 'Sociology Agent conversation')}
+          aria-label={embedded ? shellCopy.embeddedLabel : shellCopy.standaloneLabel}
           role={embedded ? 'complementary' : undefined}
           data-runtime-mode={runtimeMode ?? 'unknown'}
         >
           {!embedded && showConversationManagement ? (
-            <button type="button" className="mobile-only mobile-agent-history" aria-label={text('打开研究记录', 'Open research history')} onClick={() => setHistoryOpen(true)}><ListIcon size={18} />{text('研究记录', 'History')}</button>
+            <button type="button" className="mobile-only mobile-agent-history" aria-label={shellCopy.openHistory} onClick={() => setHistoryOpen(true)}><ListIcon size={18} />{shellCopy.history}</button>
           ) : null}
           {!embedded && landingBackdropPhase !== 'hidden' ? (
             <div className={`research-agent-conversation__landing-backdrop is-${landingBackdropPhase}`}>
@@ -2458,14 +2461,14 @@ export function ResearchAgentConversationPage({
             </div>
           ) : null}
           {isEmpty && !embedded ? <div aria-hidden="true" className="research-agent-page__heading-placeholder" /> : (
-            <header className="research-agent-page__conversation-heading new-research__agent-header" aria-label={text('对话操作', 'Conversation actions')}>
+            <header className="research-agent-page__conversation-heading new-research__agent-header" aria-label={shellCopy.actions}>
               <div className="new-research__agent-actions">
                 {workspace === 'research' && !embedded ? (
                   <button
                     type="button"
-                    aria-label={text('研究材料', 'Research materials')}
+                    aria-label={shellCopy.materials}
                     aria-pressed={materialsOpen}
-                    title={text('研究材料', 'Research materials')}
+                    title={shellCopy.materials}
                     onClick={() => {
                       if (!taskId) {
                         navigate('/research/materials')
@@ -2478,13 +2481,13 @@ export function ResearchAgentConversationPage({
                     <FileTextIcon size={16} />
                   </button>
                 ) : null}
-                <button type="button" aria-label={text('研究面板', 'Research panel')} aria-pressed={contextOpen} aria-expanded={contextOpen} title={text('研究面板', 'Research panel')} onClick={toggleResearchPanel}><SidebarSimpleIcon size={16} />{citations.length ? <i>{citations.length}</i> : null}</button>
+                <button type="button" aria-label={researchPanelTitle} aria-pressed={contextOpen} aria-expanded={contextOpen} title={researchPanelTitle} onClick={toggleResearchPanel}><SidebarSimpleIcon size={16} />{citations.length ? <i>{citations.length}</i> : null}</button>
               </div>
             </header>
           )}
 
-          <main className="research-agent-page__scroll-region new-research__conversation" aria-label={text('对话内容', 'Conversation content')} role="log">
-            {status === 'loading' ? <BrandLoading compact message={text('正在恢复对话…', 'Loading conversation…')} /> : null}
+          <main className="research-agent-page__scroll-region new-research__conversation" aria-label={shellCopy.content} role="log">
+            {status === 'loading' ? <BrandLoading compact message={shellCopy.loading} /> : null}
             {isEmpty ? (
               <div className="research-agent-page__empty-state">
                 <div className="research-agent-page__empty-copy">
@@ -2607,7 +2610,7 @@ export function ResearchAgentConversationPage({
             {error ? (
               <div className="qx-notice-surface new-research__error" role="alert">
                 <WarningCircleIcon size={16} /><span>{error}</span>
-                <button type="button" aria-label={text('关闭错误提示', 'Close error message')} onClick={() => setError(null)}><XIcon size={14} /></button>
+                <button type="button" aria-label={shellCopy.closeError} onClick={() => setError(null)}><XIcon size={14} /></button>
               </div>
             ) : null}
             {enableResearchGuidance && composerMode === 'standard' && currentResearchAsk && !isBusy && !guidanceDismissed && (researchAsk || !discussion) ? (

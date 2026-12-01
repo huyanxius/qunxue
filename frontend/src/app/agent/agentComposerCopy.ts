@@ -1,6 +1,17 @@
 import type { AppLocale } from '../../i18n/appLocale'
 
 const zh = {
+  shell: {
+    embeddedLabel: '研究 Agent 对话栏',
+    standaloneLabel: '社会学 Agent 对话',
+    openHistory: '打开研究记录',
+    history: '研究记录',
+    actions: '对话操作',
+    materials: '研究材料',
+    content: '对话内容',
+    loading: '正在恢复对话…',
+    closeError: '关闭错误提示',
+  },
   attachments: {
     region: '本轮附件',
     added: '已添加',
@@ -45,6 +56,17 @@ const zh = {
 const copyByLocale = {
   'zh-CN': zh,
   'en-US': {
+    shell: {
+      embeddedLabel: 'Research Agent conversation panel',
+      standaloneLabel: 'Sociology Agent conversation',
+      openHistory: 'Open research history',
+      history: 'History',
+      actions: 'Conversation actions',
+      materials: 'Research materials',
+      content: 'Conversation content',
+      loading: 'Loading conversation…',
+      closeError: 'Close error message',
+    },
     attachments: {
       region: 'Attachments for this turn',
       added: 'Added',
