@@ -62,6 +62,7 @@ import {
   type StreamingTurn,
   type StreamingTurnAction,
 } from './conversationEventReducer'
+import { createConversationStreamController } from './conversationStreamController'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 
 import {
@@ -83,7 +84,6 @@ import {
   type AgentCitation,
   type AgentConversation,
   type AgentConversationSummary,
-  type AgentEvent,
   type AgentRuntimeMode,
   type AgentToolStep,
   type AgentToolTrace,
@@ -1754,10 +1754,7 @@ export function ResearchAgentConversationPage({
   const [selectedCitationContext, setSelectedCitationContext] = useState<SelectedCitationContext | null>(null)
   const [selectedActivityId, setSelectedActivityId] = useState<string | null>(null)
   const [landingBackdropPhase, setLandingBackdropPhase] = useState<'visible' | 'leaving' | 'hidden'>('visible')
-  const streamAbortController = useRef<AbortController | null>(null)
-  const activeRunId = useRef<string | null>(null)
-  const pausePending = useRef(false)
-  const streamGeneration = useRef(0)
+  const [stream] = useState(() => createConversationStreamController({ stream: streamAgentTurn, stop: stopAgentRun }))
   const conversationLoadAbortController = useRef<AbortController | null>(null)
   const conversationLoadGeneration = useRef(0)
   const pendingToolSteps = useRef<ResearchToolStep[]>([])
@@ -2124,7 +2121,7 @@ export function ResearchAgentConversationPage({
     const turn = recoveryTurn(run)
     failedTurnAttempt.current = attempt
     activeTurnAttempt.current = run.status === 'running' || run.status.startsWith('awaiting_') ? attempt : null
-    activeRunId.current = run.status === 'running' ? run.run_id : null
+    stream.restoreRun(run.status === 'running' ? run.run_id : null)
     pendingToolSteps.current = turn.toolSteps
     setStreamingTurn(turn)
     setComposerMode(run.request.mode === 'deep_research' ? 'deep-research' : 'standard')
@@ -2139,7 +2136,7 @@ export function ResearchAgentConversationPage({
       deepResearchLifecycleStarted.current = true
     }
     setStatus(run.status === 'running' ? 'thinking' : 'idle')
-  }, [recoveryTurn, setComposerMode, setDeepResearchMockOptions, setDeepResearchMockQuestion, setDeepResearchMockStage, setStatus, setStreamingTurn])
+  }, [recoveryTurn, setComposerMode, setDeepResearchMockOptions, setDeepResearchMockQuestion, setDeepResearchMockStage, setStatus, setStreamingTurn, stream])
 
   function resumeRecovery(run: AgentRunRecovery) {
     if (isBusy) return
@@ -2148,7 +2145,7 @@ export function ResearchAgentConversationPage({
   }
 
   const loadConversation = useCallback(async (conversationId: string) => {
-    if (activeTurnAttempt.current?.conversationId === conversationId && streamAbortController.current) return
+    if (activeTurnAttempt.current?.conversationId === conversationId && stream.connected) return
     if (loadedConversationId.current === conversationId && activeConversation?.conversation_id === conversationId) return
     conversationLoadAbortController.current?.abort()
     const controller = new AbortController()
@@ -2204,7 +2201,7 @@ export function ResearchAgentConversationPage({
       if (!controller.signal.aborted && requestGeneration === conversationLoadGeneration.current) setStatus((current) => current === 'loading' ? 'idle' : current)
       if (conversationLoadAbortController.current === controller) conversationLoadAbortController.current = null
     }
-  }, [activeConversation?.conversation_id, embedded, knowledgeReleaseByConversationId, onConversationChange, rememberKnowledgeRelease, requestedConversationId, requestedKnowledgeReleaseId, restoreRecovery, runtimeModeByConversationId, setSearchParams, setStreamingTurn, text])
+  }, [activeConversation?.conversation_id, embedded, knowledgeReleaseByConversationId, onConversationChange, rememberKnowledgeRelease, requestedConversationId, requestedKnowledgeReleaseId, restoreRecovery, runtimeModeByConversationId, setSearchParams, setStreamingTurn, stream, text])
 
   useEffect(() => {
     if (!showConversationManagement) {
@@ -2250,13 +2247,7 @@ export function ResearchAgentConversationPage({
       persistPendingTurnAttempt(storageScope.current, attempt)
       persistInterruptedTurn(storageScope.current, saved)
     }
-    const runId = activeRunId.current
-    activeRunId.current = null
-    pausePending.current = false
-    if (runId) void stopAgentRun(runId, { keepalive: true }).catch(() => undefined)
-    streamGeneration.current += 1
-    streamAbortController.current?.abort()
-    streamAbortController.current = null
+    stream.leave()
     conversationLoadGeneration.current += 1
     conversationLoadAbortController.current?.abort()
   }
@@ -2488,7 +2479,7 @@ export function ResearchAgentConversationPage({
       setError('讨论内容过长，请缩短问题或重新选择较短的段落。')
       return null
     }
-    if (!question || isBusy || streamAbortController.current || (!researchEntry && researchEntryAbortController.current)) return null
+    if (!question || isBusy || stream.connected || (!researchEntry && researchEntryAbortController.current)) return null
     const turnMode = researchEntry ? 'standard' : (failedTurnAttempt.current?.idempotencyKey === retryIdempotencyKey && failedTurnAttempt.current?.request ? failedTurnAttempt.current.request.mode === 'deep_research' ? 'deep-research' : 'standard' : composerMode)
     let resultConversation: AgentConversation | null = null
     const idempotencyKey = retryIdempotencyKey
@@ -2522,14 +2513,10 @@ export function ResearchAgentConversationPage({
     pendingToolSteps.current = []
     redactedStreamingMaterialIds.current.clear()
     const firstStreamingTurn: StreamingTurn = { runId: attempt.runId, question, answer: '', citations: [], toolSteps: [], canvasPatches: [], startedAt: Date.now() }
-    const controller = new AbortController()
-    const runGeneration = streamGeneration.current + 1
-    streamGeneration.current = runGeneration
-    streamAbortController.current = controller
-    pausePending.current = false
-    if (isEmpty) await revealFirstStreamingTurn(firstStreamingTurn, () => !controller.signal.aborted && streamGeneration.current === runGeneration)
+    const connection = stream.begin()
+    if (isEmpty) await revealFirstStreamingTurn(firstStreamingTurn, connection.isCurrent)
     else setStreamingTurn(firstStreamingTurn)
-    if (controller.signal.aborted || streamGeneration.current !== runGeneration) return null
+    if (!connection.isCurrent()) return null
 
     const request: AgentTurnRequest = attempt.request ? { ...attempt.request, conversation_id: attempt.conversationId } : {
           conversation_id: activeConversation?.conversation_id ?? pendingConversationId.current,
@@ -2555,218 +2542,199 @@ export function ResearchAgentConversationPage({
     }
     attempt.request = request
     persistPendingTurnAttempt(storageScope.current, attempt)
-    try {
-      await streamAgentTurn(
-        { ...request, idempotencyKey },
-        (event: AgentEvent) => {
-          if (streamGeneration.current !== runGeneration) return
-          if (event.type === 'turn_started') {
-            activeRunId.current = event.run_id
-            pendingConversationId.current = event.conversation_id
-            const startedAttempt = {
-              ...attempt,
-              conversationId: event.conversation_id,
-              runId: event.run_id,
-            }
-            startedAttempt.request = { ...request, conversation_id: event.conversation_id }
-            activeTurnAttempt.current = startedAttempt
-            const nextScope = conversationStorageScope(userId, event.conversation_id, taskId, embedded && boundReferenceKnowledgeBaseId ? storageWorkspace : workspace)
-            if (storageScope.current !== nextScope) {
-              persistPendingTurnAttempt(storageScope.current, null)
-              persistInterruptedTurn(storageScope.current, null)
-              persistDraft(storageScope.current, '')
-              storageScope.current = nextScope
-            }
-            applyStreamingTurn(event)
-            persistPendingTurnAttempt(storageScope.current, startedAttempt)
-            setConversations((current) => current.some((item) => item.conversation_id === event.conversation_id) ? current : [{
-              conversation_id: event.conversation_id, task_id: taskId,
-              title: question.slice(0, 100), updated_at: new Date().toISOString(), turn_count: 0,
-            }, ...current])
-            if (!embedded) setSearchParams((current) => {
-              const next = new URLSearchParams(current)
-              next.set('conversation_id', event.conversation_id)
-              return next
-            }, { replace: true })
-            else onConversationStarted?.({ conversation_id: event.conversation_id, task_id: taskId })
-            if (event.runtime_mode) {
-              setRuntimeMode(event.runtime_mode)
-              rememberRuntimeMode(event.conversation_id, event.runtime_mode)
-            }
-            if (event.replayed) {
-              pendingToolSteps.current = []
-              applyStreamingTurn({ type: 'turn_replayed' })
-            }
-            if (!pausePending.current) setStatus('thinking')
-          } else if (event.type === 'agent_status') {
-            if (!pausePending.current) setStatus(event.status === 'answering' ? 'answering' : 'thinking')
-          } else if (event.type === 'research_ask') {
-            deepResearchLifecycleStarted.current = true
-            setDeepResearchMockQuestion(event.question)
-            setDeepResearchMockOptions(event.options)
-            setDeepResearchMockStep(0)
-            setDeepResearchMockStage('clarifying')
-          } else if (event.type === 'research_plan') {
-            deepResearchLifecycleStarted.current = true
-            setDeepResearchMockQuestion(event.title)
-            setDeepResearchMockOptions(event.steps)
-            setDeepResearchMockStep(0)
-            setDeepResearchMockStage('planning')
-          } else if (event.type === 'research_step') {
-            deepResearchLifecycleStarted.current = true
-            setDeepResearchMockStage('researching')
-            setDeepResearchMockStep(Math.min(Math.max(0, DEEP_RESEARCH_MOCK_STEPS.indexOf(event.step)), DEEP_RESEARCH_MOCK_STEPS.length - 1))
-          } else if (event.type === 'research_result') {
-            deepResearchLifecycleStarted.current = true
-            setDeepResearchResult({ summary: event.summary, knowledgeCount: event.knowledge_count, webCount: event.web_count })
-            settleDeepResearchElapsed()
-            setDeepResearchMockStage('completed')
-          } else if (event.type === 'tool_started' || event.type === 'tool_finished' || event.type === 'tool_failed') {
-            const next = reduceToolSteps(pendingToolSteps.current, event)
-            pendingToolSteps.current = next
-            if (turnMode === 'deep-research' && event.type === 'tool_started') {
-              if (deepResearchStartedAt.current === null) deepResearchStartedAt.current = Date.now()
-              setDeepResearchMockStage('researching')
-              setDeepResearchMockStep(researchStepForTools(next))
-            }
-            if (!pausePending.current) setStatus(event.type === 'tool_started' ? 'retrieving' : 'thinking')
-            applyStreamingTurn({ type: 'tool_steps_updated', toolSteps: next, captureProgress: event.type === 'tool_started' })
-          } else if (event.type === 'assistant_delta') {
-            if (!pausePending.current) setStatus('answering')
-            if (!redactedStreamingMaterialIds.current.size) {
-              applyStreamingTurn(event)
-            }
-          } else if (event.type === 'citation_added') {
-            const materialId = materialCitationFields(event.citation).materialId
-            const citation = materialId && locallyDeletedMaterialIds.current.has(materialId)
-              ? tombstoneMaterialCitation(event.citation, materialId)
-              : event.citation
-            if (materialId && citation.deleted) redactedStreamingMaterialIds.current.add(materialId)
-            applyStreamingTurn({ type: 'citation_added', citation })
-          } else if (event.type === 'research_waiting') {
-            deepResearchLifecycleStarted.current = true
-            activeRunId.current = event.run_id
-            const waitingAttempt = { ...(activeTurnAttempt.current ?? attempt), runId: event.run_id }
-            activeTurnAttempt.current = waitingAttempt
-            persistPendingTurnAttempt(storageScope.current, waitingAttempt)
-            setDeepResearchMockQuestion(event.question ?? event.title ?? question)
-            setDeepResearchMockOptions(event.options ?? event.steps ?? [])
-            setDeepResearchMockStep(0)
-            setDeepResearchMockStage(event.state === 'awaiting_clarification' ? 'clarifying' : 'planning')
-            // Keep the question card in the transcript while waiting for the
-            // user's answer; it is part of the conversation history.
-            setStatus('idle')
-          } else if (event.type === 'canvas_patch') {
-            applyStreamingTurn(event)
-          } else if (event.type === 'turn_completed') {
-            pausePending.current = false
-            if (turnMode === 'deep-research' && deepResearchLifecycleStarted.current) {
-              settleDeepResearchElapsed()
-              setDeepResearchMockStage('completed')
-            }
-            else if (turnMode === 'deep-research') resetDeepResearchMock()
-            activeRunId.current = null
-            failedTurnAttempt.current = null
-            activeTurnAttempt.current = null
-            persistPendingTurnAttempt(storageScope.current, null)
-            persistInterruptedTurn(storageScope.current, null)
-            persistDraft(storageScope.current, '')
-            const localToolSteps = pendingToolSteps.current
-            const completedConversation = [...locallyDeletedMaterialIds.current].reduce(
-              (conversation, materialId) => tombstoneConversationMaterial(conversation, materialId),
-              attachLocalToolSteps(event.conversation, localToolSteps),
-            )
-            resultConversation = completedConversation
-            const completedTurn = completedConversation.turns.at(-1)
-            const releaseId = event.knowledge_release_id.trim()
-            if (releaseId) rememberKnowledgeRelease(completedConversation.conversation_id, releaseId)
-            if (completedTurn && localToolSteps.length) {
-              setToolStepsByTurnId((current) => ({ ...current, [completedTurn.turn_id]: localToolSteps }))
-            }
-            pendingToolSteps.current = []
-            redactedStreamingMaterialIds.current.clear()
-            setActiveConversation(completedConversation)
-            onConversationChange?.(completedConversation)
-            loadedConversationId.current = completedConversation.conversation_id
-            pendingConversationId.current = completedConversation.conversation_id
-            setConversations((current) => [
-              {
-                task_id: completedConversation.task_id ?? null,
-                conversation_id: completedConversation.conversation_id,
-                title: completedConversation.title,
-                updated_at: completedConversation.updated_at,
-                turn_count: completedConversation.turn_count,
-              },
-              ...current.filter((item) => item.conversation_id !== completedConversation.conversation_id),
-            ])
-            applyStreamingTurn({ type: 'turn_completed' })
-            setAttachedMaterials([])
-            setStatus('idle')
-            if (!embedded) {
-              setSearchParams((current) => {
-                const next = new URLSearchParams(current)
-                next.set('conversation_id', completedConversation.conversation_id)
-                if (releaseId) next.set('knowledge_release_id', releaseId)
-                else next.delete('knowledge_release_id')
-                return next
-              }, { replace: true })
-            }
-            onTurnCompleted?.()
-          } else if (event.type === 'turn_interrupted') {
-            pausePending.current = false
-            activeRunId.current = null
-            settleInterruptedTurn()
-          } else if (event.type === 'turn_failed') {
-            pausePending.current = false
-            activeRunId.current = null
-            const failedAttempt = { ...(activeTurnAttempt.current ?? attempt) }
-            failedTurnAttempt.current = failedAttempt
-            activeTurnAttempt.current = null
-            persistPendingTurnAttempt(storageScope.current, failedAttempt)
-            updateDraft(question)
-            const creditsDepleted = event.code === 'credits_depleted'
-            const failure = creditsDepleted
-              ? undefined
-              : localizedTurnFailure(event.code, event.message, locale)
-            setStreamingTurn((current) => {
-              const failed = reduceStreamingTurn(current, { type: 'turn_failed', failure, creditsDepleted })
-              if (failed) persistInterruptedTurn(storageScope.current, failed)
-              return failed
-            })
-            setStatus('error')
-          }
-        },
-        controller.signal,
-      )
-    } catch (cause: unknown) {
-      if (!controller.signal.aborted && streamGeneration.current === runGeneration) {
-        const causeMessage = cause instanceof Error ? cause.message : ''
-        const message = locale === 'en-US'
-          ? (causeMessage.includes('完成前中断')
-              ? 'The connection ended before the answer completed. Retry this turn; no answer has been fabricated.'
-              : 'The Agent is unavailable. Check the model service and retry; no answer has been fabricated.')
-          : causeMessage.includes('完成前中断')
-            ? '连接在回答完成前中断。请重试，这一轮不会伪造回答。'
-            : causeMessage && causeMessage !== 'Agent 暂时无法连接'
-              ? causeMessage
-              : 'Agent 暂时无法连接。请检查模型服务后重试，这一轮不会伪造回答。'
+    await connection.connect({ ...request, idempotencyKey }, (event) => {
+      if (event.type === 'turn_started') {
+        pendingConversationId.current = event.conversation_id
+        const startedAttempt = {
+          ...attempt,
+          conversationId: event.conversation_id,
+          runId: event.run_id,
+        }
+        startedAttempt.request = { ...request, conversation_id: event.conversation_id }
+        activeTurnAttempt.current = startedAttempt
+        const nextScope = conversationStorageScope(userId, event.conversation_id, taskId, embedded && boundReferenceKnowledgeBaseId ? storageWorkspace : workspace)
+        if (storageScope.current !== nextScope) {
+          persistPendingTurnAttempt(storageScope.current, null)
+          persistInterruptedTurn(storageScope.current, null)
+          persistDraft(storageScope.current, '')
+          storageScope.current = nextScope
+        }
+        applyStreamingTurn(event)
+        persistPendingTurnAttempt(storageScope.current, startedAttempt)
+        setConversations((current) => current.some((item) => item.conversation_id === event.conversation_id) ? current : [{
+          conversation_id: event.conversation_id, task_id: taskId,
+          title: question.slice(0, 100), updated_at: new Date().toISOString(), turn_count: 0,
+        }, ...current])
+        if (!embedded) setSearchParams((current) => {
+          const next = new URLSearchParams(current)
+          next.set('conversation_id', event.conversation_id)
+          return next
+        }, { replace: true })
+        else onConversationStarted?.({ conversation_id: event.conversation_id, task_id: taskId })
+        if (event.runtime_mode) {
+          setRuntimeMode(event.runtime_mode)
+          rememberRuntimeMode(event.conversation_id, event.runtime_mode)
+        }
+        if (event.replayed) {
+          pendingToolSteps.current = []
+          applyStreamingTurn({ type: 'turn_replayed' })
+        }
+        if (!stream.pausing) setStatus('thinking')
+      } else if (event.type === 'agent_status') {
+        if (!stream.pausing) setStatus(event.status === 'answering' ? 'answering' : 'thinking')
+      } else if (event.type === 'research_ask') {
+        deepResearchLifecycleStarted.current = true
+        setDeepResearchMockQuestion(event.question)
+        setDeepResearchMockOptions(event.options)
+        setDeepResearchMockStep(0)
+        setDeepResearchMockStage('clarifying')
+      } else if (event.type === 'research_plan') {
+        deepResearchLifecycleStarted.current = true
+        setDeepResearchMockQuestion(event.title)
+        setDeepResearchMockOptions(event.steps)
+        setDeepResearchMockStep(0)
+        setDeepResearchMockStage('planning')
+      } else if (event.type === 'research_step') {
+        deepResearchLifecycleStarted.current = true
+        setDeepResearchMockStage('researching')
+        setDeepResearchMockStep(Math.min(Math.max(0, DEEP_RESEARCH_MOCK_STEPS.indexOf(event.step)), DEEP_RESEARCH_MOCK_STEPS.length - 1))
+      } else if (event.type === 'research_result') {
+        deepResearchLifecycleStarted.current = true
+        setDeepResearchResult({ summary: event.summary, knowledgeCount: event.knowledge_count, webCount: event.web_count })
+        settleDeepResearchElapsed()
+        setDeepResearchMockStage('completed')
+      } else if (event.type === 'tool_started' || event.type === 'tool_finished' || event.type === 'tool_failed') {
+        const next = reduceToolSteps(pendingToolSteps.current, event)
+        pendingToolSteps.current = next
+        if (turnMode === 'deep-research' && event.type === 'tool_started') {
+          if (deepResearchStartedAt.current === null) deepResearchStartedAt.current = Date.now()
+          setDeepResearchMockStage('researching')
+          setDeepResearchMockStep(researchStepForTools(next))
+        }
+        if (!stream.pausing) setStatus(event.type === 'tool_started' ? 'retrieving' : 'thinking')
+        applyStreamingTurn({ type: 'tool_steps_updated', toolSteps: next, captureProgress: event.type === 'tool_started' })
+      } else if (event.type === 'assistant_delta') {
+        if (!stream.pausing) setStatus('answering')
+        if (!redactedStreamingMaterialIds.current.size) {
+          applyStreamingTurn(event)
+        }
+      } else if (event.type === 'citation_added') {
+        const materialId = materialCitationFields(event.citation).materialId
+        const citation = materialId && locallyDeletedMaterialIds.current.has(materialId)
+          ? tombstoneMaterialCitation(event.citation, materialId)
+          : event.citation
+        if (materialId && citation.deleted) redactedStreamingMaterialIds.current.add(materialId)
+        applyStreamingTurn({ type: 'citation_added', citation })
+      } else if (event.type === 'research_waiting') {
+        deepResearchLifecycleStarted.current = true
+        const waitingAttempt = { ...(activeTurnAttempt.current ?? attempt), runId: event.run_id }
+        activeTurnAttempt.current = waitingAttempt
+        persistPendingTurnAttempt(storageScope.current, waitingAttempt)
+        setDeepResearchMockQuestion(event.question ?? event.title ?? question)
+        setDeepResearchMockOptions(event.options ?? event.steps ?? [])
+        setDeepResearchMockStep(0)
+        setDeepResearchMockStage(event.state === 'awaiting_clarification' ? 'clarifying' : 'planning')
+        // Keep the question card in the transcript while waiting for the
+        // user's answer; it is part of the conversation history.
+        setStatus('idle')
+      } else if (event.type === 'canvas_patch') {
+        applyStreamingTurn(event)
+      } else if (event.type === 'turn_completed') {
+        if (turnMode === 'deep-research' && deepResearchLifecycleStarted.current) {
+          settleDeepResearchElapsed()
+          setDeepResearchMockStage('completed')
+        }
+        else if (turnMode === 'deep-research') resetDeepResearchMock()
+        failedTurnAttempt.current = null
+        activeTurnAttempt.current = null
+        persistPendingTurnAttempt(storageScope.current, null)
+        persistInterruptedTurn(storageScope.current, null)
+        persistDraft(storageScope.current, '')
+        const localToolSteps = pendingToolSteps.current
+        const completedConversation = [...locallyDeletedMaterialIds.current].reduce(
+          (conversation, materialId) => tombstoneConversationMaterial(conversation, materialId),
+          attachLocalToolSteps(event.conversation, localToolSteps),
+        )
+        resultConversation = completedConversation
+        const completedTurn = completedConversation.turns.at(-1)
+        const releaseId = event.knowledge_release_id.trim()
+        if (releaseId) rememberKnowledgeRelease(completedConversation.conversation_id, releaseId)
+        if (completedTurn && localToolSteps.length) {
+          setToolStepsByTurnId((current) => ({ ...current, [completedTurn.turn_id]: localToolSteps }))
+        }
+        pendingToolSteps.current = []
+        redactedStreamingMaterialIds.current.clear()
+        setActiveConversation(completedConversation)
+        onConversationChange?.(completedConversation)
+        loadedConversationId.current = completedConversation.conversation_id
+        pendingConversationId.current = completedConversation.conversation_id
+        setConversations((current) => [
+          {
+            task_id: completedConversation.task_id ?? null,
+            conversation_id: completedConversation.conversation_id,
+            title: completedConversation.title,
+            updated_at: completedConversation.updated_at,
+            turn_count: completedConversation.turn_count,
+          },
+          ...current.filter((item) => item.conversation_id !== completedConversation.conversation_id),
+        ])
+        applyStreamingTurn({ type: 'turn_completed' })
+        setAttachedMaterials([])
+        setStatus('idle')
+        if (!embedded) {
+          setSearchParams((current) => {
+            const next = new URLSearchParams(current)
+            next.set('conversation_id', completedConversation.conversation_id)
+            if (releaseId) next.set('knowledge_release_id', releaseId)
+            else next.delete('knowledge_release_id')
+            return next
+          }, { replace: true })
+        }
+        onTurnCompleted?.()
+      } else if (event.type === 'turn_interrupted') {
+        settleInterruptedTurn()
+      } else if (event.type === 'turn_failed') {
         const failedAttempt = { ...(activeTurnAttempt.current ?? attempt) }
         failedTurnAttempt.current = failedAttempt
         activeTurnAttempt.current = null
         persistPendingTurnAttempt(storageScope.current, failedAttempt)
         updateDraft(question)
+        const creditsDepleted = event.code === 'credits_depleted'
+        const failure = creditsDepleted
+          ? undefined
+          : localizedTurnFailure(event.code, event.message, locale)
         setStreamingTurn((current) => {
-          const failed = reduceStreamingTurn(current, { type: 'transport_failed', failure: message })
-          if (failed) persistInterruptedTurn(storageScope.current, { ...failed, interrupted: true })
+          const failed = reduceStreamingTurn(current, { type: 'turn_failed', failure, creditsDepleted })
+          if (failed) persistInterruptedTurn(storageScope.current, failed)
           return failed
         })
-        setError(message)
         setStatus('error')
       }
-    } finally {
-      if (streamAbortController.current === controller) streamAbortController.current = null
-    }
-    return controller.signal.aborted || streamGeneration.current !== runGeneration ? null : resultConversation
+    }, (cause) => {
+      const causeMessage = cause instanceof Error ? cause.message : ''
+      const message = locale === 'en-US'
+        ? (causeMessage.includes('完成前中断')
+            ? 'The connection ended before the answer completed. Retry this turn; no answer has been fabricated.'
+            : 'The Agent is unavailable. Check the model service and retry; no answer has been fabricated.')
+        : causeMessage.includes('完成前中断')
+          ? '连接在回答完成前中断。请重试，这一轮不会伪造回答。'
+          : causeMessage && causeMessage !== 'Agent 暂时无法连接'
+            ? causeMessage
+            : 'Agent 暂时无法连接。请检查模型服务后重试，这一轮不会伪造回答。'
+      const failedAttempt = { ...(activeTurnAttempt.current ?? attempt) }
+      failedTurnAttempt.current = failedAttempt
+      activeTurnAttempt.current = null
+      persistPendingTurnAttempt(storageScope.current, failedAttempt)
+      updateDraft(question)
+      setStreamingTurn((current) => {
+        const failed = reduceStreamingTurn(current, { type: 'transport_failed', failure: message })
+        if (failed) persistInterruptedTurn(storageScope.current, { ...failed, interrupted: true })
+        return failed
+      })
+      setError(message)
+      setStatus('error')
+    })
+    return connection.isCurrent() ? resultConversation : null
   }
 
   useEffect(() => {
@@ -2870,43 +2838,30 @@ export function ResearchAgentConversationPage({
     setStatus('idle')
   }
 
-  async function stopGeneration() {
-    const runId = activeRunId.current ?? activeTurnAttempt.current?.runId ?? failedTurnAttempt.current?.runId
+  function stopGeneration() {
     if (status === 'pausing') return
-    pausePending.current = true
-    setStatus('pausing')
-    setError(null)
-    const generation = streamGeneration.current
-    if (runId) {
-      try {
-        const result = await stopAgentRun(runId)
-        if (generation !== streamGeneration.current) return
-        if (result.status === 'completed') {
-          activeRunId.current = null
-          if (pendingConversationId.current) {
-            streamAbortController.current?.abort()
-            streamAbortController.current = null
-            activeTurnAttempt.current = null
-            loadedConversationId.current = null
-            await loadConversation(pendingConversationId.current)
-          }
-          return
+    return stream.pause(activeTurnAttempt.current?.runId ?? failedTurnAttempt.current?.runId, {
+      onRequested: () => {
+        setStatus('pausing')
+        setError(null)
+      },
+      onCompleted: async (disconnect) => {
+        if (pendingConversationId.current) {
+          disconnect()
+          activeTurnAttempt.current = null
+          loadedConversationId.current = null
+          await loadConversation(pendingConversationId.current)
         }
-      } catch (cause) {
-        if (generation !== streamGeneration.current) return
+      },
+      onFailure: (cause) => {
         setError(cause instanceof Error ? cause.message : text('暂停未被服务端确认，请重试暂停。', 'The server has not confirmed the pause. Try again.'))
-        pausePending.current = false
         setStatus('pause-failed')
-        return
-      }
-    }
-    activeRunId.current = null
-    streamGeneration.current += 1
-    streamAbortController.current?.abort()
-    streamAbortController.current = null
-    pausePending.current = false
-    resetDeepResearchMock()
-    settleInterruptedTurn()
+      },
+      onInterrupted: () => {
+        resetDeepResearchMock()
+        settleInterruptedTurn()
+      },
+    })
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -3292,7 +3247,7 @@ export function ResearchAgentConversationPage({
                 ) : null}
                 {hasDeepResearchMockConversation && deepResearchMockStage !== 'researching' ? (
                   <DeepResearchMockFlow
-                    key={JSON.stringify([activeRunId.current, deepResearchMockQuestion, deepResearchMockOptions])}
+                    key={JSON.stringify([stream.runId, deepResearchMockQuestion, deepResearchMockOptions])}
                     stage={deepResearchMockStage}
                     question={deepResearchMockQuestion}
                     stepIndex={deepResearchMockStep}
@@ -3340,7 +3295,7 @@ export function ResearchAgentConversationPage({
             {discussion ? <div className="research-discussion-focus" role="status"><span>正在讨论：{discussion.title}</span><button type="button" disabled={isBusy} onClick={() => { void submitQuestion('请围绕这项内容继续推进。先说明已有依据和待解决的问题，需要我判断时提出一个具体问题。') }}>继续研究</button><button type="button" aria-label="结束当前讨论" onClick={onClearDiscussion}><XIcon size={14} /></button></div> : null}
             {composerMode === 'deep-research' && deepResearchMockStage === 'clarifying' && !streamingTurn ? (
               <DeepResearchMockFlow
-                key={JSON.stringify([activeRunId.current, deepResearchMockQuestion, deepResearchMockOptions])}
+                key={JSON.stringify([stream.runId, deepResearchMockQuestion, deepResearchMockOptions])}
                 stage={deepResearchMockStage}
                 question={deepResearchMockQuestion}
                 stepIndex={deepResearchMockStep}
