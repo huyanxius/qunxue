@@ -1,29 +1,11 @@
 import { useColorScheme } from '../../styles/useColorScheme'
 import { MeshGradient } from '@paper-design/shaders-react'
-import { useEffect, useState } from 'react'
-
-function usePrefersReducedMotion() {
-  const [reducedMotion, setReducedMotion] = useState(() => (
-    typeof window !== 'undefined'
-      && typeof window.matchMedia === 'function'
-      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  ))
-
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return
-    const query = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const update = () => setReducedMotion(query.matches)
-    query.addEventListener('change', update)
-    return () => query.removeEventListener('change', update)
-  }, [])
-
-  return reducedMotion
-}
+import { useReducedMotion } from '../../styles/useReducedMotion'
 
 /** 工具页用局部矿物黄光晕，与冷色研究页面区分，但不覆盖整张纸面。 */
 export function ResearchToolsShader() {
   const dark = useColorScheme()
-  const reducedMotion = usePrefersReducedMotion()
+  const reducedMotion = useReducedMotion()
   if (typeof window === 'undefined' || !('WebGL2RenderingContext' in window)) return null
 
   return (

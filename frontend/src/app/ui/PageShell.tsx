@@ -27,6 +27,7 @@ import { useRoadshowSettings } from './roadshowState'
 import { SettingsModal } from './SettingsModal'
 import { useAppLocale } from '../../i18n/appLocale'
 import { AppFrameShader } from './AppFrameShader'
+import { getAppNavigationCopy } from './appNavigationCopy'
 import { NetworkStatusNotice } from './NetworkStatusNotice'
 import { useMobileViewport } from './useMobileViewport'
 
@@ -82,7 +83,8 @@ function PrimaryNavigation({
   railCollapsed?: boolean
   onExpandRail?: () => void
 }) {
-  const { text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const { controls, destinations, knowledge } = getAppNavigationCopy(locale)
   const location = useLocation()
   const scope = new URLSearchParams(location.search).get('scope')
   const inKnowledge = location.pathname !== '/knowledge/graph' && (location.pathname === '/knowledge' || location.pathname.startsWith('/knowledge/'))
@@ -95,20 +97,20 @@ function PrimaryNavigation({
     setKnowledgeOpen(!mobile && inKnowledge)
   }, [mobile, inKnowledge, scope, location.pathname])
   const knowledgeItems = [
-    { key: 'discipline', href: '/knowledge', label: text('学科知识库', 'Discipline library') },
-    { key: 'courses', href: '/knowledge?scope=courses', label: text('课程知识库', 'Course library') },
-    { key: 'frontier', href: '/knowledge?scope=frontier', label: text('学术前沿', 'Academic frontier') },
+    { key: 'discipline', href: '/knowledge', label: knowledge.discipline },
+    { key: 'courses', href: '/knowledge?scope=courses', label: knowledge.courses },
+    { key: 'frontier', href: '/knowledge?scope=frontier', label: knowledge.frontier },
   ]
   const expanded = knowledgeOpen && (mobile || !railCollapsed)
   const navigationItems = [
-    { href: '/app', label: text('工作台', 'Workbench'), mobileLabel: text('工作台', 'Home'), icon: HouseIcon, end: true },
-    { href: '/agent', label: text('研究 Agent', 'Research Agent'), mobileLabel: 'Agent', icon: ChatCircleDotsIcon, end: true },
-    { href: '/research/new', label: text('新建研究', 'New research'), mobileLabel: text('新建', 'New'), icon: PlusIcon },
-    { href: '/research/tools', label: text('研究工具', 'Research tools'), mobileLabel: text('工具', 'Tools'), icon: ToolboxIcon, end: true },
-    { href: '/research/materials', label: text('我的研究', 'My research'), mobileLabel: text('研究', 'Research'), icon: FileTextIcon, end: true },
-    { href: '/courses', label: text('课程', 'Courses'), mobileLabel: text('课程', 'Courses'), icon: GraduationCapIcon },
-    { href: '/knowledge', label: text('知识库', 'Knowledge base'), mobileLabel: text('知识', 'Library'), icon: BooksIcon, end: true },
-    { href: '/knowledge/graph', label: text('知识图谱', 'Knowledge graph'), mobileLabel: text('图谱', 'Graph'), icon: TreeStructureIcon },
+    { href: '/app', label: destinations.workbench.label, mobileLabel: destinations.workbench.compact, icon: HouseIcon, end: true },
+    { href: '/agent', label: destinations.agent, mobileLabel: 'Agent', icon: ChatCircleDotsIcon, end: true },
+    { href: '/research/new', label: destinations.newResearch.label, mobileLabel: destinations.newResearch.compact, icon: PlusIcon },
+    { href: '/research/tools', label: destinations.tools.label, mobileLabel: destinations.tools.compact, icon: ToolboxIcon, end: true },
+    { href: '/research/materials', label: destinations.myResearch.label, mobileLabel: destinations.myResearch.compact, icon: FileTextIcon, end: true },
+    { href: '/courses', label: destinations.courses, mobileLabel: destinations.courses, icon: GraduationCapIcon },
+    { href: '/knowledge', label: destinations.knowledgeBase.label, mobileLabel: destinations.knowledgeBase.compact, icon: BooksIcon, end: true },
+    { href: '/knowledge/graph', label: destinations.knowledgeGraph.label, mobileLabel: destinations.knowledgeGraph.compact, icon: TreeStructureIcon },
   ]
   const visibleItems = mobile
     ? navigationItems.filter(({ href }) => [
@@ -178,7 +180,7 @@ function PrimaryNavigation({
           <span className="navigation-icon" aria-hidden="true">
             <DotsThreeIcon size={20} weight="bold" />
           </span>
-          <span className="navigation-label">{text('更多', 'More')}</span>
+          <span className="navigation-label">{controls.more}</span>
         </button>
       ) : null}
     </nav>
@@ -208,7 +210,8 @@ export function PageShell({
   const account = useAccount()
   const roadshow = useRoadshowSettings()
   const [developerOpen, setDeveloperOpen] = useState(false)
-  const { text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const { account: accountCopy, controls, destinations, notifications } = getAppNavigationCopy(locale)
   const navigate = useNavigate()
   const location = useLocation()
   const conversationParams = new URLSearchParams(location.search)
@@ -224,7 +227,7 @@ export function PageShell({
   const conversationHref = conversationId && isConversationPage ? `/agent?${viewParams}` : undefined
   const viewDestination = conversationId && isConversationPage
     ? `${location.pathname === '/agent' ? '/research/new' : '/agent'}?${viewParams}` : null
-  const viewLabel = location.pathname === '/agent' ? text('研究画布', 'Research canvas') : text('对话视图', 'Conversation view')
+  const viewLabel = location.pathname === '/agent' ? controls.researchCanvas : controls.conversationView
   const [logoutFailed, setLogoutFailed] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [narrow, setNarrow] = useState(() => window.innerWidth <= 760)
@@ -266,10 +269,11 @@ export function PageShell({
   const [localRailCollapsed, setLocalRailCollapsed] = useState(defaultRailCollapsed)
   const railCollapsed = sharedRailState?.collapsed ?? localRailCollapsed
   const setRailCollapsed = sharedRailState?.setCollapsed ?? setLocalRailCollapsed
+  const sidebarControlLabel = narrow ? controls.closeMenu : railCollapsed ? controls.expandSidebar : controls.collapseSidebar
   const accountName = account.sessionState.status === 'authenticated'
-    ? account.sessionState.session.user.displayName ?? text('研究者', 'Researcher')
-    : text('研究者', 'Researcher')
-  const accountInitial = Array.from(accountName.trim())[0] ?? text('研', 'R')
+    ? account.sessionState.session.user.displayName ?? accountCopy.researcher
+    : accountCopy.researcher
+  const accountInitial = Array.from(accountName.trim())[0] ?? accountCopy.initial
 
   async function logout() {
     setLogoutFailed(false)
@@ -296,17 +300,17 @@ export function PageShell({
       <NetworkStatusNotice />
       {immersive ? null : (
         <>
-          <a className="skip-link" href="#main-content">{text('跳到主要内容', 'Skip to main content')}</a>
+          <a className="skip-link" href="#main-content">{controls.skipToContent}</a>
           {narrow ? <header className="masthead mobile-masthead" inert={drawerOpen}>
-            <button ref={menuButtonRef} className="mobile-masthead__action" type="button" aria-label={text('打开导航菜单', 'Open navigation menu')} aria-expanded={drawerOpen} aria-controls="application-navigation" onClick={() => setDrawerOpen(true)}><ListIcon size={22} aria-hidden="true" /></button>
-            <Link className="wordmark" to="/app" aria-label={text('群学致知工作台', 'Qunxue Zhizhi workbench')}><ProductMark /><strong>群学致知</strong></Link>
-            <Link className="mobile-masthead__action" to="/research/new" aria-label={text('新建研究', 'New research')}><PlusIcon size={22} aria-hidden="true" /></Link>
+            <button ref={menuButtonRef} className="mobile-masthead__action" type="button" aria-label={controls.openMenu} aria-expanded={drawerOpen} aria-controls="application-navigation" onClick={() => setDrawerOpen(true)}><ListIcon size={22} aria-hidden="true" /></button>
+            <Link className="wordmark" to="/app" aria-label={controls.brand}><ProductMark /><strong>群学致知</strong></Link>
+            <Link className="mobile-masthead__action" to="/research/new" aria-label={destinations.newResearch.label}><PlusIcon size={22} aria-hidden="true" /></Link>
           </header> : null}
-          {narrow && drawerOpen ? <button className="mobile-drawer-backdrop" type="button" tabIndex={-1} aria-label={text('关闭导航菜单', 'Close navigation menu')} onClick={() => setDrawerOpen(false)} /> : null}
+          {narrow && drawerOpen ? <button className="mobile-drawer-backdrop" type="button" tabIndex={-1} aria-label={controls.closeMenu} onClick={() => setDrawerOpen(false)} /> : null}
 
-          <aside ref={drawerRef} id="application-navigation" className={`desktop-rail${railCollapsed && !narrow ? ' desktop-rail--collapsed' : ''}${narrow && drawerOpen ? ' desktop-rail--mobile-open' : ''}`} aria-label={text('群学致知功能栏', 'Qunxue Zhizhi navigation')} role={narrow ? 'dialog' : undefined} aria-modal={narrow && drawerOpen || undefined} aria-hidden={narrow && !drawerOpen || undefined} inert={narrow && !drawerOpen} onClick={event => { if (narrow && (event.target as HTMLElement).closest('a[href]')) setDrawerOpen(false) }}>
+          <aside ref={drawerRef} id="application-navigation" className={`desktop-rail${railCollapsed && !narrow ? ' desktop-rail--collapsed' : ''}${narrow && drawerOpen ? ' desktop-rail--mobile-open' : ''}`} aria-label={controls.drawer} role={narrow ? 'dialog' : undefined} aria-modal={narrow && drawerOpen || undefined} aria-hidden={narrow && !drawerOpen || undefined} inert={narrow && !drawerOpen} onClick={event => { if (narrow && (event.target as HTMLElement).closest('a[href]')) setDrawerOpen(false) }}>
             <div className="desktop-rail__topbar">
-              <Link className="desktop-rail__brand" to="/app" aria-label={text('群学致知工作台', 'Qunxue Zhizhi workbench')}>
+              <Link className="desktop-rail__brand" to="/app" aria-label={controls.brand}>
                 <ProductMark />
                 <strong>群学致知</strong>
               </Link>
@@ -314,16 +318,16 @@ export function PageShell({
                 data-close-drawer={narrow || undefined}
                 className="desktop-rail__collapse"
                 type="button"
-                aria-label={narrow ? text('关闭导航菜单', 'Close navigation menu') : railCollapsed ? text('展开侧栏', 'Expand sidebar') : text('收起侧栏', 'Collapse sidebar')}
-                title={narrow ? text('关闭导航菜单', 'Close navigation menu') : railCollapsed ? text('展开侧栏', 'Expand sidebar') : text('收起侧栏', 'Collapse sidebar')}
+                aria-label={sidebarControlLabel}
+                title={sidebarControlLabel}
                 onClick={() => narrow ? setDrawerOpen(false) : setRailCollapsed((collapsed) => !collapsed)}
               >
                 {narrow ? <XIcon size={22} aria-hidden="true" /> : <SidebarSimpleIcon size={18} weight="regular" />}
               </button>
             </div>
             <div className="desktop-rail__body">
-              <PrimaryNavigation railCollapsed={railCollapsed && !narrow} onExpandRail={() => setRailCollapsed(false)} conversationHref={conversationHref} className="desktop-navigation" label={narrow ? text('移动主导航', 'Mobile navigation') : text('桌面主导航', 'Main navigation')} />
-              {viewDestination ? <nav className="desktop-navigation" aria-label={text('对话视图', 'Conversation views')}>
+              <PrimaryNavigation railCollapsed={railCollapsed && !narrow} onExpandRail={() => setRailCollapsed(false)} conversationHref={conversationHref} className="desktop-navigation" label={narrow ? controls.mobileNavigation : controls.mainNavigation} />
+              {viewDestination ? <nav className="desktop-navigation" aria-label={controls.conversationViews}>
                 <Link to={viewDestination}>
                   <span className="navigation-icon" aria-hidden="true"><ChatCircleDotsIcon size={18} /></span>
                   <span className="navigation-label">{viewLabel}</span>
@@ -339,7 +343,7 @@ export function PageShell({
                   <NavLink
                     className="desktop-rail__identity"
                     to="/settings" state={{ settingsBackground: location }}
-                    aria-label={text(`账户 ${accountName}`, `Account ${accountName}`)}
+                    aria-label={accountCopy.nameLabel(accountName)}
                     title={accountName}
                   >
                     <span className="desktop-rail__avatar" aria-hidden="true">{accountInitial}</span>
@@ -349,26 +353,26 @@ export function PageShell({
                     ref={notificationButtonRef}
                     className="desktop-rail__notifications"
                     type="button"
-                    aria-label={roadshow.data ? '开发者选项' : text('通知', 'Notifications')}
+                    aria-label={roadshow.data ? '开发者选项' : notifications.title}
                     aria-expanded={roadshow.data ? developerOpen : notificationsOpen}
                     aria-controls={roadshow.data ? undefined : "desktop-notifications"}
-                    title={roadshow.data ? '开发者选项' : text('通知', 'Notifications')}
+                    title={roadshow.data ? '开发者选项' : notifications.title}
                     onClick={() => roadshow.data ? setDeveloperOpen(true) : setNotificationsOpen((open) => !open)}
                   >
                     <BellIcon size={19} weight="regular" aria-hidden="true" />
                     <span className="desktop-rail__notification-dot" aria-hidden="true" />
                   </button>
-                  {narrow ? <button className="desktop-rail__logout" type="button" aria-label={logoutFailed ? text('退出失败，请重试', 'Sign out failed. Try again') : text('退出登录', 'Sign out')} title={text('退出登录', 'Sign out')} onClick={() => void logout()}><SignOutIcon size={20} aria-hidden="true" /></button> : null}
+                  {narrow ? <button className="desktop-rail__logout" type="button" aria-label={logoutFailed ? accountCopy.signOutFailed : accountCopy.signOut} title={accountCopy.signOut} onClick={() => void logout()}><SignOutIcon size={20} aria-hidden="true" /></button> : null}
                   {developerOpen && roadshow.data ? <SettingsModal label="开发者选项" onClose={() => setDeveloperOpen(false)}><RoadshowPanel initial={roadshow.data} onClose={() => setDeveloperOpen(false)} /></SettingsModal> : null}
                   {notificationsOpen ? (
-                    <div className="desktop-rail__notification-panel" id="desktop-notifications" aria-label={text('通知栏', 'Notifications panel')} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setNotificationsOpen(false); notificationButtonRef.current?.focus() } }}>
-                      {narrow ? <button className="mobile-notifications-close" type="button" aria-label={text('关闭通知', 'Close notifications')} onClick={() => { setNotificationsOpen(false); notificationButtonRef.current?.focus() }}><XIcon size={20} aria-hidden="true" /></button> : null}
-                      <h2>{text('通知', 'Notifications')}</h2>
-                      <div className="desktop-rail__notification-tabs" role="tablist" aria-label={text('通知分类', 'Notification categories')}>
+                    <div className="desktop-rail__notification-panel" id="desktop-notifications" aria-label={notifications.panel} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setNotificationsOpen(false); notificationButtonRef.current?.focus() } }}>
+                      {narrow ? <button className="mobile-notifications-close" type="button" aria-label={notifications.close} onClick={() => { setNotificationsOpen(false); notificationButtonRef.current?.focus() }}><XIcon size={20} aria-hidden="true" /></button> : null}
+                      <h2>{notifications.title}</h2>
+                      <div className="desktop-rail__notification-tabs" role="tablist" aria-label={notifications.categories}>
                         {([
-                          ['all', text('全部', 'All')],
-                          ['updates', text('更新日志', 'Updates')],
-                          ['messages', text('消息', 'Messages')],
+                          ['all', notifications.filters.all],
+                          ['updates', notifications.filters.updates],
+                          ['messages', notifications.filters.messages],
                         ] as const).map(([filter, label]) => (
                           <button
                             key={filter}
@@ -383,25 +387,25 @@ export function PageShell({
                       </div>
                       {notificationFilter === 'updates' || notificationFilter === 'all' ? (
                         <article className="desktop-rail__notification-item">
-                          <strong>{text('深度研究现已上线', 'Deep Research is now available')}</strong>
-                          <p>{text('我们已上线“深度研究”功能。它会自动让 Agent 规划任务，完成知识库检索、研究分析网页内容，并补充输出研究结果。欢迎体验这一整条研究链路。', 'Deep Research is now available. It automatically asks the Agent to plan tasks, search the knowledge base, analyze research pages, and complete the final research output. Try the full research workflow.')}</p>
-                          <time dateTime="2026-09-04">{text('9月4日', 'Sep 4')}</time>
+                          <strong>{notifications.deepResearch.title}</strong>
+                          <p>{notifications.deepResearch.body}</p>
+                          <time dateTime="2026-09-04">{notifications.deepResearch.date}</time>
                         </article>
                       ) : null}
                       {notificationFilter === 'messages' || notificationFilter === 'all' ? (
                         <article className="desktop-rail__notification-item">
-                          <strong>{text('外部服务响应延迟', 'External service response delays')}</strong>
-                          <p>{text('部分外部服务当前响应延迟，相关请求可能需要更长时间完成。我们正在持续关注服务状态，感谢理解。', 'Some external services are currently experiencing response delays, so related requests may take longer to complete. We are monitoring the service status closely.')}</p>
-                          <time dateTime="2026-09-03">{text('9月3日', 'Sep 3')}</time>
+                          <strong>{notifications.serviceDelay.title}</strong>
+                          <p>{notifications.serviceDelay.body}</p>
+                          <time dateTime="2026-09-03">{notifications.serviceDelay.date}</time>
                         </article>
                       ) : null}
                     </div>
                   ) : null}
                 </>
               ) : account.sessionState.status === 'loading' ? (
-                <BrandLoading compact message={text('正在确认账户', 'Checking account')} />
+                <BrandLoading compact message={accountCopy.checking} />
               ) : (
-                <NavLink to="/login" aria-label={text('登录', 'Sign in')} title={text('登录', 'Sign in')}>
+                <NavLink to="/login" aria-label={accountCopy.signIn} title={accountCopy.signIn}>
                   <UserCircleIcon size={18} weight="regular" />
                 </NavLink>
               )}

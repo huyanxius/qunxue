@@ -1,7 +1,9 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { useState } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render as testingRender, screen, waitFor, within } from '@testing-library/react'
+import { useState, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { PrivateQuerySessionContext } from '../../query/privateQueryKey'
 import * as sharedUi from '../../ui'
 import { ResearchMaterialsPanel } from './ResearchMaterialsPanel'
 
@@ -10,6 +12,17 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
+
+const fixtureSession = { user: { userId: 'material-owner' }, sessionId: 'material-session' }
+
+function render(ui: ReactNode) {
+  const client = new QueryClient()
+  return testingRender(ui, {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>
+      <PrivateQuerySessionContext.Provider value={fixtureSession}>{children}</PrivateQuerySessionContext.Provider>
+    </QueryClientProvider>,
+  })
+}
 
 function response(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -63,6 +76,8 @@ describe('ResearchMaterialsPanel', () => {
     await act(async () => { poll.resolve(response({ task_id: 'task-1', items: [pending] })) })
     await act(() => vi.advanceTimersByTimeAsync(750))
     expect(requests).toHaveLength(3)
+    // TanStack publishes the completed row snapshot on its zero-delay scheduler.
+    await act(() => vi.advanceTimersByTimeAsync(1))
     expect(screen.getByText('3 个可定位片段')).toBeVisible()
     await act(() => vi.advanceTimersByTimeAsync(2250))
     expect(requests).toHaveLength(3)
@@ -145,6 +160,8 @@ describe('ResearchMaterialsPanel', () => {
     expect(screen.getByText('等待解析')).toBeVisible()
 
     await act(() => vi.advanceTimersByTimeAsync(750))
+    // TanStack publishes the completed row snapshot on its zero-delay scheduler.
+    await act(() => vi.advanceTimersByTimeAsync(1))
     expect(screen.getByText('3 个可定位片段')).toBeVisible()
   })
 

@@ -1,26 +1,9 @@
-import { Markdown, MarkdownManager } from '@tiptap/markdown'
-import StarterKit from '@tiptap/starter-kit'
-import CSL from 'citeproc'
-import {
-  AlignmentType,
-  Document,
-  HeadingLevel,
-  Packer,
-  Paragraph,
-  TextRun,
-} from 'docx'
-
-import asaStyle from '../csl/american-sociological-association.csl?raw'
-import gbStyle from '../csl/china-national-standard-gb-t-7714-2015-author-date.csl?raw'
-import chicagoStyle from '../csl/chicago-author-date.csl?raw'
-import enUsLocale from '../csl/locales-en-US.xml?raw'
 import {
   escapePrintHtml,
   PRINT_DOCUMENT_POLICY,
   renderPrintMarkdown,
   sanitizePrintMarkup,
 } from '../../../ui/printDocument'
-import zhCnLocale from '../csl/locales-zh-CN.xml?raw'
 
 export type CitationState = 'verified' | 'needs_verification' | 'broken' | 'tombstoned'
 
@@ -45,47 +28,6 @@ export type DocumentExportInput = {
   templateId: DocumentTemplateId
   sections: DocumentExportSection[]
   citationAudit: ExportCitation[]
-}
-
-const STYLE_XML: Record<string, string> = {
-  'american-sociological-association': asaStyle,
-  'china-national-standard-gb-t-7714-2015-author-date': gbStyle,
-  'chicago-author-date': chicagoStyle,
-}
-
-const LOCALE_XML: Record<string, string> = {
-  'en-US': enUsLocale,
-  'zh-CN': zhCnLocale,
-}
-
-export function registerCustomCslStyle(styleId: string, xml: string) {
-  const normalizedId = styleId.trim()
-  if (!normalizedId || !xml.includes('<style')) throw new Error('CSL 样式文件无效。')
-  STYLE_XML[normalizedId] = xml
-  return normalizedId
-}
-
-export function formatBibliography(
-  citations: ExportCitation[],
-  options: { styleId: string; locale: string; customStyleXml?: string },
-) {
-  if (options.customStyleXml) registerCustomCslStyle(options.styleId, options.customStyleXml)
-  const items = citations.flatMap((citation) => citation.csl ? [citation.csl] : [])
-  if (!items.length) return ''
-  const style = STYLE_XML[options.styleId]
-  if (!style) throw new Error(`未找到 CSL 样式：${options.styleId}`)
-  const itemById = Object.fromEntries(items.map((item) => [item.id, item]))
-  const locale = LOCALE_XML[options.locale] ?? LOCALE_XML['en-US']
-  const processor = new CSL.Engine({
-    retrieveItem: (id: string) => itemById[id],
-    retrieveLocale: () => locale,
-  }, style, options.locale, true)
-  processor.setOutputFormat('html')
-  processor.updateItems(items.map((item) => item.id))
-  const bibliography = processor.makeBibliography()
-  if (!bibliography) return ''
-  const [parameters, entries] = bibliography
-  return sanitizePrintMarkup(`${parameters.bibstart}${entries.join('')}${parameters.bibend}`)
 }
 
 function embedCss(value: string) {
@@ -146,77 +88,11 @@ export function buildPrintableDocument(
   </body></html>`
 }
 
-const markdownManager = new MarkdownManager({ extensions: [StarterKit, Markdown] })
-
-function textRuns(content: Array<Record<string, unknown>> | undefined): TextRun[] {
-  return (content ?? []).flatMap((node) => {
-    if (node.type === 'text') {
-      const marks = Array.isArray(node.marks) ? node.marks as Array<{ type?: string }> : []
-      return [new TextRun({
-        text: String(node.text ?? ''),
-        bold: marks.some((mark) => mark.type === 'bold'),
-        italics: marks.some((mark) => mark.type === 'italic'),
-      })]
-    }
-    return textRuns(Array.isArray(node.content) ? node.content as Array<Record<string, unknown>> : undefined)
-  })
-}
-
-function markdownParagraphs(source: string): Paragraph[] {
-  const parsed = markdownManager.parse(source)
-  return (parsed.content ?? []).map((node) => {
-    const attrs = node.attrs as { level?: number } | undefined
-    if (node.type === 'heading') {
-      const heading = attrs?.level === 1 ? HeadingLevel.HEADING_1
-        : attrs?.level === 2 ? HeadingLevel.HEADING_2
-          : HeadingLevel.HEADING_3
-      return new Paragraph({ heading, children: textRuns(node.content as Array<Record<string, unknown>> | undefined) })
-    }
-    return new Paragraph({ children: textRuns(node.content as Array<Record<string, unknown>> | undefined) })
-  })
-}
-
 export async function createDocxExport(
   input: DocumentExportInput & { bibliographyText: string },
 ) {
-  const isAsa = input.templateId === 'asa'
-  const font = isAsa ? 'Times New Roman' : '宋体'
-  const children: Paragraph[] = [
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 720 },
-      children: [new TextRun({ text: input.title, bold: true, size: isAsa ? 32 : 40 })],
-    }),
-  ]
-  for (const section of input.sections) {
-    children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, children: [new TextRun(section.title)] }))
-    children.push(...markdownParagraphs(section.markdown))
-  }
-  children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, children: [new TextRun('参考文献')] }))
-  children.push(...input.bibliographyText.split(/\n+/).filter(Boolean).map((entry) => new Paragraph(entry)))
-  const warnings = citationWarnings(input.citationAudit)
-  if (warnings.length) {
-    children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, children: [new TextRun('引用异常')] }))
-    children.push(...warnings.map((citation) => new Paragraph(`${citation.sourceId} · ${citation.state}`)))
-  }
-
-  const document = new Document({
-    styles: {
-      default: {
-        document: { run: { font, size: 24 }, paragraph: { spacing: { line: isAsa ? 480 : 432 } } },
-      },
-    },
-    sections: [{
-      properties: {
-        page: {
-          size: isAsa ? { width: 12240, height: 15840 } : { width: 11906, height: 16838 },
-          margin: isAsa
-            ? { top: 1440, right: 1440, bottom: 1440, left: 1440 }
-            : { top: 1417, right: 1361, bottom: 1361, left: 1361 },
-        },
-      },
-      children,
-    }],
+  const { buildDocxExport } = await import('./documentDocxExport').catch(() => {
+    throw new Error('无法加载 DOCX 导出组件。请保存修改，刷新页面后重试。')
   })
-  return await Packer.toBlob(document)
+  return buildDocxExport(input, citationWarnings(input.citationAudit))
 }

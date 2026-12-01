@@ -1,12 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   getMaterialIngestionState,
   listResearchMaterialPage,
-  listResearchMaterials,
+  listResearchMaterialRows,
   ResearchMaterialsApiError,
   type ResearchMaterialPageCursor,
 } from './researchMaterialsApi'
-import type { ResearchMaterial } from './researchMaterialsModel'
+import type { ResearchMaterialRow } from './researchMaterialsModel'
+import {
+  isMaterialWindowCancellation,
+  useResearchMaterialWindowQuery,
+  type ResearchMaterialWindowKey,
+} from './researchMaterialWindowQuery'
 
 const LEGACY = { kind: 'unsupported' } as const
 const POLL_INTERVAL_MS = 750
@@ -14,11 +19,11 @@ const MAX_OBSERVATIONS_PER_TICK = 4
 type Observation = Awaited<ReturnType<typeof getMaterialIngestionState>> | 'removed' | null
 type HeadMode = 'initial' | 'refresh-legacy' | 'refresh-window'
 
-function visible(items: ResearchMaterial[]) {
+function visible(items: ResearchMaterialRow[]) {
   return items.filter((item) => item.status !== 'deleted')
 }
 
-function appendUnique(current: ResearchMaterial[], next: ResearchMaterial[]) {
+function appendUnique(current: ResearchMaterialRow[], next: ResearchMaterialRow[]) {
   const seen = new Set(current.map((item) => item.materialId))
   return [...current, ...visible(next).filter(({ materialId }) => {
     if (seen.has(materialId)) return false
@@ -27,22 +32,14 @@ function appendUnique(current: ResearchMaterial[], next: ResearchMaterial[]) {
   })]
 }
 
-function aborted(cause: unknown) {
-  return (cause as { name?: string } | null)?.name === 'AbortError'
-}
-
-/** Owns only this task's visible list window. The reader/search keep their own requests. */
-export function useResearchMaterialWindow(taskId: string, enableKeyset: boolean) {
-  const [materials, setMaterials] = useState<ResearchMaterial[]>([])
+/** R36 owns explicit reads/merge policy; the private Query owner handles their lifetime. */
+export function useResearchMaterialWindow(taskId: string, enableKeyset: boolean, key: ResearchMaterialWindowKey) {
+  const { materials, reads } = useResearchMaterialWindowQuery(key)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [cursor, setCursor] = useState<ResearchMaterialPageCursor>(LEGACY)
   const [loadingMore, setLoadingMore] = useState(false)
   const [pageError, setPageError] = useState<string | null>(null)
-  const headRead = useRef<AbortController | null>(null)
-  const tailRead = useRef<AbortController | null>(null)
-  const generation = useRef(0)
-  const observationGeneration = useRef(0)
   const paged = cursor.kind !== 'unsupported'
   const pendingMaterialIds = materials
     .filter((material) => material.ingestionStatus === 'queued' || material.ingestionStatus === 'processing')
@@ -50,91 +47,71 @@ export function useResearchMaterialWindow(taskId: string, enableKeyset: boolean)
     .join(',')
 
   const readHead = useCallback(async (mode: HeadMode) => {
-    const controller = new AbortController()
-    headRead.current?.abort()
-    headRead.current = controller
-    const scope = generation.current
-    const isCurrent = () => !controller.signal.aborted && scope === generation.current
+    const request = reads.begin('head', true)
+    if (!request) return
     if (mode !== 'refresh-window') setLoading(true)
     setLoadError(null)
     try {
-      const result = (mode === 'initial' && enableKeyset) || mode === 'refresh-window'
-        ? await listResearchMaterialPage(taskId, null, controller.signal)
-        : { ...await listResearchMaterials(taskId, controller.signal), cursor: LEGACY }
-      if (!isCurrent()) return
+      const result = await request.run(async (signal) =>
+        (mode === 'initial' && enableKeyset) || mode === 'refresh-window'
+          ? listResearchMaterialPage(taskId, null, signal)
+          : { ...await listResearchMaterialRows(taskId, signal), cursor: LEGACY })
+      if (!request.isCurrent()) return
       const head = visible(result.items)
       if (mode === 'refresh-window' && result.cursor.kind !== 'unsupported') {
-        // New uploads may push a previously seen row past the latest head.
-        // Keep it and all previously read pages; the continuation is unchanged.
-        setMaterials((current) => appendUnique(head, current))
+        // Keep the old tail and continuation even if the refreshed head moves.
+        reads.setRows((current) => appendUnique(head, current))
         return
       }
       if (mode === 'refresh-window') {
-        tailRead.current?.abort()
-        tailRead.current = null
+        reads.cancel('tail')
         setPageError(null)
         setLoadingMore(false)
       }
-      setMaterials(head)
+      reads.setRows(() => head)
       setCursor(result.cursor)
     } catch (cause: unknown) {
-      if (isCurrent() && !aborted(cause)) {
+      if (request.isCurrent() && !isMaterialWindowCancellation(cause)) {
         setLoadError(cause instanceof Error ? cause.message : '研究材料暂时无法加载。')
       }
     } finally {
-      if (isCurrent()) setLoading(false)
-      if (headRead.current === controller) headRead.current = null
+      if (request.isCurrent()) setLoading(false)
+      request.finish()
     }
-  }, [enableKeyset, taskId])
+  }, [enableKeyset, reads, taskId])
 
   useEffect(() => {
-    setCursor(LEGACY)
-    setPageError(null)
-    setLoadingMore(false)
-    if (enableKeyset) setMaterials([])
     void readHead('initial')
-    return () => {
-      headRead.current?.abort()
-      headRead.current = null
-      tailRead.current?.abort()
-      tailRead.current = null
-      generation.current += 1
-    }
-  }, [enableKeyset, readHead])
+  }, [readHead])
 
   useEffect(() => {
     if (!pendingMaterialIds) return undefined
-    let active = true
-    let inFlight = false
-    const controller = new AbortController()
     const pending = pendingMaterialIds.split(',')
     let offset = 0
     const refresh = async () => {
-      if (inFlight) return
-      inFlight = true
-      const observedGeneration = observationGeneration.current
+      const request = reads.begin('ingestion')
+      if (!request) return
       try {
         if (!paged) {
-          const result = await listResearchMaterials(taskId, controller.signal)
-          if (active) setMaterials(visible(result.items))
+          const result = await request.run((signal) => listResearchMaterialRows(taskId, signal))
+          if (request.isCurrent()) reads.setRows(() => visible(result.items))
           return
         }
 
-        // Read only bounded batches of observed pending IDs, not more pages.
-        // A head refresh would replace or lose tail rows after concurrent insertion.
         const batch = Array.from({ length: Math.min(MAX_OBSERVATIONS_PER_TICK, pending.length) }, (_, i) => pending[(offset + i) % pending.length])
         offset = (offset + batch.length) % pending.length
-        const observations = new Map<string, Observation>(await Promise.all(batch.map(async (id) => {
+        const observations = await request.run((signal) => Promise.all(batch.map(async (id) => {
           try {
-            return [id, await getMaterialIngestionState(taskId, id, controller.signal)] as const
+            return [id, await getMaterialIngestionState(taskId, id, signal)] as const
           } catch (cause: unknown) {
             return [id, cause instanceof ResearchMaterialsApiError && cause.status === 404 ? 'removed' : null] as const
           }
         })))
-        if (!active || observedGeneration !== observationGeneration.current) return
-        setMaterials((current) => current.flatMap((item) => {
+        if (!request.isCurrent()) return
+        const byId = new Map<string, Observation>(observations)
+        reads.setRows((current) => current.flatMap((item) => {
           if (item.ingestionStatus !== 'queued' && item.ingestionStatus !== 'processing') return [item]
-          const observation = observations.get(item.materialId)
+          const observation = byId.get(item.materialId)
           if (!observation) return [item]
           if (observation === 'removed') return []
           const waitingForTranscription = observation.unavailableReason === 'transcription_required'
@@ -147,24 +124,18 @@ export function useResearchMaterialWindow(taskId: string, enableKeyset: boolean)
       } catch {
         // A failed observation must leave already read rows intact.
       } finally {
-        inFlight = false
+        request.finish()
       }
     }
     const timer = window.setInterval(() => { void refresh() }, POLL_INTERVAL_MS)
     return () => {
-      active = false
       window.clearInterval(timer)
-      controller.abort()
+      reads.cancel('ingestion')
     }
-  }, [paged, pendingMaterialIds, taskId])
+  }, [paged, pendingMaterialIds, reads, taskId])
 
   function cancelPendingReads() {
-    headRead.current?.abort()
-    headRead.current = null
-    tailRead.current?.abort()
-    tailRead.current = null
-    generation.current += 1
-    observationGeneration.current += 1
+    reads.cancelAll()
     setLoadError(null)
     setPageError(null)
     setLoading(false)
@@ -172,51 +143,50 @@ export function useResearchMaterialWindow(taskId: string, enableKeyset: boolean)
   }
 
   async function loadMore() {
-    if (cursor.kind !== 'next' || tailRead.current) return
-    const controller = new AbortController()
-    const scope = generation.current
-    tailRead.current = controller
+    if (cursor.kind !== 'next') return
+    const request = reads.begin('tail')
+    if (!request) return
     setLoadingMore(true)
     setPageError(null)
-    const current = () => !controller.signal.aborted && scope === generation.current
     try {
-      const result = await listResearchMaterialPage(taskId, cursor.value, controller.signal)
-      if (!current()) return
-      if (result.cursor.kind === 'unsupported') {
-        // A missing header on a continuation might be a proxy stripping it,
-        // not an old backend. Never take that response's rows as the head.
-        const legacy = await listResearchMaterials(taskId, controller.signal)
-        if (current()) {
-          if (legacy.taskId !== taskId || legacy.items.some((item) => item.taskId !== taskId)) {
-            throw new Error('研究材料不属于当前研究。')
-          }
-          // A stale opt-in head request cannot rebuild a merged window after
-          // we have switched to the plain list.
-          headRead.current?.abort()
-          headRead.current = null
-          setLoading(false)
-          setMaterials(visible(legacy.items))
-          setCursor(LEGACY)
+      const result = await request.run(async (signal) => {
+        const page = await listResearchMaterialPage(taskId, cursor.value, signal)
+        if (page.cursor.kind !== 'unsupported') return page
+        // Keep the existing scoped legacy fallback for stripped continuation headers.
+        signal.throwIfAborted()
+        const legacy = await listResearchMaterialRows(taskId, signal)
+        if (legacy.taskId !== taskId || legacy.items.some((item) => item.taskId !== taskId)) {
+          throw new Error('研究材料不属于当前研究。')
         }
+        return { ...legacy, cursor: LEGACY }
+      })
+      if (!request.isCurrent()) return
+      if (result.cursor.kind === 'unsupported') {
+        reads.cancel('head')
+        setLoading(false)
+        reads.setRows(() => visible(result.items))
+        setCursor(LEGACY)
         return
       }
       if (result.cursor.kind === 'next' && result.cursor.value === cursor.value) {
         throw new Error('材料分页没有前进，请重试。')
       }
-      setMaterials((currentItems) => appendUnique(currentItems, result.items))
+      reads.setRows((currentItems) => appendUnique(currentItems, result.items))
       setCursor(result.cursor)
     } catch (cause: unknown) {
-      if (current() && !aborted(cause)) {
+      if (request.isCurrent() && !isMaterialWindowCancellation(cause)) {
         setPageError(cause instanceof Error ? cause.message : '更早的材料暂时无法加载。')
       }
     } finally {
-      if (tailRead.current === controller) tailRead.current = null
-      if (current()) setLoadingMore(false)
+      if (request.isCurrent()) setLoadingMore(false)
+      request.finish()
     }
   }
 
   return {
-    materials, setMaterials, loading, loadError, cursor, loadingMore, pageError, loadMore, cancelPendingReads,
+    materials, setMaterials: reads.setRows, loading, loadError, cursor, loadingMore, pageError, loadMore, cancelPendingReads,
+    isCurrent: reads.isCurrent, scopeSignal: reads.signal,
     refreshHead: () => readHead(paged ? 'refresh-window' : 'refresh-legacy'),
+    retryInitial: () => readHead('initial'),
   }
 }

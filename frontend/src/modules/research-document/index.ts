@@ -3,8 +3,6 @@ export { createDocumentDiff } from './model/documentDiff'
 export {
   buildPrintableDocument,
   createDocxExport,
-  formatBibliography,
-  registerCustomCslStyle,
 } from './model/documentExport'
 
 export type {
@@ -13,3 +11,10 @@ export type {
   DocumentTemplateId,
   ExportCitation,
 } from './model/documentExport'
+
+export {
+  loadDocumentBibliography,
+  prepareBibliography,
+  registerCustomCslStyle,
+} from './model/documentCslRegistry'
+export type { RenderDocumentBibliography } from './model/documentCslRegistry'

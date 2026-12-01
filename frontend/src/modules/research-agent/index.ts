@@ -1,3 +1,5 @@
+import { researchReportFilename, type ResearchReport } from './researchReportContent'
+
 export {
   confirmResearchStartProposal,
   deleteAgentConversation,
@@ -48,7 +50,17 @@ export type {
   ResearchReport,
   ResearchReportSection,
 } from './researchReportContent'
-export { createResearchReportDocx, researchReportDocxFilename } from './researchReportDocx'
 export { buildResearchReportHtml, openResearchReportPrintWindow } from './researchReportPrint'
 export { canvasSuggestions } from './canvasEditing'
 export { saveCanvasNode } from './researchAgentGateway'
+
+export async function createResearchReportDocx(report: ResearchReport) {
+  const { createResearchReportDocx: buildDocx } = await import('./researchReportDocx').catch(() => {
+    throw new Error('无法加载 DOCX 导出组件。请保存修改，刷新页面后重试。')
+  })
+  return buildDocx(report)
+}
+
+export function researchReportDocxFilename(report: ResearchReport) {
+  return researchReportFilename(report, 'docx')
+}
