@@ -15,6 +15,12 @@ from release_scope import frontend_fingerprint, live_scope
 
 SOURCE_ROOTS = ('backend/src/', 'backend/migrations/', 'backend/data/', 'knowledge/')
 SOURCE_FILES = {'backend/alembic.ini', 'deploy/migration-policy.json'}
+NOTICE_ROOT = 'backend/data/release-notices'
+NOTICE_SOURCES = (
+    'LICENSE', 'NOTICE', 'docs/third-party-notices.md',
+    'third_party/openai-codex/LICENSE', 'third_party/openai-codex/NOTICE',
+    'third_party/openai-codex/README.md',
+)
 
 
 def digest(path):
@@ -30,6 +36,18 @@ def package(repo, wheelhouse, requirements, output, revision, baseline=None):
     subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--'], cwd=repo, check=True)
     tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=repo).decode().split('\0')
     files = {p: repo / p for p in tracked if p in SOURCE_FILES or p.startswith(SOURCE_ROOTS)}
+    # Keep repository-relative paths (including relative links within notices) under an
+    # already accepted backend subtree, outside the published frontend assets.
+    if any(name == NOTICE_ROOT or name.startswith(NOTICE_ROOT + '/') for name in files):
+        raise ValueError('Tracked source overlaps reserved release notice path')
+    for source in NOTICE_SOURCES:
+        path = repo / source
+        if source not in tracked or path.is_symlink() or not path.is_file():
+            raise ValueError('Expected a tracked regular release notice: ' + source)
+        blob = subprocess.check_output(['git', 'show', revision + ':' + source], cwd=repo)
+        if path.read_bytes() != blob:
+            raise ValueError('Release notice differs from the committed bytes: ' + source)
+        files[f'{NOTICE_ROOT}/{source}'] = path
     old = json.loads(baseline.read_text()) if baseline else None
     lock = digest(repo / 'backend/uv.lock')
     scope = {'backend': True, 'frontend': True, 'dependencies': True}

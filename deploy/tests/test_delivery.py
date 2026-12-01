@@ -429,7 +429,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn('qunxue-wheels-v2-cpython312-', deployment)
         self.assertNotIn('qunxue-delivery-${{ github.ref }}', workflow)
 
-    def test_builder_packages_only_clean_checked_commit_and_verifies_roundtrip(self):
+    def builder_fixture(self, *, untracked_notice=None, linked_notice=None, reserved_path=None, filtered=False):
         spec = importlib.util.spec_from_file_location('builder', ROOT / 'deploy/build_release.py')
         builder = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(builder)
@@ -442,7 +442,30 @@ class DeliveryTests(unittest.TestCase):
         (repo / 'frontend/dist/index.html').write_text('<html>fixture</html>')
         (repo / 'deploy').mkdir()
         (repo / 'deploy/migration-policy.json').write_text(json.dumps(POLICY))
-        for command in (['git', 'init', '-q'], ['git', 'add', 'backend', 'deploy'],
+        notices = {
+            'LICENSE': b'project license',
+            'NOTICE': b'project notice\r\n',
+            'docs/third-party-notices.md': b'adapted-source notice',
+            'third_party/openai-codex/LICENSE': b'adaptation license',
+            'third_party/openai-codex/NOTICE': b'adaptation notice',
+            'third_party/openai-codex/README.md': b'adaptation description',
+        }
+        for name, data in notices.items():
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        if linked_notice:
+            (repo / linked_notice).unlink()
+            (repo / linked_notice).symlink_to('LICENSE')
+        if reserved_path:
+            path = repo / reserved_path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'reserved collision fixture')
+        tracked_notices = [name for name in notices if name != untracked_notice]
+        if filtered:
+            (repo / '.gitattributes').write_text('NOTICE text eol=lf\n')
+            tracked_notices.append('.gitattributes')
+        for command in (['git', 'init', '-q'], ['git', 'add', 'backend', 'deploy', *tracked_notices],
                         ['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
                          'commit', '-qm', 'Synthetic fixture']):
             subprocess.run(command, cwd=repo, check=True, capture_output=True)
@@ -452,15 +475,66 @@ class DeliveryTests(unittest.TestCase):
         (wheels / 'synthetic.whl').write_bytes(b'synthetic packaging fixture, not an installable dependency')
         requirements = self.root / 'requirements.lock'
         requirements.write_text('# fixture only')
-        output = self.root / 'release.tar.gz'
+        return builder, repo, wheels, requirements, self.root / 'release.tar.gz', revision, notices
+
+    def test_builder_packages_only_clean_checked_commit_and_verifies_roundtrip(self):
+        builder, repo, wheels, requirements, output, revision, notices = self.builder_fixture()
         with patch.dict(os.environ, {}, clear=True):
             builder.package(repo, wheels, requirements, output, revision)
         manifest = receiver.extract(output, self.root / 'unpacked', revision)
         self.assertEqual(manifest['revision'], revision)
         self.assertEqual((self.root / 'unpacked/frontend/index.html').read_text(), '<html>fixture</html>')
+        destinations = {'backend/data/release-notices/' + source: data
+                        for source, data in notices.items()}
+        self.assertEqual(set(manifest['files']), {
+            'backend/migrations/versions/one.py', 'deploy/migration-policy.json',
+            'frontend/index.html', 'requirements.lock', 'wheelhouse/synthetic.whl',
+            *destinations,
+        })
+        with tarfile.open(output, 'r:gz') as archive:
+            for name, data in destinations.items():
+                self.assertEqual(archive.extractfile(name).read(), data)
+                self.assertEqual(archive.getmember(name).mode, 0o644)
+                self.assertEqual(manifest['files'][name], hashlib.sha256(data).hexdigest())
+                self.assertEqual((self.root / 'unpacked' / name).read_bytes(), data)
         (repo / 'backend/migrations/versions/one.py').write_text('uncommitted change')
         with self.assertRaises(subprocess.CalledProcessError):
             builder.package(repo, wheels, requirements, output, revision)
+
+    def test_builder_rejects_untracked_notice_even_when_copy_exists(self):
+        source = 'docs/third-party-notices.md'
+        builder, repo, wheels, requirements, output, revision, _ = self.builder_fixture(
+            untracked_notice=source)
+        self.assertTrue((repo / source).is_file())
+        with self.assertRaisesRegex(ValueError, 'tracked regular release notice: docs/'):
+            builder.package(repo, wheels, requirements, output, revision)
+        self.assertFalse(output.exists())
+        self.assertFalse(output.with_suffix('.gz.sha256').exists())
+
+    def test_builder_rejects_linked_notice(self):
+        builder, repo, wheels, requirements, output, revision, _ = self.builder_fixture(
+            linked_notice='NOTICE')
+        self.assertTrue((repo / 'NOTICE').is_symlink())
+        with self.assertRaisesRegex(ValueError, 'tracked regular release notice: NOTICE'):
+            builder.package(repo, wheels, requirements, output, revision)
+        self.assertFalse(output.exists())
+
+    def test_builder_rejects_clean_filtered_notice_that_differs_from_git_blob(self):
+        builder, repo, wheels, requirements, output, revision, _ = self.builder_fixture(filtered=True)
+        subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--'], cwd=repo, check=True)
+        committed = subprocess.check_output(['git', 'show', 'HEAD:NOTICE'], cwd=repo)
+        self.assertEqual((repo / 'NOTICE').read_bytes(), b'project notice\r\n')
+        self.assertEqual(committed, b'project notice\n')
+        with self.assertRaisesRegex(ValueError, 'differs from the committed bytes: NOTICE'):
+            builder.package(repo, wheels, requirements, output, revision)
+        self.assertFalse(output.exists())
+
+    def test_builder_rejects_source_in_reserved_notice_namespace(self):
+        builder, repo, wheels, requirements, output, revision, _ = self.builder_fixture(
+            reserved_path='backend/data/release-notices/unapproved.txt')
+        with self.assertRaisesRegex(ValueError, 'overlaps reserved release notice path'):
+            builder.package(repo, wheels, requirements, output, revision)
+        self.assertFalse(output.exists())
 
     def test_missing_production_setup_fails_before_ssh(self):
         spec = importlib.util.spec_from_file_location('sender', ROOT / 'deploy/send_release.py')
