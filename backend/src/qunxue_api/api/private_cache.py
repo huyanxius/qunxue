@@ -6,6 +6,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 _PRIVATE_ROOTS = (
     "/api/session", "/api/account", "/api/admin", "/api/agent", "/api/memories",
     "/api/research-tasks",
+    "/api/research-documents", "/api/research-document-proposals",
 )
 
 
