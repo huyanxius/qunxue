@@ -155,7 +155,7 @@ def fake_page_transport(monkeypatch):
     monkeypatch.setenv("https_proxy", "http://proxy.example.invalid:8080")
     monkeypatch.setenv("no_proxy", "")
     monkeypatch.setattr(
-        web_research, "build_opener", Mock(side_effect=OSError("test transport has no network"))
+        web_research, "urlopen", Mock(side_effect=OSError("test transport has no network"))
     )
     return SimpleNamespace(responses=responses, dials=dials, requests=requests, tls_names=tls_names)
 

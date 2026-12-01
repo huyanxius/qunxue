@@ -9,10 +9,11 @@ from html import unescape
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from typing import Literal, Protocol
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
-from urllib.request import Request, build_opener
+from urllib.request import Request
 
 import httpx
 
+from qunxue_api.adapters.http_no_redirect import urlopen
 from qunxue_api.adapters.retrieval.errors import RetrievalPipelineUnavailable
 from qunxue_api.adapters.retrieval.sqlite_index import RetrievalChunk
 
@@ -63,7 +64,7 @@ _SEARCH_RESULT_PAGE_DOMAINS = {
 
 def _download_json(url: str, timeout: float) -> Mapping[str, object]:
     request = Request(url, headers={"User-Agent": _USER_AGENT})
-    with build_opener().open(request, timeout=timeout) as response:
+    with urlopen(request, timeout=timeout) as response:
         payload = response.read(5_000_001)
     if len(payload) > 5_000_000:
         raise RuntimeError("搜索结果超过读取上限")
