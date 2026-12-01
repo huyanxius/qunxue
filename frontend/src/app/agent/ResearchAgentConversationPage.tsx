@@ -104,6 +104,7 @@ import { agentProjectShellCopy } from './projectShellCopy'
 import { conversationHistoryCopy } from './conversationHistoryCopy'
 import { agentComposerCopy } from './agentComposerCopy'
 import { getAgentAttachmentCopy } from './agentAttachmentCopy'
+import { agentOperationCopy } from './agentOperationCopy'
 import { ProjectConversationList } from './ProjectConversationList'
 import { deleteResearchProject, listResearchProjects, type ResearchProject } from '../../modules/research-projects'
 import { createMaterialFirstResearchProject } from '../../modules/socio-match-workspace'
@@ -1110,7 +1111,7 @@ export function ResearchAgentConversationPage({
     void listResearchProjects(controller.signal).then((items) => {
       if (!controller.signal.aborted) { setProjects(items); setProjectListError(null) }
     }).catch((cause: unknown) => {
-      if (!controller.signal.aborted && (cause as { name?: string })?.name !== 'AbortError') setProjectListError(text('项目列表暂时无法加载', 'Projects are unavailable'))
+      if (!controller.signal.aborted && (cause as { name?: string })?.name !== 'AbortError') setProjectListError(text(...agentOperationCopy.projectsUnavailable))
     })
     return () => controller.abort()
   }, [projectScopeKey, text])
@@ -1448,7 +1449,7 @@ export function ResearchAgentConversationPage({
       startedAt: Date.parse(run.updated_at) || Date.now(),
       interrupted: run.status !== 'running' && !run.status.startsWith('awaiting_'),
       creditsDepleted: run.credits_depleted,
-      failure: run.status === 'failed' && !run.credits_depleted ? text('这轮回答未完成，可以从保存的位置重试。', 'This answer did not finish. Retry from the saved state.') : undefined,
+      failure: run.status === 'failed' && !run.credits_depleted ? text(...agentOperationCopy.recoveryUnfinished) : undefined,
     }
   }, [locale, text])
 
@@ -1531,7 +1532,7 @@ export function ResearchAgentConversationPage({
     } catch (cause: unknown) {
       if (controller.signal.aborted || requestGeneration !== conversationLoadGeneration.current) return
       if ((cause as { name?: string } | null)?.name !== 'AbortError') {
-        setError(text('这段对话暂时无法打开。你可以从一个新问题继续。', 'This conversation cannot be opened right now. You can continue with a new question.'))
+        setError(text(...agentOperationCopy.conversationUnavailable))
       }
     } finally {
       if (!controller.signal.aborted && requestGeneration === conversationLoadGeneration.current) setStatus((current) => current === 'loading' ? 'idle' : current)
@@ -1549,7 +1550,7 @@ export function ResearchAgentConversationPage({
       .then((items) => setConversations(items))
       .catch((cause: unknown) => {
         if ((cause as { name?: string } | null)?.name !== 'AbortError' && !controller.signal.aborted) {
-          setError(text('对话记录暂时无法加载，但你仍然可以开始新对话。', 'Conversation history is unavailable, but you can still start a new conversation.'))
+          setError(text(...agentOperationCopy.historyUnavailable))
         }
       })
       .finally(() => {
@@ -1704,7 +1705,7 @@ export function ResearchAgentConversationPage({
   }
 
   async function deleteSavedProject(projectId: string) {
-    if (taskId === projectId && (isBusy || materialUploading)) throw new Error(text('请先结束当前回答或材料上传，再删除项目', 'Finish the current answer or upload before deleting this project'))
+    if (taskId === projectId && (isBusy || materialUploading)) throw new Error(text(...agentOperationCopy.projectDeleteBusy))
     await deleteResearchProject(projectId)
     setProjects((current) => current.filter((project) => project.task_id !== projectId))
     setConversations((current) => current.map((conversation) => conversation.task_id === projectId
@@ -2183,7 +2184,7 @@ export function ResearchAgentConversationPage({
         }
       },
       onFailure: (cause) => {
-        setError(cause instanceof Error ? cause.message : text('暂停未被服务端确认，请重试暂停。', 'The server has not confirmed the pause. Try again.'))
+        setError(cause instanceof Error ? cause.message : text(...agentOperationCopy.pauseUnconfirmed))
         setStatus('pause-failed')
       },
       onInterrupted: () => {
