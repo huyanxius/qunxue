@@ -28,6 +28,17 @@ class MaterialAnchorSource:
     segment_text: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class MaterialListSource:
+    """Metadata for the existing task-material list, without document bodies."""
+
+    material: ResearchMaterial
+    parse_id: UUID | None
+    parse_version: int | None
+    segment_count: int
+    ingestion_job: MaterialIngestionJob | None
+
+
 @runtime_checkable
 class ResearchMaterialRepository(Protocol):
     def create(
@@ -64,6 +75,10 @@ class ResearchMaterialRepository(Protocol):
         limit: int = 100,
         offset: int = 0,
     ) -> tuple[ResearchMaterial, ...]: ...
+
+    def list_summary_sources(
+        self, *, user_id: UUID, task_id: UUID
+    ) -> tuple[MaterialListSource, ...]: ...
 
     def get_original(
         self, material_id: UUID, *, user_id: UUID, task_id: UUID
