@@ -71,7 +71,8 @@ export function ProjectActionsMenu({ taskId, title, onDelete }: {
       onClick={() => { if (!busy) { setError(null); setMode(mode ? null : 'menu') } }}>
       <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
     </button>
-    {mode ? createPortal(<div ref={panel} className={`agent-conversation-history__popover is-${mode}`} style={position}>
+    {/* Measure each mode's fresh frame so a CSS transition cannot leave the menu's size in the placement calculation. */}
+    {mode ? createPortal(<div key={mode} ref={panel} className={`agent-conversation-history__popover is-${mode}`} style={position}>
       {mode === 'menu' ? <div role="menu" aria-label={copy.menu}>
         <button type="button" role="menuitem" className="is-danger" onClick={() => setMode('delete')}><TrashIcon size={14} />{copy.deleteProject}</button>
       </div> : <div role="dialog" aria-label={copy.deleteProject}>
