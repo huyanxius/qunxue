@@ -2,13 +2,15 @@ import { DotsThreeIcon, TrashIcon } from '@phosphor-icons/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useAppLocale } from '../../i18n/appLocale'
+import { agentProjectShellCopy } from './projectShellCopy'
 
 export function ProjectActionsMenu({ taskId, title, onDelete }: {
   taskId: string
   title: string
   onDelete: (taskId: string) => Promise<void>
 }) {
-  const { text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const { actions: copy, cancel } = agentProjectShellCopy(locale)
   const anchor = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const [mode, setMode] = useState<'menu' | 'delete' | null>(null)
@@ -60,24 +62,24 @@ export function ProjectActionsMenu({ taskId, title, onDelete }: {
     if (busy) return
     setBusy(true); setError(null)
     try { await onDelete(taskId); setMode(null) }
-    catch (cause) { setError(cause instanceof Error ? cause.message : text('项目删除失败', 'Project could not be deleted')) }
+    catch (cause) { setError(cause instanceof Error ? cause.message : copy.deletionFailed) }
     finally { setBusy(false) }
   }
   return <>
     <button ref={anchor} type="button" className="project-conversation-list__actions"
-      aria-label={text(`${title}的项目操作`, `Project actions for ${title}`)} aria-haspopup="menu" aria-expanded={Boolean(mode)}
+      aria-label={copy.open(title)} aria-haspopup="menu" aria-expanded={Boolean(mode)}
       onClick={() => { if (!busy) { setError(null); setMode(mode ? null : 'menu') } }}>
       <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
     </button>
     {mode ? createPortal(<div ref={panel} className={`agent-conversation-history__popover is-${mode}`} style={position}>
-      {mode === 'menu' ? <div role="menu" aria-label={text('项目操作', 'Project actions')}>
-        <button type="button" role="menuitem" className="is-danger" onClick={() => setMode('delete')}><TrashIcon size={14} />{text('删除项目', 'Delete project')}</button>
-      </div> : <div role="dialog" aria-label={text('删除项目', 'Delete project')}>
-        <strong className="project-conversation-list__delete-title" title={title}>{text(`删除“${title}”？`, `Delete “${title}”?`)}</strong>
-        <p className="project-conversation-list__delete-description">{text('项目材料和研究内容将被删除，所属对话会保留为独立对话。', 'Project materials and research will be deleted. Conversations will remain as independent conversations.')}</p>
+      {mode === 'menu' ? <div role="menu" aria-label={copy.menu}>
+        <button type="button" role="menuitem" className="is-danger" onClick={() => setMode('delete')}><TrashIcon size={14} />{copy.deleteProject}</button>
+      </div> : <div role="dialog" aria-label={copy.deleteProject}>
+        <strong className="project-conversation-list__delete-title" title={title}>{copy.deleteTitle(title)}</strong>
+        <p className="project-conversation-list__delete-description">{copy.deleteDescription}</p>
         <div>
-          <button type="button" disabled={busy} onClick={() => { setMode(null); anchor.current?.focus() }}>{text('取消', 'Cancel')}</button>
-          <button type="button" className="is-danger" aria-label={text('确认删除项目', 'Confirm delete project')} disabled={busy} onClick={() => { void remove() }}>{busy ? text('删除中…', 'Deleting…') : text('删除', 'Delete')}</button>
+          <button type="button" disabled={busy} onClick={() => { setMode(null); anchor.current?.focus() }}>{cancel}</button>
+          <button type="button" className="is-danger" aria-label={copy.confirmDelete} disabled={busy} onClick={() => { void remove() }}>{busy ? copy.deleting : copy.delete}</button>
         </div>
       </div>}
       {error ? <p role="alert">{error}</p> : null}
