@@ -10,6 +10,7 @@ from uuid import UUID
 from fastapi.testclient import TestClient
 from httpx import Response
 from sqlalchemy import event, insert, update
+from test_private_response_cache import assert_private
 from test_research_material_api import _authenticate, _task, _upload
 
 from qunxue_api.adapters.sqlite.research_material_model import ResearchMaterialRow
@@ -100,8 +101,8 @@ def test_legacy_windows_and_body_remain_identical(unstarted_client: TestClient) 
     assert _material_ids(legacy) == [_id(i) for i in range(101, 1, -1)]
     assert legacy.content == junk.content == opted.content
     assert _CURSOR not in legacy.headers and _CURSOR not in junk.headers
-    assert "cache-control" not in legacy.headers
-    assert opted.headers["cache-control"] == "private, no-store"
+    for response in (legacy, junk, opted):
+        assert_private(response)
     token = opted.headers[_CURSOR]
     assert token.startswith("v1.") and owner not in token
     last = client.get(_path(task), params={**_KEYSET, "cursor": token})
