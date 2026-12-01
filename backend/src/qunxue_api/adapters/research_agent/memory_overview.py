@@ -1,7 +1,7 @@
 import asyncio
 import json
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 from pydantic_ai import Agent
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.usage import UsageLimits
@@ -52,7 +52,8 @@ class PydanticMemoryOverview:
         if len(payload.encode("utf-8")) > 32000:
             raise ValueError("memory_overview_input_too_large")
         async with AsyncOpenAI(
-            base_url=self._base_url, api_key=self._api_key, max_retries=0, timeout=self._timeout
+            base_url=self._base_url, api_key=self._api_key, max_retries=0, timeout=self._timeout,
+            http_client=DefaultAsyncHttpxClient(follow_redirects=False),
         ) as client:
             settings = {"max_tokens": 900, "timeout": self._timeout}
             if _is_deepseek_flash(base_url=self._base_url, model=self._model):

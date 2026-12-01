@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai import Agent
 from pydantic_ai.providers.openai import OpenAIProvider
@@ -70,7 +70,8 @@ class PydanticMemoryExtractor:
         if len((_INSTRUCTIONS + payload).encode("utf-8")) > 22000:
             raise ValueError("memory_extraction_input_budget_exceeded")
         async with AsyncOpenAI(
-            base_url=self._base_url, api_key=self._api_key, max_retries=0, timeout=self._timeout
+            base_url=self._base_url, api_key=self._api_key, max_retries=0, timeout=self._timeout,
+            http_client=DefaultAsyncHttpxClient(follow_redirects=False),
         ) as client:
             model = MeteredOpenAIChatModel(
                 self._model, provider=OpenAIProvider(openai_client=client), require_billing=True

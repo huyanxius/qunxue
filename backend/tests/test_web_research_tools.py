@@ -155,7 +155,7 @@ def fake_page_transport(monkeypatch):
     monkeypatch.setenv("https_proxy", "http://proxy.example.invalid:8080")
     monkeypatch.setenv("no_proxy", "")
     monkeypatch.setattr(
-        web_research, "build_opener", Mock(side_effect=OSError("test transport has no network"))
+        web_research, "urlopen", Mock(side_effect=OSError("test transport has no network"))
     )
     return SimpleNamespace(responses=responses, dials=dials, requests=requests, tls_names=tls_names)
 
@@ -437,6 +437,13 @@ def test_tavily_provider_uses_sdk_search_and_preserves_raw_content(monkeypatch) 
     class FakeTavilyClient:
         def __init__(self, api_key):
             assert api_key == "test-key"
+            self.session = SimpleNamespace(hooks={"response": []})
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            assert self.session.hooks["response"] == [web_research._reject_tavily_redirect]
 
         def search(self, query, **kwargs):
             calls.append((query, kwargs))

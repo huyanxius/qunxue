@@ -1,4 +1,5 @@
 import json
+import socket
 
 import httpx
 
@@ -11,11 +12,14 @@ from qunxue_api.modules.transcription import ProcessingLocation
 from qunxue_api.settings import Settings
 
 
-def test_dashscope_provider_uploads_polls_and_maps_diarized_sentences() -> None:
+def test_dashscope_provider_uploads_polls_and_maps_diarized_sentences(monkeypatch) -> None:
     provider_type = getattr(transcription_adapters, "DashScopeTranscriptionProvider", None)
     assert provider_type is not None
     requests: list[httpx.Request] = []
     task_polls = 0
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: [
+        (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", 443)),
+    ])
 
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal task_polls
@@ -28,14 +32,14 @@ def test_dashscope_provider_uploads_polls_and_maps_diarized_sentences() -> None:
                         "policy": "policy",
                         "signature": "signature",
                         "upload_dir": "dashscope-instant/dir",
-                        "upload_host": "https://upload.example",
+                        "upload_host": "https://upload.oss-cn-test.aliyuncs.com",
                         "oss_access_key_id": "access-key",
                         "x_oss_object_acl": "private",
                         "x_oss_forbid_overwrite": "true",
                     }
                 },
             )
-        if request.url.host == "upload.example":
+        if request.headers.get("host") == "upload.oss-cn-test.aliyuncs.com":
             return httpx.Response(200)
         if request.url.path == "/api/v1/services/audio/asr/transcription":
             return httpx.Response(200, json={"output": {"task_id": "task-1"}})
@@ -51,13 +55,13 @@ def test_dashscope_provider_uploads_polls_and_maps_diarized_sentences() -> None:
                         "results": [
                             {
                                 "subtask_status": "SUCCEEDED",
-                                "transcription_url": "https://result.example/transcript.json",
+                                "transcription_url": "https://result.oss-cn-test.aliyuncs.com/transcript.json",
                             }
                         ],
                     }
                 },
             )
-        if request.url.host == "result.example":
+        if request.headers.get("host") == "result.oss-cn-test.aliyuncs.com":
             return httpx.Response(
                 200,
                 json={
@@ -88,7 +92,10 @@ def test_dashscope_provider_uploads_polls_and_maps_diarized_sentences() -> None:
         api_key="secret",
         model="qwen-audio-3.0-asr-flash-filetrans",
         processing_location=ProcessingLocation.EXTERNAL,
-        client=httpx.Client(transport=httpx.MockTransport(handler)),
+        client=httpx.Client(transport=httpx.MockTransport(handler),
+                          headers={"Authorization": "Bearer control-only"},
+                          cookies={"control_cookie": "synthetic"}),
+        storage_transport=httpx.MockTransport(handler),
         poll_interval_seconds=0,
     )
 
@@ -109,6 +116,12 @@ def test_dashscope_provider_uploads_polls_and_maps_diarized_sentences() -> None:
     )
     assert submission.headers["x-dashscope-async"] == "enable"
     assert submission.headers["x-dashscope-ossresourceresolve"] == "enable"
+    storage_requests = [request for request in requests if request.url.host == "93.184.216.34"]
+    assert len(storage_requests) == 2
+    assert all("authorization" not in request.headers and "cookie" not in request.headers
+               for request in storage_requests)
+    assert all(request.extensions["sni_hostname"].endswith(".aliyuncs.com")
+               for request in storage_requests)
     assert json.loads(submission.content) == {
         "model": "qwen-audio-3.0-asr-flash-filetrans",
         "input": {"file_urls": ["oss://dashscope-instant/dir/访谈.wav"]},

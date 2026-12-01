@@ -58,6 +58,17 @@ class CourseKnowledgeResponse(BaseModel):
     relations: list[CourseRelationResponse] = Field(default_factory=list)
 
 
+class SharedDocumentProvenanceResponse(BaseModel):
+    """Server-owned upload lineage, exposed only to the document owner."""
+
+    uploaded_by_user_id: UUID
+    knowledge_base_id: UUID
+    document_id: UUID
+    parse_id: UUID
+    content_hash: str
+    uploaded_at: datetime
+
+
 class SharedDocumentResponse(BaseModel):
     id: UUID
     filename: str
@@ -73,6 +84,26 @@ class SharedDocumentResponse(BaseModel):
     error_message: str | None = None
     warnings: list[str] = Field(default_factory=list)
     created_at: datetime
+    provenance: SharedDocumentProvenanceResponse | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    enabled: bool = True
+
+
+class UpdateSharedDocumentAvailabilityRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+
+class SharedDocumentAvailabilityEventResponse(BaseModel):
+    event_id: UUID
+    actor_user_id: UUID
+    enabled: bool
+    created_at: datetime
+
+
+class SharedDocumentAvailabilityEventsResponse(BaseModel):
+    items: list[SharedDocumentAvailabilityEventResponse]
 
 
 class SharedKnowledgeResponse(BaseModel):

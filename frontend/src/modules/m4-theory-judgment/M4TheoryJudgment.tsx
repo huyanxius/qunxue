@@ -1,4 +1,5 @@
 import { BrandLoading } from '../../ui/BrandLoading'
+import { SafeSourceLink } from '../../ui/SafeSourceLink'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import './m4-theory-judgment.css'
@@ -231,7 +232,7 @@ function EvidenceBlock({ title, items }: { readonly title: string; readonly item
           {item.excerpt ? <blockquote>{item.excerpt}</blockquote> : null}
           <div className="m4-evidence-list__source">
             {item.sourceUrl && item.sourceTitle
-              ? <a href={item.sourceUrl} target="_blank" rel="noreferrer">{item.sourceTitle}<span aria-hidden="true"> ↗</span></a>
+              ? <SafeSourceLink href={item.sourceUrl} newTab>{item.sourceTitle}<span aria-hidden="true"> ↗</span></SafeSourceLink>
               : <span>{item.sourceTitle ?? item.sourceId ?? '来源名称未记录'}</span>}
             <span>{item.locator ?? '定位信息未记录'}</span>
             <span className={`m4-evidence-list__verification m4-evidence-list__verification--${item.verificationStatus}`}>

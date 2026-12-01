@@ -9,10 +9,11 @@ from html import unescape
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from typing import Literal, Protocol
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
-from urllib.request import Request, build_opener
+from urllib.request import Request
 
 import httpx
 
+from qunxue_api.adapters.http_no_redirect import urlopen
 from qunxue_api.adapters.retrieval.errors import RetrievalPipelineUnavailable
 from qunxue_api.adapters.retrieval.sqlite_index import RetrievalChunk
 
@@ -63,7 +64,7 @@ _SEARCH_RESULT_PAGE_DOMAINS = {
 
 def _download_json(url: str, timeout: float) -> Mapping[str, object]:
     request = Request(url, headers={"User-Agent": _USER_AGENT})
-    with build_opener().open(request, timeout=timeout) as response:
+    with urlopen(request, timeout=timeout) as response:
         payload = response.read(5_000_001)
     if len(payload) > 5_000_000:
         raise RuntimeError("搜索结果超过读取上限")
@@ -75,6 +76,14 @@ def _download_json(url: str, timeout: float) -> Mapping[str, object]:
 
 def _clean_text(value: str) -> str:
     return re.sub(r"\s+", " ", unescape(value)).strip()
+
+
+def _reject_tavily_redirect(response, **_kwargs):
+    # requests dispatches this per-session hook before resolving Location.
+    if 300 <= response.status_code < 400:
+        response.close()
+        raise RuntimeError("搜索服务返回了不允许的重定向")
+    return response
 
 
 def _search_tavily(
@@ -93,7 +102,9 @@ def _search_tavily(
     }
     if language:
         search_options["language"] = language
-    response = TavilyClient(api_key=api_key).search(query, **search_options)
+    with TavilyClient(api_key=api_key) as client:
+        client.session.hooks["response"].append(_reject_tavily_redirect)
+        response = client.search(query, **search_options)
     values = response.get("results") if isinstance(response, Mapping) else None
     if not isinstance(values, list):
         raise RuntimeError("Tavily 返回了无效结果")
