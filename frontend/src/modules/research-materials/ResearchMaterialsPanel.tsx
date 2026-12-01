@@ -1,6 +1,6 @@
 import type { MaterialsSharedUi } from '../../ui'
 import { ArchiveBoxIcon, CheckCircleIcon, WarningCircleIcon, XIcon } from '@phosphor-icons/react'
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode, type ChangeEvent } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode, type ChangeEvent } from 'react'
 
 import { MaterialAnnotationDrawer, type AnnotationKind } from './MaterialAnnotationDrawer'
 import { MaterialLibraryView } from './MaterialLibraryView'
@@ -170,7 +170,7 @@ export function ResearchMaterialsPanel({
     }
   }, [librarySearchQuery, taskId])
 
-  async function refreshAnalysis(signal?: AbortSignal) {
+  const refreshAnalysis = useCallback(async (signal?: AbortSignal) => {
     const generation = ++analysisLoadGeneration.current
     try {
       const snapshot = await getAnalysisSnapshot(taskId, signal)
@@ -187,7 +187,7 @@ export function ResearchMaterialsPanel({
         setAnalysisCodebook([])
       }
     }
-  }
+  }, [taskId])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -196,7 +196,7 @@ export function ResearchMaterialsPanel({
       controller.abort()
       analysisLoadGeneration.current += 1
     }
-  }, [taskId, refreshKey])
+  }, [taskId, refreshKey, refreshAnalysis])
 
   useEffect(() => {
     return () => {

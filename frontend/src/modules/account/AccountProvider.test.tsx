@@ -2,7 +2,8 @@ import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { AccountProvider, useAccount } from './AccountProvider'
+import { AccountProvider } from './AccountProvider'
+import { useAccount } from './accountContext'
 import { RecentResearchPanel } from './RecentResearchPanel'
 
 afterEach(() => {
