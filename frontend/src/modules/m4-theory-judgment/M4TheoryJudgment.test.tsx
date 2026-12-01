@@ -2,9 +2,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { M4TheoryJudgmentFailure } from './m4TheoryJudgmentFailure'
 import {
   M4TheoryJudgment,
-  M4TheoryJudgmentFailure,
   type M4ConfirmedPlan,
   type M4DecisionDraft,
   type M4TheoryJudgmentGateway,

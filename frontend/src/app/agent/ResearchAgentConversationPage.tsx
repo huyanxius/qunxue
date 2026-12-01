@@ -2211,7 +2211,7 @@ export function ResearchAgentConversationPage({
     }
   }
 
-  function recoveryTurn(run: AgentRunRecovery): StreamingTurn {
+  const recoveryTurn = useCallback((run: AgentRunRecovery): StreamingTurn => {
     const traces = (run.tool_summary ?? []).filter((item) => typeof item.tool === 'string' && typeof item.phase === 'string') as AgentToolTrace[]
     return {
       runId: run.run_id,
@@ -2225,7 +2225,7 @@ export function ResearchAgentConversationPage({
       creditsDepleted: run.credits_depleted,
       failure: run.status === 'failed' && !run.credits_depleted ? text('这轮回答未完成，可以从保存的位置重试。', 'This answer did not finish. Retry from the saved state.') : undefined,
     }
-  }
+  }, [locale, text])
 
   const restoreRecovery = useCallback((run: AgentRunRecovery) => {
     const attempt = recoveryAttempt(run)
@@ -2247,7 +2247,7 @@ export function ResearchAgentConversationPage({
       deepResearchLifecycleStarted.current = true
     }
     setStatus(run.status === 'running' ? 'thinking' : 'idle')
-  }, [setComposerMode, setDeepResearchMockOptions, setDeepResearchMockQuestion, setDeepResearchMockStage, setStatus, setStreamingTurn])
+  }, [recoveryTurn, setComposerMode, setDeepResearchMockOptions, setDeepResearchMockQuestion, setDeepResearchMockStage, setStatus, setStreamingTurn])
 
   function resumeRecovery(run: AgentRunRecovery) {
     if (isBusy) return
@@ -2407,7 +2407,7 @@ export function ResearchAgentConversationPage({
     pendingToolSteps.current = []
     resetDeepResearchMock()
     setComposerMode(pending?.request?.mode === 'deep_research' ? 'deep-research' : 'standard')
-  }, [requestedScope, requestedConversationId, setStreamingTurn])
+  }, [requestedScope, requestedConversationId, setStreamingTurn, userId])
 
   function cancelActiveStream() {
     leaveConversation.current()
