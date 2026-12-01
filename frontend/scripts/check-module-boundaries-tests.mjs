@@ -35,6 +35,32 @@ test('R25 keeps raw HTTP in the API transport, not in the Agent adapter', async 
   ])
 })
 
+test('R42a keeps shared feedback independent of router, app, product and API', async () => {
+  const violations = await check({
+    'app/Counter.tsx': 'export const count = 1',
+    'api/system.ts': 'export const system = 1',
+    'modules/alpha/index.ts': 'export const service = 1',
+    'ui/Feedback.tsx': `
+      import { Link } from 'react-router'
+      import { count } from '../app/Counter.js'
+      import { system } from '../api/system.js'
+      import { service } from '../modules/alpha/index.js'
+      window.history.pushState({}, '', '/next')
+      export const Feedback = () => [Link, count, system, service]
+    `,
+    'app/RouteFeedback.tsx': `
+      import { Link } from 'react-router'
+      import { Feedback } from '../ui/Feedback.js'
+      export const feedback = [Link, Feedback]
+    `,
+  }, { alpha: [] })
+  assert.deepEqual(violations, [
+    'ui/Feedback.tsx imports app, product module or API code in shared UI',
+    'ui/Feedback.tsx imports routing in shared UI',
+    'ui/Feedback.tsx uses browser routing APIs in shared UI',
+  ])
+})
+
 async function check(files, moduleDependencies, policy = adapters) {
   const sourceRoot = await mkdtemp(path.join(tmpdir(), 'qunxue-boundaries-'))
   roots.push(sourceRoot)

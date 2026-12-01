@@ -5,7 +5,7 @@ import { Navigate, useLocation, useParams } from 'react-router'
 import { readResearchTaskNavigationViaApi } from '../api/researchWorkspace'
 import { usePrivateQueryKey } from '../query/privateQueryKey'
 import { PageContent, PageShell } from './ui/PageShell'
-import { ErrorState, LoadingState } from './ui/States'
+import { ErrorState, LoadingState } from '../ui/FeedbackStates'
 
 function RecoveryFailure({ onRetry }: { onRetry: () => void }) {
   return (

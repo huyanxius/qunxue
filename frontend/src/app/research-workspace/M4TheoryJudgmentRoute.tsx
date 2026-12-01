@@ -6,7 +6,7 @@ import { M4TheoryJudgment, type M4TaskContract } from '../../modules/m4-theory-j
 import { ResearchWorkspaceShell } from '../../modules/socio-match-workspace'
 import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { PageContent, PageShell } from '../ui/PageShell'
-import { ErrorState, LoadingState } from '../ui/States'
+import { ErrorState, LoadingState } from '../../ui/FeedbackStates'
 
 export function M4TheoryJudgmentRoute() {
   const { task_id: taskId } = useParams<{ task_id: string }>()

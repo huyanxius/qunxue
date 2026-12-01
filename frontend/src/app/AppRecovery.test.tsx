@@ -1,22 +1,45 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router'
+import { AppRoutes } from './App'
+import { ResearchRouteBoundary, SessionRecoveryState } from './RouteFeedback'
 
 import { ErrorBoundary, FatalErrorState } from './ErrorBoundary'
-import { NotFoundState, SessionRecoveryState } from './ui/States'
 
 const retrySession = vi.hoisted(() => vi.fn())
 
 afterEach(() => {
   cleanup()
   retrySession.mockReset()
+  vi.restoreAllMocks()
 })
 
 describe('global recovery', () => {
-  it('offers a navigable not-found state for unknown routes', () => {
-    render(<NotFoundState />)
+  it.each(['anonymous', 'authenticated'] as const)('offers the keyboard-ready wildcard when %s', (status) => {
+    render(<MemoryRouter initialEntries={['/unmatched/probe?keep=1#anchor']}>
+      <AppRoutes sessionState={{ status }} />
+    </MemoryRouter>)
 
-    expect(screen.getByRole('heading', { name: '找不到这个页面' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: '找不到这个页面' })).toHaveFocus()
     expect(screen.getByRole('link', { name: '回到首页' })).toHaveAttribute('href', '/')
+  })
+
+  it('retries a failed research route with a focused action instead of a fatal reload', () => {
+    let fail = true
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    function Page() {
+      if (fail) throw new Error('render failed')
+      return <h1>正常研究页面</h1>
+    }
+    render(<MemoryRouter initialEntries={['/research/example/workspace/writing']}>
+      <ResearchRouteBoundary><Page /></ResearchRouteBoundary>
+    </MemoryRouter>)
+    const retry = screen.getByRole('button', { name: '重试打开研究工作区' })
+    expect(retry).toHaveFocus()
+    expect(screen.queryByRole('button', { name: '重新加载' })).not.toBeInTheDocument()
+    fail = false
+    fireEvent.click(retry)
+    expect(screen.getByRole('heading', { name: '正常研究页面' })).toBeVisible()
   })
 
   it('lets a protected route retry a failed session check', () => {

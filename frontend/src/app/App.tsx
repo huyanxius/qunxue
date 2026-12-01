@@ -50,7 +50,8 @@ import { FeaturesPage, DocsPage } from './site/ProductPages'
 import { AppHomePage } from './home/AppHomePage'
 import { PageContent, PageShell, RailStateProvider } from './ui/PageShell'
 import { BrandLoading } from '../ui/BrandLoading'
-import { ErrorState } from './ui/States'
+import { ErrorState } from '../ui/FeedbackStates'
+import { NotFoundRoute, ResearchRouteBoundary } from './RouteFeedback'
 import { RouteMotionSurface } from './route-motion'
 import { SettingsModal } from './ui/SettingsModal'
 
@@ -452,7 +453,7 @@ export function AppRoutes({
       />
       <Route
         path="/research/:task_id/workspace/:tool?"
-        element={protectedRoute(<ResearchProjectWorkspacePage userId={authenticatedUserId} />)}
+        element={protectedRoute(<ResearchRouteBoundary><ResearchProjectWorkspacePage userId={authenticatedUserId} /></ResearchRouteBoundary>)}
       />
       <Route
         path="/research/:task_id/phenomenon"
@@ -479,6 +480,7 @@ export function AppRoutes({
       <Route path="/settings" element={protectedRoute(<AccountSettingsRoute />)} />
       <Route path="/admin/users" element={protectedRoute(<AdminUsersRoute />)} />
       <Route path="/admin/operations" element={protectedRoute(<AdminOperationsRoute />)} />
+      <Route path="*" element={<NotFoundRoute />} />
         </Routes>
       </RouteMotionSurface>
       {settingsOpen ? <Routes><Route path="/settings" element={protectedRoute(<AccountSettingsRoute />)} /></Routes> : null}
