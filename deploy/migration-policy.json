@@ -2,5 +2,7 @@
   "version": 1,
   "strategy": "expand-only",
   "rollback_compatible": true,
-  "approved_additions": []
+  "approved_additions": [
+    "versions/20261129_0464_agent_theory_plan_confirmation_receipts.py"
+  ]
 }
