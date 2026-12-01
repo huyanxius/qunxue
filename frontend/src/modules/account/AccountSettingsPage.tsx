@@ -1,4 +1,5 @@
 import { BrandLoading } from '../../ui/BrandLoading'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   SignOutIcon,
   GearSixIcon,
@@ -10,7 +11,7 @@ import {
   UserIcon,
   WarningIcon,
 } from '@phosphor-icons/react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent, MutableRefObject, ReactNode } from 'react'
 
 import {
@@ -22,6 +23,7 @@ import {
   type PersonalDataExport,
 } from './accountManagementModels'
 import { useAppLocale } from '../../i18n/appLocale'
+import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { accountManagementApi } from './accountManagementApi'
 import { MutationIntentLedger } from './mutationIntent'
 import './account-settings.css'
@@ -205,6 +207,29 @@ const settingsPartitions: SettingsPartition[] = [
 
 const creditPageSize = 10
 
+type SettingsQueryKey = readonly ['private', string, string, 'account-settings']
+
+async function readSettings(api: AccountManagementApi, signal: AbortSignal) {
+  // If one read fails, abort its siblings too. A late response from a previous
+  // session must not reject the new session via the shared API client.
+  const reads = new AbortController()
+  const abortReads = () => reads.abort(signal.reason)
+  signal.throwIfAborted()
+  signal.addEventListener('abort', abortReads, { once: true })
+  try {
+    return await Promise.all([
+      api.getAccount(reads.signal),
+      api.listSessions(reads.signal),
+      api.getCreditSummary({ limit: creditPageSize }, reads.signal),
+    ])
+  } catch (failure) {
+    reads.abort()
+    throw failure
+  } finally {
+    signal.removeEventListener('abort', abortReads)
+  }
+}
+
 function formattedDate(value: string | null, locale = 'zh-CN') {
   if (!value) return locale === 'en-US' ? 'No record' : '暂无记录'
   const date = new Date(value)
@@ -219,7 +244,22 @@ function formattedDate(value: string | null, locale = 'zh-CN') {
   })
 }
 
-export function AccountSettingsPage({
+export function AccountSettingsPage(props: AccountSettingsPageProps) {
+  const [scope, userId, sessionId] = usePrivateQueryKey()
+  const queryKey = useMemo<SettingsQueryKey | null>(
+    () => userId === null || sessionId === null
+      ? null
+      : [scope, userId, sessionId, 'account-settings'],
+    [scope, userId, sessionId],
+  )
+  if (!queryKey) return null
+
+  // Form edits and dialogs belong to this visit, never to a different owner.
+  return <AccountSettingsForSession key={JSON.stringify(queryKey)} queryKey={queryKey} {...props} />
+}
+
+function AccountSettingsForSession({
+  queryKey,
   api = accountManagementApi,
   initialSection = 'profile',
   adminHref = '/admin/users',
@@ -228,7 +268,8 @@ export function AccountSettingsPage({
   onSessionExpired,
   onAccountDeactivated,
   onAccountDeleted,
-}: AccountSettingsPageProps) {
+}: AccountSettingsPageProps & { queryKey: SettingsQueryKey }) {
+  const queryClient = useQueryClient()
   const [reloadToken, setReloadToken] = useState(0)
   const mutationIntents = useRef(new MutationIntentLedger())
   const [loadState, setLoadState] = useState<LoadState>({ status: 'loading' })
@@ -282,11 +323,12 @@ export function AccountSettingsPage({
   useEffect(() => {
     let active = true
     setLoadState({ status: 'loading' })
-    Promise.all([
-      api.getAccount(),
-      api.listSessions(),
-      api.getCreditSummary({ limit: creditPageSize }),
-    ])
+    queryClient.fetchQuery({
+      queryKey,
+      queryFn: ({ signal }) => readSettings(api, signal),
+      retry: false,
+      staleTime: 0,
+    })
       .then(([account, sessions, credits]) => {
         if (!active) return
         setLoadState({ status: 'ready', account, sessions, credits })
@@ -310,8 +352,9 @@ export function AccountSettingsPage({
       })
     return () => {
       active = false
+      void queryClient.cancelQueries({ queryKey, exact: true })
     }
-  }, [api, onSessionExpired, reloadToken, setAppLocale])
+  }, [api, onSessionExpired, queryClient, queryKey, reloadToken, setAppLocale])
 
   function replaceAccount(account: AccountProfile) {
     setLoadState((state) =>
@@ -368,6 +411,9 @@ export function AccountSettingsPage({
     try {
       const result = await operation()
       mutationIntents.current.complete(action)
+      // Leave interactive form state and credit pagination alone. The next
+      // load revalidates the owner's server snapshot without a background reset.
+      void queryClient.invalidateQueries({ queryKey, exact: true, refetchType: 'none' })
       onSuccess(result)
       setFeedback(
         typeof successMessage === 'function'

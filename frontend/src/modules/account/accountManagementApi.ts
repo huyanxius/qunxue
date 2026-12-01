@@ -1,76 +1,21 @@
 import { apiClient } from '../../api/client'
 import { getSystemHealth as requestSystemHealth } from '../../api/system'
+import { getAccountCreditSummaryViaApi, getAccountProfileViaApi, listAccountDeviceSessionsViaApi } from './accountApi'
+import {
+  accountJson,
+  toAccount,
+  toPreferences,
+  type ErrorEnvelope,
+  type RawAccount,
+  type RawPreferences,
+} from './accountManagementCompat'
 import type {
   AccountAuditEvent,
   AccountManagementApi,
-  AccountPreferences,
-  AccountProfile,
-  AccountSession,
   AccountSystemHealth,
   AdminUser,
-  CreditSummary,
   PersonalDataExport,
 } from './accountManagementModels'
-import { AccountManagementRequestError } from './accountManagementModels'
-
-type ErrorEnvelope = {
-  error?: {
-    code?: string
-    message?: string
-  }
-}
-
-type RawPreferences = {
-  locale: string
-  timezone: string
-  research_updates_enabled: boolean
-  model_improvement_allowed: boolean
-  consent_policy_version: string
-  consent_updated_at: string | null
-  version: number
-}
-
-type RawAccount = {
-  user_id: string
-  email: string
-  display_name: string | null
-  role: AccountProfile['role']
-  status: AccountProfile['status']
-  version: number
-  created_at: string
-  updated_at: string
-  last_login_at: string | null
-  is_protected_admin: boolean
-  preferences: RawPreferences
-}
-
-type RawSession = {
-  session_id: string
-  current: boolean
-  created_at: string
-  last_seen_at: string
-  expires_at: string
-  device_label: string
-  ip_address: string | null
-}
-
-type RawCreditSummary = {
-  balance: number
-  credit_limit: number
-  grant_amount: number
-  is_unlimited: boolean
-  entries: Array<{
-    entry_id: string
-    kind: 'signup_grant' | 'usage' | 'redemption'
-    points: number
-    balance_after: number
-    input_tokens: number
-    output_tokens: number
-    created_at: string
-  }>
-  total_entries: number
-  next_cursor: string | null
-}
 
 type RawAdminUser = {
   user_id: string
@@ -99,7 +44,7 @@ async function requestJson<T>(
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
   if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey
 
-  const result = await apiClient.request<T, ErrorEnvelope>({
+  return accountJson(await apiClient.request<Record<number, T>, Record<number, ErrorEnvelope>>({
     method,
     url,
     headers,
@@ -107,73 +52,7 @@ async function requestJson<T>(
     bodySerializer: options.body === undefined
       ? undefined
       : (body) => JSON.stringify(body),
-  })
-  if (result.data !== undefined) return result.data as T
-
-  const failure = result.error as ErrorEnvelope | undefined
-  throw new AccountManagementRequestError(
-    failure?.error?.message ?? '账户服务暂时不可用。',
-    result.response?.status,
-    failure?.error?.code,
-  )
-}
-
-function toPreferences(value: RawPreferences): AccountPreferences {
-  return {
-    locale: value.locale,
-    timezone: value.timezone,
-    researchUpdatesEnabled: value.research_updates_enabled,
-    modelImprovementAllowed: value.model_improvement_allowed,
-    consentPolicyVersion: value.consent_policy_version,
-    consentUpdatedAt: value.consent_updated_at,
-    version: value.version,
-  }
-}
-
-function toAccount(value: RawAccount): AccountProfile {
-  return {
-    userId: value.user_id,
-    email: value.email,
-    displayName: value.display_name,
-    role: value.role,
-    status: value.status,
-    version: value.version,
-    createdAt: value.created_at,
-    isProtectedAdmin: value.is_protected_admin,
-    preferences: toPreferences(value.preferences),
-  }
-}
-
-function toSession(value: RawSession): AccountSession {
-  return {
-    sessionId: value.session_id,
-    current: value.current,
-    createdAt: value.created_at,
-    lastSeenAt: value.last_seen_at,
-    expiresAt: value.expires_at,
-    deviceLabel: value.device_label,
-    ipAddress: value.ip_address,
-  }
-}
-
-function toCreditSummary(value: RawCreditSummary): CreditSummary {
-  return {
-    balance: value.balance,
-    creditLimit: value.credit_limit,
-    grantAmount: value.grant_amount,
-    isUnlimited: value.is_unlimited,
-    entries: value.entries.map((entry) => ({
-      entryId: entry.entry_id,
-      kind: entry.kind,
-      points: entry.points,
-      balanceAfter: entry.balance_after,
-      inputTokens: entry.input_tokens,
-      outputTokens: entry.output_tokens,
-      createdAt: entry.created_at,
-    })),
-    totalEntries: value.total_entries,
-    nextCursor: value.next_cursor,
-  }
+  }))
 }
 
 function toAdminUser(value: RawAdminUser): AdminUser {
@@ -204,19 +83,9 @@ export const accountManagementApi: AccountManagementApi = {
     const result = await requestJson<{ model: string; reasoning_effort: string; provider_base_url: string; restart_required: boolean }>('PATCH', '/api/admin/runtime-settings', { body: { model: input.model, reasoning_effort: input.reasoningEffort } })
     return { model: result.model, reasoningEffort: result.reasoning_effort, providerBaseUrl: result.provider_base_url, restartRequired: result.restart_required }
   },
-  async getAccount() {
-    return toAccount(await requestJson<RawAccount>('GET', '/api/account'))
-  },
+  getAccount: getAccountProfileViaApi,
 
-  async getCreditSummary(input = {}) {
-    const search = new URLSearchParams()
-    if (input.cursor) search.set('cursor', input.cursor)
-    if (input.limit) search.set('limit', String(input.limit))
-    const suffix = search.size ? `?${search.toString()}` : ''
-    return toCreditSummary(
-      await requestJson<RawCreditSummary>('GET', `/api/account/credits${suffix}`),
-    )
-  },
+  getCreditSummary: getAccountCreditSummaryViaApi,
 
   async redeemCredits(input) {
     const result = await requestJson<{
@@ -304,10 +173,7 @@ export const accountManagementApi: AccountManagementApi = {
     return { revokedSessionCount: result.revoked_session_count }
   },
 
-  async listSessions() {
-    const result = await requestJson<{ items: RawSession[] }>('GET', '/api/account/sessions')
-    return result.items.map(toSession)
-  },
+  listSessions: listAccountDeviceSessionsViaApi,
 
   async revokeSession(sessionId, intent) {
     await requestJson('POST', `/api/account/sessions/${encodeURIComponent(sessionId)}/revoke`, {

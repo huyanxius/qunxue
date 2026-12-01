@@ -31,6 +31,112 @@ const rawAccount = {
 } as const
 
 describe('account management API adapter', () => {
+  it.each([
+    ['member', 'active'],
+    ['admin', 'disabled'],
+    ['member', 'deactivated'],
+  ] as const)('preserves %s / %s, explicit nulls and false values in the generated read', async (role, status) => {
+    const controller = new AbortController()
+    const fetchMock = vi.fn(async (_input: Request) => Response.json({
+      ...rawAccount, display_name: null, role, status,
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(accountManagementApi.getAccount(controller.signal)).resolves.toMatchObject({
+      userId: rawAccount.user_id,
+      role,
+      status,
+      displayName: null,
+      isProtectedAdmin: false,
+      preferences: { consentUpdatedAt: null, modelImprovementAllowed: false },
+    })
+    const request = fetchMock.mock.calls[0][0]
+    expect(new URL(request.url).pathname).toBe('/api/account')
+    expect(request.method).toBe('GET')
+    expect(request.credentials).toBe('include')
+    expect(request.headers.get('Accept')).toBe('application/json')
+    controller.abort()
+    expect(request.signal.aborted).toBe(true)
+  })
+
+  it('does not reinterpret absent fields in a legacy response as explicit nulls', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      ...rawAccount,
+      display_name: undefined,
+      preferences: { ...rawAccount.preferences, consent_updated_at: undefined },
+    })))
+
+    await expect(accountManagementApi.getAccount()).resolves.toMatchObject({
+      displayName: undefined,
+      preferences: { consentUpdatedAt: undefined },
+    })
+  })
+
+  it('preserves the account error envelope outside statically documented SDK statuses', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ error: { code: 'unauthenticated', message: '请先登录。' } }, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(accountManagementApi.getAccount()).rejects.toMatchObject({
+      name: 'AccountManagementRequestError', status: 401, code: 'unauthenticated', message: '请先登录。',
+    })
+    await expect(accountManagementApi.getAccount()).rejects.toMatchObject({
+      name: 'AccountManagementRequestError', status: 503, message: '账户服务暂时不可用。',
+    })
+  })
+
+  it.each([
+    [undefined, undefined, ''],
+    [undefined, 10, '?limit=10'],
+    ['10', 10, '?cursor=10&limit=10'],
+    ['0', 0, '?cursor=0'],
+    ['00010', 10, '?cursor=00010&limit=10'],
+    ['9007199254740993', 10, '?cursor=9007199254740993&limit=10'],
+    ['older token/+?', 10, '?cursor=older+token%2F%2B%3F&limit=10'],
+  ] as const)('preserves legacy credits cursor and limit encoding (%s, %s)', async (cursor, limit, search) => {
+    const controller = new AbortController()
+    const fetchMock = vi.fn(async (_request: Request) => Response.json({
+      balance: 0, credit_limit: 100, grant_amount: 20, is_unlimited: false, total_entries: 3, next_cursor: '00002',
+      entries: ['signup_grant', 'usage', 'redemption'].map((kind) => ({
+        entry_id: kind, kind, points: 0, balance_after: 0, input_tokens: 0, output_tokens: 0,
+        created_at: '2026-08-20T08:00:00Z',
+      })),
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const result = await accountManagementApi.getCreditSummary({ cursor, limit }, controller.signal)
+    expect(result).toMatchObject({ balance: 0, isUnlimited: false, nextCursor: '00002' })
+    expect(result.entries.map(({ kind }) => kind)).toEqual(['signup_grant', 'usage', 'redemption'])
+    const [request] = fetchMock.mock.calls[0]
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(new URL(request.url).pathname + new URL(request.url).search).toBe('/api/account/credits' + search)
+    expect(request.credentials).toBe('include')
+    expect(request.headers.get('Accept')).toBe('application/json')
+    controller.abort()
+    expect(request.signal.aborted).toBe(true)
+  })
+
+  it('reads the authenticated device-session list through the same cookie and cancellation settings', async () => {
+    const controller = new AbortController()
+    const at = '2026-08-20T08:00:00Z'
+    const fetchMock = vi.fn(async (_request: Request) => Response.json({ items: [{
+      session_id: 'test-session', current: false, created_at: at, last_seen_at: at,
+      expires_at: at, device_label: 'Chrome', ip_address: null,
+    }] }))
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await accountManagementApi.listSessions(controller.signal)).toEqual([{
+      sessionId: 'test-session', current: false, createdAt: at, lastSeenAt: at,
+      expiresAt: at, deviceLabel: 'Chrome', ipAddress: null,
+    }])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [request] = fetchMock.mock.calls[0]
+    expect(new URL(request.url).pathname).toBe('/api/account/sessions')
+    expect(request.credentials).toBe('include')
+    expect(request.headers.get('Accept')).toBe('application/json')
+    controller.abort()
+    expect(request.signal.aborted).toBe(true)
+  })
+
   it('exposes system health through the account module adapter', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL) => new Response(JSON.stringify({
       capability: 'base',

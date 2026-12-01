@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { AccountProvider } from './AccountProvider'
+import { AccountSettingsPage } from './AccountSettingsPage'
 import { useAccount } from './accountContext'
 import { RecentResearchPanel } from './RecentResearchPanel'
 
@@ -195,3 +196,113 @@ function AccountResearch() {
     </>
   )
 }
+
+function SettingsSessionProbe() {
+  const { sessionState, login, logout } = useAccount()
+  if (sessionState.status === 'anonymous') {
+    return <button type="button" onClick={() => void login('next@example.invalid', 'test-password')}>登录下一个会话</button>
+  }
+  if (sessionState.status !== 'authenticated') return <span>{sessionState.status}</span>
+  return (
+    <>
+      <span>{sessionState.session.sessionId}</span>
+      <button type="button" onClick={() => void logout()}>结束当前会话</button>
+      <AccountSettingsPage />
+    </>
+  )
+}
+
+it.each([
+  { nextUser: 'second', lateStatus: 200 },
+  { nextUser: 'first', lateStatus: 401 },
+])('drops all settings reads at logout before $nextUser signs in (late $lateStatus)', async ({ nextUser, lateStatus }) => {
+  let releaseOldReads!: () => void
+  const oldReadsGate = new Promise<void>((release) => { releaseOldReads = release })
+  const lateRequests: Request[] = []
+  const watchDecoder = (response: Response) => vi.spyOn(response, 'text')
+  const lateDecoders: Array<ReturnType<typeof watchDecoder>> = []
+  const time = '2026-11-29T08:00:00Z'
+  const session = (userId: string, sessionId: string) => Response.json({
+    session_id: sessionId, status: 'active', version: 1,
+    allowed_actions: ['logout'], expires_at: time,
+    user: { user_id: userId, email: `${userId}@example.invalid`, display_name: null },
+  })
+  const account = (userId: string, email: string) => ({
+    user_id: userId, email, display_name: null,
+    role: 'member', status: 'active', version: 1,
+    created_at: time, updated_at: time, last_login_at: null, is_protected_admin: false,
+    preferences: {
+      locale: 'zh-CN', timezone: 'Asia/Shanghai', model_improvement_allowed: false,
+      research_updates_enabled: false, consent_policy_version: 'fixture', consent_updated_at: null, version: 1,
+    },
+  })
+  let firstSession = true
+  vi.stubGlobal('fetch', vi.fn(async (request: Request) => {
+    const path = new URL(request.url).pathname
+    if (path === '/api/session') return session('first', 'old-settings-session')
+    if (path === '/api/session/logout') return Response.json({
+      session_id: 'old-settings-session', status: 'revoked', version: 2, allowed_actions: [],
+    })
+    if (path === '/api/session/login') {
+      firstSession = false
+      return session(nextUser, 'new-settings-session')
+    }
+    const payload = (old: boolean) => {
+      if (path === '/api/account') {
+        return account(old ? 'first' : nextUser, old ? 'stale-settings@example.invalid' : 'next-settings@example.invalid')
+      }
+      if (path === '/api/account/sessions') return { items: [] }
+      return { balance: 0, credit_limit: 0, grant_amount: 0, is_unlimited: false, entries: [], total_entries: 0, next_cursor: null }
+    }
+    if (path.startsWith('/api/account')) {
+      if (!firstSession) return Response.json(payload(false))
+      lateRequests.push(request)
+      await oldReadsGate
+      const response = lateStatus === 200
+        ? Response.json(payload(true))
+        : Response.json({ error: { code: 'unauthenticated' } }, { status: 401 })
+      lateDecoders.push(watchDecoder(response))
+      return response
+    }
+    throw new Error(`Unexpected test request: ${path}`)
+  }))
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const oldKey = ['private', 'first', 'old-settings-session', 'account-settings']
+  const nextKey = ['private', nextUser, 'new-settings-session', 'account-settings']
+  const publicKey = ['knowledge', 'home-preview']
+  queryClient.setQueryData(oldKey, 'must never reappear while revalidating')
+  queryClient.setQueryData(publicKey, 'public-data')
+  render(
+    <QueryClientProvider client={queryClient}>
+      <AccountProvider><SettingsSessionProbe /></AccountProvider>
+    </QueryClientProvider>,
+  )
+
+  await waitFor(() => expect(lateRequests).toHaveLength(3))
+  expect(lateRequests.map(({ url }) => new URL(url).pathname).sort()).toEqual([
+    '/api/account', '/api/account/credits', '/api/account/sessions',
+  ])
+  expect(queryClient.getQueryState(oldKey)?.fetchStatus).toBe('fetching')
+  expect(screen.queryByRole('heading', { name: '个人资料' })).not.toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('button', { name: '结束当前会话' }))
+  const loginButton = await screen.findByRole('button', { name: '登录下一个会话' })
+  expect(lateRequests.every(({ signal }) => signal.aborted)).toBe(true)
+  expect(queryClient.getQueryState(oldKey)).toBeUndefined()
+  expect(queryClient.getQueryData(publicKey)).toBe('public-data')
+  fireEvent.click(loginButton)
+  expect(await screen.findByText('next-settings@example.invalid')).toBeVisible()
+
+  await act(async () => releaseOldReads())
+  await waitFor(() => {
+    expect(lateDecoders).toHaveLength(3)
+    for (const decoder of lateDecoders) expect(decoder).toHaveBeenCalledOnce()
+  })
+  await act(async () => { await Promise.all(lateDecoders.map(decoder => decoder.mock.results[0].value)) })
+  expect(screen.getByText('new-settings-session')).toBeVisible()
+  expect(screen.queryByText('stale-settings@example.invalid')).not.toBeInTheDocument()
+  expect(queryClient.getQueryState(oldKey)).toBeUndefined()
+  expect(queryClient.getQueryData(nextKey)).toEqual([
+    expect.objectContaining({ userId: nextUser, email: 'next-settings@example.invalid' }), [], expect.objectContaining({ balance: 0 }),
+  ])
+})

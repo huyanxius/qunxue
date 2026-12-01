@@ -1,12 +1,16 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, fireEvent, render as renderView, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AccountSettingsPage } from './AccountSettingsPage'
 import { AppLocaleProvider } from '../../i18n/AppLocaleProvider'
-import type {
-  AccountManagementApi,
-  AccountProfile,
-  AccountSession,
+import { PrivateQuerySessionContext } from '../../query/privateQueryKey'
+import {
+  AccountManagementRequestError,
+  type AccountManagementApi,
+  type AccountProfile,
+  type AccountSession,
 } from './accountManagementModels'
 
 afterEach(cleanup)
@@ -29,6 +33,20 @@ const account: AccountProfile = {
     consentUpdatedAt: null,
     version: 2,
   },
+}
+
+const settingsKey = ['private', account.userId, 'session-current', 'account-settings'] as const
+
+function render(element: ReactNode) {
+  const queryClient = new QueryClient()
+  const result = renderView(
+    <QueryClientProvider client={queryClient}>
+      <PrivateQuerySessionContext.Provider value={{ sessionId: settingsKey[2], user: account }}>
+        {element}
+      </PrivateQuerySessionContext.Provider>
+    </QueryClientProvider>,
+  )
+  return { ...result, queryClient }
 }
 
 const sessions: AccountSession[] = [
@@ -124,6 +142,42 @@ function openPartition(name: string) {
 }
 
 describe('AccountSettingsPage', () => {
+  it('keeps the existing retry and empty states without a background retry or a late sibling request', async () => {
+    const getAccount = vi.fn<(signal?: AbortSignal) => Promise<AccountProfile>>()
+      .mockRejectedValueOnce(new AccountManagementRequestError('暂时不可用', 503))
+      .mockResolvedValueOnce(account)
+    const listSessions = vi.fn<(signal?: AbortSignal) => Promise<AccountSession[]>>()
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValueOnce([])
+    const { queryClient } = render(<AccountSettingsPage api={createApi({ getAccount, listSessions })} />)
+
+    expect(await screen.findByRole('heading', { name: '暂时无法读取账户设置' })).toBeVisible()
+    expect(getAccount).toHaveBeenCalledOnce()
+    expect(listSessions.mock.calls[0][0]?.aborted).toBe(true)
+    expect(queryClient.getQueryState(settingsKey)?.status).toBe('error')
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+
+    expect(await screen.findByRole('heading', { name: '个人资料' })).toBeVisible()
+    expect(getAccount).toHaveBeenCalledTimes(2)
+    expect(queryClient.getQueryData(settingsKey)).toEqual([account, [], expect.objectContaining({ entries: [] })])
+  })
+
+  it('invalidates only the mounted owner’s snapshot after a write without refetching or changing sections', async () => {
+    const getAccount = vi.fn(async () => account)
+    const { queryClient } = render(<AccountSettingsPage api={createApi({ getAccount })} />)
+    const otherKey = ['private', 'other-user', 'other-session', 'account-settings']
+    queryClient.setQueryData(otherKey, 'foreign-account')
+    await screen.findByRole('heading', { name: '个人资料' })
+    openPartition('使用偏好')
+    fireEvent.click(screen.getByRole('button', { name: '保存偏好' }))
+
+    expect(await screen.findByText('偏好已保存。')).toBeVisible()
+    expect(queryClient.getQueryState(settingsKey)?.isInvalidated).toBe(true)
+    expect(queryClient.getQueryState(otherKey)?.isInvalidated).toBe(false)
+    expect(getAccount).toHaveBeenCalledOnce()
+    expect(screen.getByRole('heading', { name: '使用偏好' })).toBeVisible()
+  })
+
   it('omits notification controls without a delivery service while preserving the stored preference', async () => {
     const updatePreferences = vi.fn(async () => account.preferences)
     render(<AccountSettingsPage api={createApi({ updatePreferences })} />)
