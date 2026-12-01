@@ -5,7 +5,7 @@ import {
   UsersThreeIcon,
   WarningIcon,
 } from '@phosphor-icons/react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 
 import { accountManagementApi } from './accountManagementApi'
@@ -135,7 +135,7 @@ export function AdminUsersPage({
     return () => {
       active = false
     }
-  }, [api, submittedQuery, statusFilter, reloadToken])
+  }, [api, handleBoundaryFailure, submittedQuery, statusFilter, reloadToken])
 
   useEffect(() => {
     let active = true
@@ -151,11 +151,11 @@ export function AdminUsersPage({
     }
   }, [api, auditReloadToken])
 
-  function handleBoundaryFailure(failure: unknown) {
+  const handleBoundaryFailure = useCallback((failure: unknown) => {
     if (!(failure instanceof AccountManagementRequestError)) return
     if (failure.status === 401) onSessionExpired?.()
     if (failure.status === 403) onForbidden?.()
-  }
+  }, [onForbidden, onSessionExpired])
 
   function actionFailureMessage(failure: unknown) {
     handleBoundaryFailure(failure)

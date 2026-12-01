@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { PropsWithChildren } from 'react'
 
 import { privateQueryPrefix, PrivateQuerySessionContext } from '../../query/privateQueryKey'
+import { AccountContext, type AccountContextValue } from './accountContext'
 import {
   getCurrentSessionViaApi,
   loginViaApi,
@@ -13,31 +14,6 @@ import {
 } from './accountApi'
 import type { AccountSession, AccountSessionState } from './types'
 
-type AccountContextValue = {
-  sessionState: AccountSessionState
-  login(email: string, password: string): Promise<AccountSession>
-  register(email: string, password: string, verificationCode: string): Promise<AccountSession>
-  sendRegistrationCode(email: string): Promise<{ resendAfterSeconds: number }>
-  logout(onSucceeded?: () => void): Promise<void>
-  retrySession(): void
-}
-
-const anonymousAccount: AccountContextValue = {
-  sessionState: { status: 'anonymous' },
-  login: async () => {
-    throw new Error('AccountProvider is missing.')
-  },
-  register: async () => {
-    throw new Error('AccountProvider is missing.')
-  },
-  sendRegistrationCode: async () => {
-    throw new Error('AccountProvider is missing.')
-  },
-  logout: async (_onSucceeded) => undefined,
-  retrySession: () => undefined,
-}
-
-const AccountContext = createContext<AccountContextValue>(anonymousAccount)
 const sessionQueryKey = ['account', 'session'] as const
 
 function clearPrivateQueries(queryClient: QueryClient) {
@@ -77,7 +53,7 @@ export function AccountProvider({ children }: PropsWithChildren) {
     if (established) replaceSession(null, true)
   }), [queryClient, replaceSession])
 
-  const sessionState: AccountSessionState = expired
+  const sessionState: AccountSessionState = useMemo(() => expired
     ? { status: 'expired' }
     : sessionQuery.isPending
     ? { status: 'loading' }
@@ -85,7 +61,7 @@ export function AccountProvider({ children }: PropsWithChildren) {
       ? { status: 'error' }
       : sessionQuery.data
         ? { status: 'authenticated', session: sessionQuery.data }
-        : { status: 'anonymous' }
+        : { status: 'anonymous' }, [expired, sessionQuery.data, sessionQuery.isError, sessionQuery.isPending])
 
   const value = useMemo<AccountContextValue>(() => ({
     sessionState,
@@ -123,8 +99,4 @@ export function AccountProvider({ children }: PropsWithChildren) {
       </PrivateQuerySessionContext.Provider>
     </AccountContext.Provider>
   )
-}
-
-export function useAccount() {
-  return useContext(AccountContext)
 }

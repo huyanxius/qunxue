@@ -2,11 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  cleanTranscriptFillers,
-  displaySpeakerLabel,
-  MediaTranscriptWorkspace,
-} from './MediaTranscriptWorkspace'
+import { MediaTranscriptWorkspace } from './MediaTranscriptWorkspace'
+import { cleanTranscriptFillers, displaySpeakerLabel } from './mediaTranscriptHelpers'
 
 const getTranscriptionWorkspace = vi.fn()
 const importTranscript = vi.fn()

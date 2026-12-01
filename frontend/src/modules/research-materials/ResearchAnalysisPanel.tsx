@@ -1,6 +1,6 @@
 import { BrandLoading } from '../../ui/BrandLoading'
 import { WarningCircleIcon } from '@phosphor-icons/react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { ResearchAnalysisDecision } from './ResearchAnalysisCandidateCard'
 import { ResearchAnalysisWorkspace } from './ResearchAnalysisWorkspace'
@@ -72,7 +72,7 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
   const abortRef = useRef<AbortController | null>(null)
   const cycleAbortRef = useRef<AbortController | null>(null)
 
-  async function loadAnalysis(signal?: AbortSignal) {
+  const loadAnalysis = useCallback(async (signal?: AbortSignal) => {
     const generation = ++loadGeneration.current
     setLoading(true)
     setError(null)
@@ -89,7 +89,7 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
     } finally {
       if (!signal?.aborted && generation === loadGeneration.current) setLoading(false)
     }
-  }
+  }, [taskId])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -101,7 +101,7 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
       if (abortRef.current === controller) abortRef.current = null
       loadGeneration.current += 1
     }
-  }, [taskId, refreshKey])
+  }, [taskId, refreshKey, loadAnalysis])
 
   useEffect(() => {
     const controller = new AbortController()

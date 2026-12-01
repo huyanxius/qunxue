@@ -1,4 +1,5 @@
-export { AccountProvider, useAccount } from './AccountProvider'
+export { AccountProvider } from './AccountProvider'
+export { useAccount } from './accountContext'
 export { ForgotPasswordPage, LoginPage, RegisterPage } from './AccountPages'
 export { AccountSettingsPage } from './AccountSettingsPage'
 export { AdminUsersPage } from './AdminUsersPage'

@@ -72,6 +72,7 @@ export function AccountConfirmationDialog({
   const cancelRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
+    const trigger = triggerRef.current
     cancelRef.current?.focus()
 
     function handleKeyDown(event: KeyboardEvent) {
@@ -106,7 +107,6 @@ export function AccountConfirmationDialog({
     document.addEventListener('keydown', handleKeyDown)
     return () => {
       document.removeEventListener('keydown', handleKeyDown)
-      const trigger = triggerRef.current
       if (trigger && document.contains(trigger)) trigger.focus()
     }
   }, [onCancel, pending, triggerRef])

@@ -1,5 +1,5 @@
 import { BrandLoading } from '../../ui/BrandLoading'
-import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 
 import {
   createCorrectedTranscriptVersion,
@@ -14,6 +14,7 @@ import {
   type TranscriptSegment,
   type TranscriptionWorkspace,
 } from './transcriptionModel'
+import { cleanTranscriptFillers, displaySpeakerLabel } from './mediaTranscriptHelpers'
 
 type MediaTranscriptWorkspaceProps = {
   readonly taskId: string
@@ -30,46 +31,6 @@ function errorMessage(cause: unknown, fallback: string): string {
 
 function copySegments(segments: TranscriptSegment[]): TranscriptSegment[] {
   return segments.map((segment) => ({ ...segment }))
-}
-
-const SAFE_FILLER_PATTERN = '(?:嗯+|呃+|额+|唔+)'
-const COMMA_PATTERN = '[，,、…]+'
-
-export function cleanTranscriptFillers(segments: TranscriptSegment[]): { segments: TranscriptSegment[]; removedCount: number } {
-  const fillerOnly = new RegExp(`^(?:\\s|[，,、。.!！?？；;：:\u2026]|${SAFE_FILLER_PATTERN})+$`)
-  const atStart = new RegExp(`^\\s*${SAFE_FILLER_PATTERN}\\s*${COMMA_PATTERN}\\s*`, 'g')
-  const afterPunctuation = new RegExp(`([，,、。.!！?？；;：:\u2026])\\s*${SAFE_FILLER_PATTERN}\\s*${COMMA_PATTERN}\\s*`, 'g')
-  let removedCount = 0
-
-  const cleaned = segments.flatMap((segment) => {
-    if (segment.text.trim() && fillerOnly.test(segment.text.trim())) {
-      removedCount += 1
-      return []
-    }
-
-    let nextText = segment.text.replace(atStart, () => {
-      removedCount += 1
-      return ''
-    })
-    nextText = nextText.replace(afterPunctuation, (_, punctuation: string) => {
-      removedCount += 1
-      return punctuation
-    })
-    return [{ ...segment, text: nextText }]
-  })
-
-  return {
-    segments: cleaned.map((segment, ordinal) => ({ ...segment, ordinal })),
-    removedCount,
-  }
-}
-
-export function displaySpeakerLabel(speaker: string | null): string {
-  if (!speaker) return '未标记说话人'
-  const match = /^SPEAKER_(\d+)$/.exec(speaker)
-  if (!match) return speaker
-  const index = Number(match[1])
-  return index >= 0 && index < 26 ? `说话人 ${String.fromCharCode(65 + index)}` : speaker
 }
 
 function formatElapsed(seconds: number): string {
@@ -93,7 +54,7 @@ export function MediaTranscriptWorkspace({ taskId, materialId, mediaType, initia
   const [transcriptionStartedAt, setTranscriptionStartedAt] = useState<number | null>(null)
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
 
-  async function load(signal?: AbortSignal, selectCurrent = false) {
+  const load = useCallback(async (signal?: AbortSignal, selectCurrent = false) => {
     setLoading(true)
     setError(null)
     try {
@@ -113,7 +74,7 @@ export function MediaTranscriptWorkspace({ taskId, materialId, mediaType, initia
     } finally {
       if (!signal?.aborted) setLoading(false)
     }
-  }
+  }, [initialParseId, materialId, taskId])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -123,7 +84,7 @@ export function MediaTranscriptWorkspace({ taskId, materialId, mediaType, initia
     setDraft([])
     void load(controller.signal)
     return () => controller.abort()
-  }, [taskId, materialId])
+  }, [load, materialId, taskId])
 
   const selectedVersion = workspace?.versions.find((version) => version.versionId === selectedVersionId)
     ?? workspace?.currentVersion
