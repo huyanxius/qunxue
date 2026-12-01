@@ -1,3 +1,4 @@
+from datetime import timedelta
 from uuid import UUID, uuid4
 
 HEADERS = {"Idempotency-Key": "synthetic-auth-key"}
@@ -11,7 +12,9 @@ def assert_id(response):
     return value
 
 
-def test_auth_session_routes_correlate_without_changing_cookie_or_disclosure(plain_client):
+def test_auth_session_routes_correlate_without_changing_cookie_or_disclosure(
+    plain_client, request_clock,
+):
     client = plain_client
     email = "r24-auth@example.test"
     password = "synthetic-passphrase"
@@ -58,11 +61,20 @@ def test_auth_session_routes_correlate_without_changing_cookie_or_disclosure(pla
         assert rejected.json()["error"]["code"] == "unauthenticated"
         assert "max-age=0" in rejected.headers["Set-Cookie"].lower()
 
+    limited = client.post(
+        "/api/session/login", json={"email": email, "password": password}, headers=HEADERS
+    )
+    assert limited.status_code == 429
+    assert_id(limited)
+    assert "set-cookie" not in limited.headers
+
+    request_clock[0] += timedelta(seconds=2)
     known = client.post(
         "/api/session/login",
         json={"email": email, "password": "incorrect-password"},
         headers=HEADERS,
     )
+    request_clock[0] += timedelta(seconds=2)
     absent = client.post(
         "/api/session/login",
         json={"email": "unknown@example.test", "password": "incorrect-password"},
@@ -88,3 +100,6 @@ def test_auth_session_routes_correlate_without_changing_cookie_or_disclosure(pla
         if method == "post":
             assert responses["422"]["headers"]["X-Request-ID"]["schema"]["format"] == "uuid"
         assert "headers" not in responses["501"]
+    login_limit_headers = paths["/api/session/login"]["post"]["responses"]["429"]["headers"]
+    assert login_limit_headers["X-Request-ID"]["schema"]["format"] == "uuid"
+    assert login_limit_headers["Retry-After"]["schema"]["type"] == "integer"

@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 class ErrorCode(StrEnum):
     UNAUTHENTICATED = "unauthenticated"
+    LOGIN_RATE_LIMITED = "login_rate_limited"
     SESSION_EXPIRED = "session_expired"
     FORBIDDEN = "forbidden"
     NOT_FOUND = "not_found"

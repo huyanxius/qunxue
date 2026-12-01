@@ -1,5 +1,6 @@
 from collections import deque
 from datetime import UTC, datetime, timedelta
+from math import ceil
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -555,7 +556,7 @@ class SqliteAccountRepository:
     def reserve_password_reset_requests(
         self, *, scopes: tuple[tuple[str, int, int], ...], now: datetime,
         window_seconds: int,
-    ) -> bool:
+    ) -> int | None:
         # A rejected client/email gate must not consume an earlier global gate.
         # Keep this transaction detail behind the repository boundary.
         with self._db.begin_nested() as reservation:
@@ -566,8 +567,21 @@ class SqliteAccountRepository:
                     window_seconds=window_seconds, limit=limit,
                 ):
                     reservation.rollback()
-                    return False
-        return True
+                    break
+            else:
+                return None
+
+        limits = {scope_key: limit for scope_key, _, limit in scopes}
+        rows = self._db.scalars(select(PasswordResetRateLimitRow).where(
+            PasswordResetRateLimitRow.scope_key.in_(limits),
+        ))
+        retry_at = now
+        for row in rows:
+            retry_at = max(retry_at, _as_utc(row.next_allowed_at))
+            if row.request_count >= limits[row.scope_key]:
+                window_end = _as_utc(row.window_started_at) + timedelta(seconds=window_seconds)
+                retry_at = max(retry_at, window_end)
+        return max(1, ceil((retry_at - now).total_seconds()))
 
     def _reserve_password_reset_request(
         self, *, scope_key: str, now: datetime,

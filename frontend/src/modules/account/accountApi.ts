@@ -135,15 +135,26 @@ export async function loginViaApi(
     headers: { 'Idempotency-Key': idempotencyKey() },
     body: { email, password },
   })
-  if (!data) throw new ApiRequestError('邮箱或密码不正确。', response?.status)
+  if (!data) {
+    const retryAfter = response?.headers.get('Retry-After')
+    throw new ApiRequestError('登录未完成。', response?.status, retryAfter ? { retryAfter } : undefined)
+  }
   return toAccountSession(data)
 }
 
-export function isLoginServiceFailure(failure: unknown): boolean {
-  return (
-    failure instanceof ApiRequestError
-    && failure.status !== 401
-  )
+export function loginFailureMessage(failure: unknown): string {
+  if (failure instanceof ApiRequestError) {
+    if (failure.status === 401) return '邮箱或密码不正确，请重新输入。'
+    if (failure.status === 429) {
+      const seconds = Number(failure.retryAfter)
+      if (Number.isInteger(seconds) && seconds > 0) {
+        const duration = seconds < 60 ? `${seconds} 秒` : `${Math.ceil(seconds / 60)} 分钟`
+        return `登录尝试过于频繁，请在 ${duration} 后再试。`
+      }
+      return '登录尝试过于频繁，请稍等再试。'
+    }
+  }
+  return '登录服务暂时不可用，请稍后重试。'
 }
 
 export async function registerViaApi(

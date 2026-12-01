@@ -1,5 +1,4 @@
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -12,8 +11,6 @@ from qunxue_api.adapters.sqlite import (
     UserSessionRow,
 )
 from qunxue_api.adapters.sqlite.account_management_repository import SqliteAccountRepository
-from qunxue_api.modules.account_management import service as account_service
-from qunxue_api.modules.identity import service as identity_service
 
 
 class RecordingEmailProvider:
@@ -24,18 +21,9 @@ class RecordingEmailProvider:
         self.messages.append((email, code))
 
 
-@pytest.fixture
-def request_clock(monkeypatch):
-    now = [datetime(2026, 10, 1, tzinfo=UTC)]
-    clock = SimpleNamespace(now=lambda _tz: now[0])
-    monkeypatch.setattr(account_service, "datetime", clock)
-    monkeypatch.setattr(identity_service, "datetime", clock)
-    return now
-
-
 @pytest.mark.parametrize("scope", ["global", "client", "email"])
 @pytest.mark.parametrize("endpoint,accepted,denied", [
-    ("login", 200, 401),
+    ("login", 200, 429),
     ("registration-code", 202, 429),
 ])
 def test_public_session_rate_gates_reject_and_recover(
@@ -86,7 +74,9 @@ def test_public_session_rate_gates_reject_and_recover(
     assert len(provider.messages) == (3 if endpoint == "registration-code" else 0)
 
 
-def test_login_gate_keeps_failed_attempts_and_existing_cooldown(plain_client, request_clock):
+def test_login_allows_password_correction_before_the_email_delivery_cooldown(
+    plain_client, request_clock,
+):
     client = plain_client
     email = "login-gate@example.com"
     password = "research-passphrase"
@@ -103,14 +93,21 @@ def test_login_gate_keeps_failed_attempts_and_existing_cooldown(plain_client, re
 
     started = request_clock[0]
     assert login("wrong-password").status_code == 401
-    assert login().status_code == 401
-    request_clock[0] = started + timedelta(seconds=59)
-    assert login().status_code == 401
-    for minute in range(1, 5):
+    request_clock[0] = started + timedelta(seconds=5)
+    assert login().status_code == 200
+
+    limited = login()
+    assert limited.status_code == 429
+    assert limited.json()["error"]["code"] == "login_rate_limited"
+    assert limited.headers["Retry-After"] == "2"
+
+    for minute in range(1, 4):
         request_clock[0] = started + timedelta(minutes=minute)
         assert login().status_code == 200
-    request_clock[0] = started + timedelta(minutes=5)
-    assert login().status_code == 401
+    request_clock[0] = started + timedelta(minutes=4)
+    limited = login()
+    assert limited.status_code == 429
+    assert limited.headers["Retry-After"] == "3360"
     request_clock[0] = started + timedelta(hours=1)
     assert login().status_code == 200
 

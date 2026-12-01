@@ -473,7 +473,7 @@ def create_app(
     password_hasher = Argon2PasswordHasher()
     invalid_password_hash = password_hasher.hash("invalid-account-password")
 
-    def reserve_session_request(*, scope: str, email: str, client_key: str) -> bool:
+    def reserve_session_request(*, scope: str, email: str, client_key: str) -> int | None:
         # Commit attempts separately: failed authentication must not roll back its gate.
         with resolved_database.session() as session:
             return AccountManagementService(
