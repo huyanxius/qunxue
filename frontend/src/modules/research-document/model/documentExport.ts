@@ -1,16 +1,9 @@
-import CSL from 'citeproc'
-
-import asaStyle from '../csl/american-sociological-association.csl?raw'
-import gbStyle from '../csl/china-national-standard-gb-t-7714-2015-author-date.csl?raw'
-import chicagoStyle from '../csl/chicago-author-date.csl?raw'
-import enUsLocale from '../csl/locales-en-US.xml?raw'
 import {
   escapePrintHtml,
   PRINT_DOCUMENT_POLICY,
   renderPrintMarkdown,
   sanitizePrintMarkup,
 } from '../../../ui/printDocument'
-import zhCnLocale from '../csl/locales-zh-CN.xml?raw'
 
 export type CitationState = 'verified' | 'needs_verification' | 'broken' | 'tombstoned'
 
@@ -35,47 +28,6 @@ export type DocumentExportInput = {
   templateId: DocumentTemplateId
   sections: DocumentExportSection[]
   citationAudit: ExportCitation[]
-}
-
-const STYLE_XML: Record<string, string> = {
-  'american-sociological-association': asaStyle,
-  'china-national-standard-gb-t-7714-2015-author-date': gbStyle,
-  'chicago-author-date': chicagoStyle,
-}
-
-const LOCALE_XML: Record<string, string> = {
-  'en-US': enUsLocale,
-  'zh-CN': zhCnLocale,
-}
-
-export function registerCustomCslStyle(styleId: string, xml: string) {
-  const normalizedId = styleId.trim()
-  if (!normalizedId || !xml.includes('<style')) throw new Error('CSL 样式文件无效。')
-  STYLE_XML[normalizedId] = xml
-  return normalizedId
-}
-
-export function formatBibliography(
-  citations: ExportCitation[],
-  options: { styleId: string; locale: string; customStyleXml?: string },
-) {
-  if (options.customStyleXml) registerCustomCslStyle(options.styleId, options.customStyleXml)
-  const items = citations.flatMap((citation) => citation.csl ? [citation.csl] : [])
-  if (!items.length) return ''
-  const style = STYLE_XML[options.styleId]
-  if (!style) throw new Error(`未找到 CSL 样式：${options.styleId}`)
-  const itemById = Object.fromEntries(items.map((item) => [item.id, item]))
-  const locale = LOCALE_XML[options.locale] ?? LOCALE_XML['en-US']
-  const processor = new CSL.Engine({
-    retrieveItem: (id: string) => itemById[id],
-    retrieveLocale: () => locale,
-  }, style, options.locale, true)
-  processor.setOutputFormat('html')
-  processor.updateItems(items.map((item) => item.id))
-  const bibliography = processor.makeBibliography()
-  if (!bibliography) return ''
-  const [parameters, entries] = bibliography
-  return sanitizePrintMarkup(`${parameters.bibstart}${entries.join('')}${parameters.bibend}`)
 }
 
 function embedCss(value: string) {

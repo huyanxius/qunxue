@@ -21,10 +21,32 @@ const DeferredDocumentWorkbench = lazy(() => import('./ResearchDocumentWorkbench
   () => ({ default: UnavailableResearchDocument }),
 ))
 
-export function ResearchDocumentCenter(props: ComponentProps<typeof ResearchDocumentWorkbench>) {
+type DocumentCenterProps = Omit<ComponentProps<typeof ResearchDocumentWorkbench>, 'renderPreparedBibliography'>
+
+// The editor with a resolved-citations source may need the formatter before a
+// native print click. Load it beside the existing route import, never between
+// the existing export request and window.open. The ordinary workbench has no
+// resolver and never needs to load this optional runtime.
+const DeferredDocumentWithBibliography = lazy(() => Promise.all([
+  import('./ResearchDocumentWorkbench'),
+  import('../../modules/research-document')
+    .then(({ loadDocumentBibliography }) => loadDocumentBibliography())
+    .catch(() => null),
+]).then(
+  ([{ ResearchDocumentWorkbench }, bibliography]) => ({
+    default: (props: DocumentCenterProps) => (
+      <ResearchDocumentWorkbench {...props} renderPreparedBibliography={bibliography?.renderBibliography} />
+    ),
+  }),
+  () => ({ default: UnavailableResearchDocument }),
+))
+
+export function ResearchDocumentCenter(props: DocumentCenterProps) {
   return (
     <Suspense fallback={<LoadingState message="正在打开研究文稿…" />}>
-      <DeferredDocumentWorkbench {...props} />
+      {props.citationMetadataResolver
+        ? <DeferredDocumentWithBibliography {...props} />
+        : <DeferredDocumentWorkbench {...props} />}
     </Suspense>
   )
 }

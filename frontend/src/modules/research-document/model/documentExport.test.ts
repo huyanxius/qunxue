@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { formatBibliography } from './documentBibliography'
+import { prepareBibliography, registerCustomCslStyle } from './documentCslRegistry'
 
 import {
   buildPrintableDocument,
   createDocxExport,
-  formatBibliography,
   type ExportCitation,
 } from './documentExport'
 
@@ -44,6 +45,19 @@ const citations: ExportCitation[] = [
 ]
 
 describe('research document export', () => {
+  it('keeps custom CSL registration usable before formatting, even with no resolved references', () => {
+    const xml = '<style xmlns="http://purl.org/net/xbiblio/csl" version="1.0" class="in-text">'
+      + '<info><title>Custom fixture</title><id>http://fixture.example.invalid/csl</id></info>'
+      + '<citation><layout><text variable="title"/></layout></citation>'
+      + '<bibliography><layout><text value="CUSTOM-FORMAT: "/><text variable="title"/></layout></bibliography>'
+      + '</style>'
+    expect(prepareBibliography([], { styleId: 'fixture-style', locale: 'en-US', customStyleXml: xml })).toBeNull()
+    expect(registerCustomCslStyle(' fixture-style ', xml)).toBe('fixture-style')
+    expect(formatBibliography(citations, { styleId: 'fixture-style', locale: 'en-US' })).toContain('CUSTOM-FORMAT:')
+    expect(() => prepareBibliography([], { styleId: 'fixture-invalid', locale: 'en-US', customStyleXml: '<root/>' }))
+      .toThrow('CSL 样式文件无效。')
+  })
+
   it('formats one metadata set with official CSL styles instead of handwritten punctuation', () => {
     const asa = formatBibliography(citations, {
       styleId: 'american-sociological-association',
