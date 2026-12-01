@@ -19,7 +19,6 @@ import {
   getMatchRun,
   getResearchTaskNavigation,
   listResearchDocuments,
-  listResearchDocumentVersions,
   listResearchTaskDocumentProposals,
   listTheoryDecisions,
   restoreResearchDocument,
@@ -52,6 +51,7 @@ import {
   type DocumentTemplateId,
   type ExportCitation,
 } from '../../modules/research-document'
+import { useResearchDocumentVersionHistory } from './useResearchDocumentVersionHistory'
 import './research-document-workbench.css'
 
 const M4_SECTIONS = [
@@ -240,7 +240,8 @@ export function ResearchDocumentWorkbench({
   const [navigation, setNavigation] = useState<ResearchTaskNavigationResponse | null>(null)
   const [document, setDocument] = useState<ResearchDocumentResponse | null>(null)
   const [proposals, setProposals] = useState<ResearchDocumentProposalResponse[]>([])
-  const [versions, setVersions] = useState<ResearchDocumentResponse[]>([])
+  const [historyRefreshGeneration, setHistoryRefreshGeneration] = useState(0)
+  const { versions, rememberVersion, status: historyStatus } = useResearchDocumentVersionHistory(taskId, userId, document, historyRefreshGeneration)
   const [rebasedProposalIds, setRebasedProposalIds] = useState<Set<string>>(() => new Set())
   const [formattingDraft, setFormattingDraft] = useState<FormattingDraft>({
     template_id: 'chinese-social-science',
@@ -386,11 +387,6 @@ export function ResearchDocumentWorkbench({
       setLoadState('ready')
       const taskProposals = await listResearchTaskDocumentProposals({ path: { task_id: taskId } })
       if (taskProposals.data) setProposals(taskProposals.data.items)
-      if (current) {
-        listResearchDocumentVersions({ path: { document_id: current.document_id } })
-          .then((result) => result.data && setVersions(result.data.items))
-          .catch(() => undefined)
-      }
     }).catch(() => {
       if (!disposed) {
         setLoadState('error')
@@ -530,10 +526,7 @@ export function ResearchDocumentWorkbench({
     setDocument(current)
     const taskProposals = await listResearchTaskDocumentProposals({ path: { task_id: taskId } })
     if (taskProposals.data) setProposals(taskProposals.data.items)
-    if (current) {
-      const versionsResult = await listResearchDocumentVersions({ path: { document_id: current.document_id } })
-      if (versionsResult.data) setVersions(versionsResult.data.items)
-    }
+    if (current) setHistoryRefreshGeneration(generation => generation + 1)
   }, [initialDocumentId, mode, navigation, taskId])
 
   const previousRefreshKey = useRef(refreshKey)
@@ -708,7 +701,7 @@ export function ResearchDocumentWorkbench({
     })
     if (result.data) {
       setDocument(result.data)
-      setVersions((current) => [result.data!, ...current.filter((item) => item.version !== result.data!.version)])
+      rememberVersion(result.data)
     }
   }
 
@@ -735,7 +728,7 @@ export function ResearchDocumentWorkbench({
     })
     if (result.data) {
       setDocument(result.data)
-      setVersions((current) => [result.data!, ...current.filter((item) => item.version !== result.data!.version)])
+      rememberVersion(result.data)
     }
   }
 
@@ -1084,7 +1077,9 @@ export function ResearchDocumentWorkbench({
                 {activeSection?.evidence_refs?.length ? activeSection.evidence_refs.map((ref) => <code key={ref.evidence_ref_id}>{ref.source_id}</code>) : <em>本节尚未引用来源</em>}
               </div>
               <details className="document-versions">
-                <summary>版本与恢复（{versions.length || document.version}）</summary>
+                <summary>{historyStatus === 'ready' ? `版本与恢复（${versions.length}）` : '版本与恢复'}</summary>
+                {historyStatus === 'pending' ? <p role="status">正在读取历史版本…</p> : null}
+                {historyStatus === 'unavailable' ? <p role="status">暂时无法读取历史版本。</p> : null}
                 <ol>
                   {(versions.length ? versions : [document]).map((version) => <li key={version.version}>
                     <span>v{version.version} · {version.actor}</span>
