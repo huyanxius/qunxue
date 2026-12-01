@@ -99,6 +99,8 @@ import {
 } from '../../modules/research-materials'
 import { ProjectCreatePopover } from './ProjectCreatePopover'
 import { ProjectScopeMenu } from './ProjectScopeMenu'
+import { agentProjectShellCopy } from './projectShellCopy'
+import { conversationHistoryCopy } from './conversationHistoryCopy'
 import { ProjectConversationList } from './ProjectConversationList'
 import { deleteResearchProject, listResearchProjects, type ResearchProject } from '../../modules/research-projects'
 import { createMaterialFirstResearchProject } from '../../modules/socio-match-workspace'
@@ -721,7 +723,9 @@ function AgentConversationHistoryRail({
   onOpen: (conversation: AgentConversationSummary) => void
   onRename: (conversation: AgentConversationSummary, title: string) => Promise<void>
 }) {
-  const { text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const { create: { title: newProject }, cancel } = agentProjectShellCopy(locale)
+  const copy = conversationHistoryCopy(locale).rail
   const safeConversations = Array.isArray(conversations) ? conversations : []
   const [projectError, setProjectError] = useState<string | null>(null)
   const [projectCreateAnchor, setProjectCreateAnchor] = useState<HTMLElement | null>(null)
@@ -738,7 +742,7 @@ function AgentConversationHistoryRail({
       setProjectTitle('')
       onNewConversation(project.taskId)
     } catch (cause) {
-      setProjectError(cause instanceof Error ? cause.message : text('项目创建失败', 'Project could not be created'))
+      setProjectError(cause instanceof Error ? cause.message : copy.projectCreationFailed)
     } finally { setSavingProject(false) }
   }
   const railRef = useRef<HTMLElement>(null)
@@ -828,7 +832,7 @@ function AgentConversationHistoryRail({
       await onRename(conversation, title)
       setActionView(null)
     } catch (cause: unknown) {
-      setActionError(cause instanceof Error ? cause.message : text('对话名称修改失败', 'Conversation could not be renamed'))
+      setActionError(cause instanceof Error ? cause.message : copy.conversationRenameFailed)
     } finally {
       setBusyId(null)
     }
@@ -841,7 +845,7 @@ function AgentConversationHistoryRail({
       await onDelete(conversation)
       setActionView(null)
     } catch (cause: unknown) {
-      setActionError(cause instanceof Error ? cause.message : text('对话删除失败', 'Conversation could not be deleted'))
+      setActionError(cause instanceof Error ? cause.message : copy.conversationDeleteFailed)
     } finally {
       setBusyId(null)
     }
@@ -849,15 +853,15 @@ function AgentConversationHistoryRail({
 
   return (
     <>
-      <section ref={railRef} className="agent-conversation-history" aria-label={text('Agent 对话记录', 'Agent conversation history')}>
+      <section ref={railRef} className="agent-conversation-history" aria-label={copy.label}>
       <div className="agent-conversation-history__heading">
-        <h2>{text('项目', 'Projects')}</h2>
-        <button type="button" className="agent-conversation-history__new" aria-label={text('新建项目', 'New project')} title={text('新建项目', 'New project')} aria-expanded={Boolean(projectCreateAnchor)} onClick={(event) => { setProjectError(null); setActionView(null); setProjectCreateAnchor(projectCreateAnchor ? null : event.currentTarget) }}><PlusIcon size={16} /></button>
+        <h2>{copy.projects}</h2>
+        <button type="button" className="agent-conversation-history__new" aria-label={newProject} title={newProject} aria-expanded={Boolean(projectCreateAnchor)} onClick={(event) => { setProjectError(null); setActionView(null); setProjectCreateAnchor(projectCreateAnchor ? null : event.currentTarget) }}><PlusIcon size={16} /></button>
       </div>
       {projectCreateAnchor ? <ProjectCreatePopover anchor={projectCreateAnchor} title={projectTitle} saving={savingProject} error={projectError}
         onTitleChange={setProjectTitle} onCancel={() => setProjectCreateAnchor(null)} onSubmit={(event) => { void createProject(event) }} /> : null}
       {projectListError ? <p role="alert">{projectListError}</p> : null}
-      {loading ? <BrandLoading compact message={text('正在加载记录…', 'Loading history…')} /> : (
+      {loading ? <BrandLoading compact message={copy.loading} /> : (
         <ProjectConversationList projects={projects} conversations={safeConversations} onDeleteProject={onDeleteProject}
           activeTaskId={safeConversations.find((item) => item.conversation_id === activeConversationId)?.task_id ?? selectedTaskId}
           onStart={onNewConversation} onStartIndependent={() => onNewConversation()} renderConversation={(conversation) => {
@@ -877,7 +881,7 @@ function AgentConversationHistoryRail({
                   <button
                     className="agent-conversation-history__actions"
                     type="button"
-                    aria-label={text('打开对话操作', 'Open conversation actions')}
+                    aria-label={copy.openActions}
                     aria-haspopup="menu"
                     aria-expanded={actionView?.conversationId === conversationId}
                     onClick={(event) => {
@@ -912,32 +916,32 @@ function AgentConversationHistoryRail({
           {actionView.mode === 'menu' ? (
             <div role="menu">
               <button type="button" role="menuitem" onClick={() => switchActionMode('rename')}>
-                <PencilLineIcon size={14} aria-hidden="true" />{text('修改名称', 'Rename')}
+                <PencilLineIcon size={14} aria-hidden="true" />{copy.rename}
               </button>
               <button className="is-danger" type="button" role="menuitem" onClick={() => switchActionMode('delete')}>
-                <TrashIcon size={14} aria-hidden="true" />{text('删除对话', 'Delete conversation')}
+                <TrashIcon size={14} aria-hidden="true" />{copy.deleteConversation}
               </button>
             </div>
           ) : actionView.mode === 'rename' ? (
-            <form aria-label={text('修改对话名称', 'Rename conversation')} onSubmit={(event) => { event.preventDefault(); void submitRename(actionConversation) }}>
+            <form aria-label={copy.renameTitle} onSubmit={(event) => { event.preventDefault(); void submitRename(actionConversation) }}>
               <input
-                aria-label={text('修改对话名称', 'Rename conversation')}
+                aria-label={copy.renameTitle}
                 disabled={busyId === actionConversation.conversation_id}
                 maxLength={120}
                 value={draftTitle}
                 onChange={(event) => setDraftTitle(event.target.value)}
               />
               <div>
-                <button type="button" disabled={busyId === actionConversation.conversation_id} onClick={() => setActionView(null)}>{text('取消', 'Cancel')}</button>
-                <button className="is-primary" type="submit" aria-label={text('保存对话名称', 'Save conversation name')} disabled={busyId === actionConversation.conversation_id || !draftTitle.trim()}>{text('保存', 'Save')}</button>
+                <button type="button" disabled={busyId === actionConversation.conversation_id} onClick={() => setActionView(null)}>{cancel}</button>
+                <button className="is-primary" type="submit" aria-label={copy.saveName} disabled={busyId === actionConversation.conversation_id || !draftTitle.trim()}>{copy.save}</button>
               </div>
             </form>
           ) : (
-            <div role="dialog" aria-label={text('删除对话', 'Delete conversation')}>
-              <strong>{text('删除这段对话？', 'Delete this conversation?')}</strong>
+            <div role="dialog" aria-label={copy.deleteConversation}>
+              <strong>{copy.deleteTitle}</strong>
               <div>
-                <button type="button" disabled={busyId === actionConversation.conversation_id} onClick={() => setActionView(null)}>{text('取消', 'Cancel')}</button>
-                <button className="is-danger" type="button" disabled={busyId === actionConversation.conversation_id} aria-label={text('确认删除对话', 'Confirm delete conversation')} onClick={() => { void confirmDelete(actionConversation) }}>{text('删除', 'Delete')}</button>
+                <button type="button" disabled={busyId === actionConversation.conversation_id} onClick={() => setActionView(null)}>{cancel}</button>
+                <button className="is-danger" type="button" disabled={busyId === actionConversation.conversation_id} aria-label={copy.confirmDelete} onClick={() => { void confirmDelete(actionConversation) }}>{copy.delete}</button>
               </div>
             </div>
           )}
@@ -978,7 +982,8 @@ function ConversationHistory({
   onOpen: (conversation: AgentConversationSummary) => void
   onClose: () => void
 }) {
-  const { text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const copy = conversationHistoryCopy(locale).dialog
   const [query, setQuery] = useState('')
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const filtered = conversations.filter((conversation) => (
@@ -995,14 +1000,14 @@ function ConversationHistory({
   }, [onClose])
 
   return (
-    <div className="new-research__history" role="dialog" aria-modal="true" aria-label={text('研究记录', 'Research history')}>
+    <div className="new-research__history" role="dialog" aria-modal="true" aria-label={copy.label}>
       <header>
-        <div><span>{text('对话记录', 'Conversation history')}</span><strong>{text('继续一个已有问题', 'Continue an existing question')}</strong></div>
-        <button ref={closeButtonRef} type="button" aria-label={text('关闭研究记录', 'Close research history')} onClick={onClose}><XIcon size={16} /></button>
+        <div><span>{copy.title}</span><strong>{copy.subtitle}</strong></div>
+        <button ref={closeButtonRef} type="button" aria-label={copy.close} onClick={onClose}><XIcon size={16} /></button>
       </header>
       <label className="new-research__history-search">
         <MagnifyingGlassIcon size={15} />
-        <input aria-label={text('搜索研究记录', 'Search research history')} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={text('搜索问题', 'Search questions')} />
+        <input aria-label={copy.search} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={copy.searchPlaceholder} />
       </label>
       <div className="new-research__history-list">
         <AgentConversationHistoryRail projects={projects} setProjects={setProjects} conversations={filtered} activeConversationId={activeConversationId}
