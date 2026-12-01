@@ -1,5 +1,6 @@
 import { apiClient } from '../../api/client'
 import * as api from '../../api/generated'
+import { toStudentHistoryRecord, type StudentHistoryRecord } from './studentHistoryModels'
 
 export type TeachingActivity = api.TeachingActivity
 export type TeachingInput = api.TeachingInput
@@ -29,8 +30,18 @@ export async function getTeachingSettings(courseId: string) {
 export async function updateTeachingSettings(courseId: string, body: api.UpdateTeachingSettings, key?: string) {
   return unwrap(await api.updateTeachingSettings({ client: apiClient, path: { kb_id: courseId }, body, headers: headers(key) }))
 }
-export async function listTeachingActivities(courseId: string) {
-  return unwrap(await api.listTeachingActivities({ client: apiClient, path: { kb_id: courseId } })).items
+export async function listTeachingActivities(courseId: string, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  const result = await api.listTeachingActivities({ client: apiClient, path: { kb_id: courseId }, signal })
+  signal?.throwIfAborted()
+  return unwrap(result).items
+}
+export async function listStudentActivityHistory(courseId: string, signal: AbortSignal): Promise<StudentHistoryRecord[]> {
+  const items = await listTeachingActivities(courseId, signal)
+  return items.flatMap((activity) => {
+    const record = toStudentHistoryRecord(activity)
+    return record ? [record] : []
+  })
 }
 export async function createTeachingActivity(courseId: string, body: api.CreateTeachingActivity, key?: string) {
   return unwrap(await api.createTeachingActivity({ client: apiClient, path: { kb_id: courseId }, body, headers: headers(key) }))
