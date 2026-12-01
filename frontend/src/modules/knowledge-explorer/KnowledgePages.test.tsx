@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { StrictMode, useState, type ComponentProps } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { KnowledgeEntryPage, KnowledgeExplorerPage } from './index'
@@ -503,6 +503,680 @@ describe('knowledge pages', () => {
 
     expect(await screen.findByText('组合条目 D1:C001')).toBeVisible()
     expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  type ExplorerState = ComponentProps<typeof KnowledgeExplorerPage>['state']
+  type Entry = ReturnType<typeof summary>
+  type FetchResult = Response | Promise<Response>
+
+  function createDeferred<T>() {
+    let resolve!: (value: T | PromiseLike<T>) => void
+    let reject!: (reason?: unknown) => void
+
+    const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+      resolve = resolvePromise
+      reject = rejectPromise
+    })
+
+    return { promise, resolve, reject }
+  }
+
+  function entriesFor(prefix: string, offset = 0): Entry[] {
+    return Array.from({ length: 20 }, (_, index) => ({
+      ...summary(),
+      knowledge_id: `D1:C${String(offset + index + 1).padStart(3, '0')}`,
+      title: `${prefix}-${index + 1}`,
+    }))
+  }
+
+  function resultPage(
+    entries: Entry[],
+    nextCursor: string | null,
+    totalCount: number,
+    releaseId = 'release-a',
+  ) {
+    return {
+      ...page(entries),
+      knowledge_release_id: releaseId,
+      next_cursor: nextCursor,
+      total_count: totalCount,
+    }
+  }
+
+  function installFetch(
+    getEntries: (url: URL) => FetchResult,
+    getDirectory?: (url: URL) => FetchResult,
+  ) {
+    const requests: URL[] = []
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = urlFor(input)
+        requests.push(url)
+
+        if (url.pathname === '/api/knowledge/directory') {
+          return Promise.resolve(
+            getDirectory ? getDirectory(url) : json(directory()),
+          )
+        }
+
+        if (url.pathname === '/api/knowledge/entries') {
+          return Promise.resolve(getEntries(url))
+        }
+
+        return knowledgeFetch(input)
+      }),
+    )
+
+    return requests
+  }
+
+  function renderControlled(initialState: ExplorerState) {
+    let latestState = initialState
+    let updateState: (next: ExplorerState) => void = () => {
+      throw new Error('受控组件尚未挂载')
+    }
+
+    const onStateChange = vi.fn((next: ExplorerState) => {
+      updateState(next)
+    })
+    const onReleaseResolved = vi.fn()
+    const onOpenEntry = vi.fn()
+
+    function Harness() {
+      const [state, setState] = useState(initialState)
+      latestState = state
+      updateState = setState
+
+      return (
+        <KnowledgeExplorerPage
+          state={state}
+          onStateChange={onStateChange}
+          onReleaseResolved={onReleaseResolved}
+          onOpenEntry={onOpenEntry}
+        />
+      )
+    }
+
+    const view = render(<Harness />)
+
+    return {
+      ...view,
+      onStateChange,
+      getState: () => latestState,
+      changeState(next: ExplorerState) {
+        act(() => {
+          updateState(next)
+        })
+      },
+    }
+  }
+
+  function expectEntries(expected: Entry[]) {
+    expect(
+      screen.getAllByRole('button', { name: /^打开 / }),
+    ).toHaveLength(expected.length)
+
+    for (const entry of expected) {
+      expect(
+        screen.getByRole('button', { name: `打开 ${entry.title}` }),
+      ).toBeTruthy()
+    }
+  }
+
+  function expectNoEntries(unexpected: Entry[]) {
+    for (const entry of unexpected) {
+      expect(
+        screen.queryByRole('button', { name: `打开 ${entry.title}` }),
+      ).toBeNull()
+    }
+  }
+
+  async function releaseResponse(
+    deferred: ReturnType<typeof createDeferred<Response>>,
+    response: Response,
+  ) {
+    await act(async () => {
+      deferred.resolve(response)
+      await deferred.promise
+    })
+  }
+
+  it('A 加载更多时切到 B，先返回 B 再释放 A，不污染列表、总数、URL 和游标', async () => {
+    const a1 = entriesFor('社会第一页')
+    const a2 = entriesFor('社会第二页', 20)
+    const b1 = entriesFor('结构第一页', 100)
+    const b2 = entriesFor('结构第二页', 120).slice(0, 15)
+    const deferredA2 = createDeferred<Response>()
+    const deferredB1 = createDeferred<Response>()
+    const deferredB2 = createDeferred<Response>()
+
+    const requests = installFetch((url) => {
+      const query = url.searchParams.get('query')
+      const cursor = url.searchParams.get('cursor')
+
+      if (query === '社会' && cursor === 'cursor-a-2') {
+        return deferredA2.promise
+      }
+      if (query === '结构' && cursor === 'cursor-b-2') {
+        return deferredB2.promise
+      }
+      if (query === '结构') {
+        return deferredB1.promise
+      }
+      return json(resultPage(a1, 'cursor-a-2', 40))
+    })
+
+    const view = renderControlled({
+      releaseId: 'release-a',
+      query: '社会',
+    })
+
+    await screen.findByText('已显示 20 条，共 40 条')
+    view.onStateChange.mockClear()
+
+    fireEvent.click(
+      screen.getByRole('button', { name: '继续加载 20 条未显示' }),
+    )
+
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (url) => url.searchParams.get('cursor') === 'cursor-a-2',
+        ),
+      ).toBe(true)
+    })
+
+    view.changeState({
+      releaseId: 'release-a',
+      query: '结构',
+      loadedPages: undefined,
+    })
+
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (url) =>
+            url.pathname === '/api/knowledge/entries' &&
+            url.searchParams.get('query') === '结构',
+        ),
+      ).toBe(true)
+    })
+
+    await releaseResponse(
+      deferredB1,
+      json(resultPage(b1, 'cursor-b-2', 35)),
+    )
+    await screen.findByText('已显示 20 条，共 35 条')
+    expectEntries(b1)
+
+    await releaseResponse(deferredA2, json(resultPage(a2, null, 40)))
+
+    expectEntries(b1)
+    expectNoEntries([...a1, ...a2])
+    expect(screen.getByText('已显示 20 条，共 35 条')).toBeTruthy()
+    expect(view.getState().query).toBe('结构')
+    expect(
+      view.onStateChange.mock.calls.filter(
+        ([state]) => state.query === '社会',
+      ),
+    ).toHaveLength(0)
+
+    const requestCount = requests.length
+    fireEvent.click(
+      screen.getByRole('button', { name: '继续加载 15 条未显示' }),
+    )
+
+    await waitFor(() => {
+      const nextRequests = requests
+        .slice(requestCount)
+        .filter((url) => url.pathname === '/api/knowledge/entries')
+
+      expect(nextRequests).toHaveLength(1)
+      expect(nextRequests[0]?.searchParams.get('query')).toBe('结构')
+      expect(nextRequests[0]?.searchParams.get('cursor')).toBe('cursor-b-2')
+    })
+
+    await releaseResponse(deferredB2, json(resultPage(b2, null, 35)))
+    await screen.findByText('已显示 35 条，共 35 条')
+    expectEntries([...b1, ...b2])
+  })
+
+  it('同一 tick 连续触发加载更多只请求一次并正确合并 40 条', async () => {
+    const first = entriesFor('第一页')
+    const second = entriesFor('第二页', 20)
+    const deferredPage2 = createDeferred<Response>()
+
+    const requests = installFetch((url) =>
+      url.searchParams.get('cursor')
+        ? deferredPage2.promise
+        : json(resultPage(first, 'cursor-20', 40)),
+    )
+
+    renderControlled({ releaseId: 'release-a', query: '条目' })
+    await screen.findByText('已显示 20 条，共 40 条')
+
+    const button = screen.getByRole('button', {
+      name: '继续加载 20 条未显示',
+    })
+
+    act(() => {
+      fireEvent.click(button)
+      fireEvent.click(button)
+    })
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(
+      requests.filter(
+        (url) =>
+          url.pathname === '/api/knowledge/entries' &&
+          Boolean(url.searchParams.get('cursor')),
+      ),
+    ).toHaveLength(1)
+
+    await releaseResponse(
+      deferredPage2,
+      json(resultPage(second, null, 40)),
+    )
+
+    await screen.findByText('已显示 40 条，共 40 条')
+    expectEntries([...first, ...second])
+  })
+
+  it('加载更多在途时卸载，响应返回后不得回写 URL', async () => {
+    const first = entriesFor('社会第一页')
+    const second = entriesFor('社会第二页', 20)
+    const deferredA2 = createDeferred<Response>()
+
+    const requests = installFetch((url) =>
+      url.searchParams.get('cursor') === 'cursor-a-2'
+        ? deferredA2.promise
+        : json(resultPage(first, 'cursor-a-2', 40)),
+    )
+
+    const view = renderControlled({
+      releaseId: 'release-a',
+      query: '社会',
+    })
+
+    await screen.findByText('已显示 20 条，共 40 条')
+    view.onStateChange.mockClear()
+
+    fireEvent.click(
+      screen.getByRole('button', { name: '继续加载 20 条未显示' }),
+    )
+
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (url) => url.searchParams.get('cursor') === 'cursor-a-2',
+        ),
+      ).toBe(true)
+    })
+
+    view.unmount()
+    await releaseResponse(deferredA2, json(resultPage(second, null, 40)))
+
+    expect(view.onStateChange).not.toHaveBeenCalled()
+  })
+
+  it('多页恢复中途切换查询后终止旧链路的后续分页请求', async () => {
+    const a1 = entriesFor('社会第一页')
+    const a2 = entriesFor('社会第二页', 20)
+    const a3 = entriesFor('社会第三页', 40)
+    const b1 = entriesFor('结构第一页', 100)
+    const deferredA1 = createDeferred<Response>()
+    const deferredB1 = createDeferred<Response>()
+
+    const requests = installFetch((url) => {
+      if (url.searchParams.get('query') === '结构') {
+        return deferredB1.promise
+      }
+
+      const cursor = url.searchParams.get('cursor')
+      if (cursor === 'cursor-a-2') {
+        return json(resultPage(a2, 'cursor-a-3', 60))
+      }
+      if (cursor === 'cursor-a-3') {
+        return json(resultPage(a3, null, 60))
+      }
+
+      return deferredA1.promise
+    })
+
+    const view = renderControlled({
+      releaseId: 'release-a',
+      query: '社会',
+      loadedPages: 3,
+    })
+
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (url) =>
+            url.pathname === '/api/knowledge/entries' &&
+            url.searchParams.get('query') === '社会',
+        ),
+      ).toBe(true)
+    })
+
+    view.changeState({
+      releaseId: 'release-a',
+      query: '结构',
+      loadedPages: undefined,
+    })
+
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (url) =>
+            url.pathname === '/api/knowledge/entries' &&
+            url.searchParams.get('query') === '结构',
+        ),
+      ).toBe(true)
+    })
+
+    await releaseResponse(deferredB1, json(resultPage(b1, null, 20)))
+    await screen.findByText('已显示 20 条，共 20 条')
+
+    await releaseResponse(
+      deferredA1,
+      json(resultPage(a1, 'cursor-a-2', 60)),
+    )
+
+    expect(
+      requests.filter(
+        (url) =>
+          url.pathname === '/api/knowledge/entries' &&
+          url.searchParams.get('query') === '社会' &&
+          Boolean(url.searchParams.get('cursor')),
+      ),
+    ).toHaveLength(0)
+
+    expectEntries(b1)
+    expectNoEntries([...a1, ...a2, ...a3])
+    expect(view.getState().query).toBe('结构')
+  })
+
+  it('追加下一页失败后保留已有列表，并可使用原游标原位重试', async () => {
+    const first = entriesFor('已加载')
+    const second = entriesFor('重试成功', 20)
+    const deferredFailure = createDeferred<Response>()
+    const deferredRetry = createDeferred<Response>()
+    let appendAttempts = 0
+
+    const requests = installFetch((url) => {
+      if (!url.searchParams.get('cursor')) {
+        return json(resultPage(first, 'cursor-20', 40))
+      }
+
+      appendAttempts += 1
+      return appendAttempts === 1
+        ? deferredFailure.promise
+        : deferredRetry.promise
+    })
+
+    renderControlled({ releaseId: 'release-a', query: '条目' })
+    await screen.findByText('已显示 20 条，共 40 条')
+
+    fireEvent.click(
+      screen.getByRole('button', { name: '继续加载 20 条未显示' }),
+    )
+
+    await waitFor(() => {
+      expect(appendAttempts).toBe(1)
+    })
+
+    await releaseResponse(
+      deferredFailure,
+      new Response(JSON.stringify({ detail: '分页暂时不可用' }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+
+    await screen.findByRole('alert')
+    expectEntries(first)
+
+    const retryButton =
+      screen.queryByRole('button', { name: /重新读取|重试/ }) ??
+      screen.getByRole('button', { name: '继续加载 20 条未显示' })
+
+    fireEvent.click(retryButton)
+
+    await waitFor(() => {
+      expect(appendAttempts).toBe(2)
+    })
+
+    const cursorRequests = requests.filter(
+      (url) =>
+        url.pathname === '/api/knowledge/entries' &&
+        Boolean(url.searchParams.get('cursor')),
+    )
+    expect(
+      cursorRequests.map((url) => url.searchParams.get('cursor')),
+    ).toEqual(['cursor-20', 'cursor-20'])
+
+    await releaseResponse(
+      deferredRetry,
+      json(resultPage(second, null, 40)),
+    )
+
+    await screen.findByText('已显示 40 条，共 40 条')
+    expectEntries([...first, ...second])
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('空结果显示空态且无加载更多，最后一页合并后加载更多消失', async () => {
+    const emptyView = (() => {
+      installFetch(() => json(resultPage([], null, 0)))
+      return renderControlled({
+        releaseId: 'release-a',
+        query: '不存在',
+      })
+    })()
+
+    await screen.findByText('没有找到符合条件的条目')
+    expect(
+      screen.queryByRole('button', { name: /^继续加载 / }),
+    ).toBeNull()
+    expect(
+      screen.queryAllByRole('button', { name: /^打开 / }),
+    ).toHaveLength(0)
+
+    emptyView.unmount()
+
+    const first = entriesFor('第一页')
+    const second = entriesFor('最后一页', 20)
+    const deferredLastPage = createDeferred<Response>()
+
+    const requests = installFetch((url) =>
+      url.searchParams.get('cursor')
+        ? deferredLastPage.promise
+        : json(resultPage(first, 'cursor-20', 40)),
+    )
+
+    renderControlled({ releaseId: 'release-a', query: '条目' })
+    await screen.findByText('已显示 20 条，共 40 条')
+
+    fireEvent.click(
+      screen.getByRole('button', { name: '继续加载 20 条未显示' }),
+    )
+
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (url) => url.searchParams.get('cursor') === 'cursor-20',
+        ),
+      ).toBe(true)
+    })
+
+    await releaseResponse(
+      deferredLastPage,
+      json(resultPage(second, null, 40)),
+    )
+
+    await screen.findByText('已显示 40 条，共 40 条')
+    expectEntries([...first, ...second])
+    expect(
+      screen.queryByRole('button', { name: /^继续加载 / }),
+    ).toBeNull()
+  })
+
+  it('切换发布版本时等待新目录返回，并隔离旧版本条目', async () => {
+    const releaseAEntries = entriesFor('版本 A')
+    const releaseBEntries = entriesFor('版本 B', 100)
+    const deferredDirectoryB = createDeferred<Response>()
+    const deferredEntriesB = createDeferred<Response>()
+
+    const requests = installFetch(
+      (url) =>
+        url.searchParams.get('knowledge_release_id') === 'release-b'
+          ? deferredEntriesB.promise
+          : json(resultPage(releaseAEntries, null, 20)),
+      (url) =>
+        url.searchParams.get('knowledge_release_id') === 'release-b'
+          ? deferredDirectoryB.promise
+          : json(directory()),
+    )
+
+    const callbacks = {
+      onStateChange: vi.fn(),
+      onReleaseResolved: vi.fn(),
+      onOpenEntry: vi.fn(),
+    }
+
+    const view = render(
+      <KnowledgeExplorerPage
+        {...callbacks}
+        state={{ releaseId: 'release-a', query: '社会' }}
+      />,
+    )
+
+    await screen.findByRole('button', { name: '打开 版本 A-1' })
+    expectEntries(releaseAEntries)
+
+    view.rerender(
+      <KnowledgeExplorerPage
+        {...callbacks}
+        state={{ releaseId: 'release-b', query: '社会' }}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (url) =>
+            url.pathname === '/api/knowledge/directory' &&
+            url.searchParams.get('knowledge_release_id') === 'release-b',
+        ),
+      ).toBe(true)
+    })
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(
+      requests.filter(
+        (url) =>
+          url.pathname === '/api/knowledge/entries' &&
+          url.searchParams.get('knowledge_release_id') === 'release-b',
+      ),
+    ).toHaveLength(0)
+
+    await releaseResponse(
+      deferredDirectoryB,
+      json({
+        ...directory(),
+        knowledge_release_id: 'release-b',
+      }),
+    )
+
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (url) =>
+            url.pathname === '/api/knowledge/entries' &&
+            url.searchParams.get('knowledge_release_id') === 'release-b',
+        ),
+      ).toBe(true)
+    })
+
+    await releaseResponse(
+      deferredEntriesB,
+      json(resultPage(releaseBEntries, null, 20, 'release-b')),
+    )
+
+    await screen.findByRole('button', { name: '打开 版本 B-1' })
+    expectEntries(releaseBEntries)
+    expectNoEntries(releaseAEntries)
+    expect(screen.getByText('已显示 20 条，共 20 条')).toBeTruthy()
+  })
+
+  it('StrictMode 双跑下恢复两页只展示 40 条且无重复或异常状态', async () => {
+    const first = entriesFor('首屏')
+    const second = entriesFor('恢复第二页', 20)
+    const deferredFirst = createDeferred<Response>()
+    const deferredSecond = createDeferred<Response>()
+
+    const requests = installFetch((url) =>
+      url.searchParams.get('cursor') === 'cursor-20'
+        ? deferredSecond.promise.then((response) => response.clone())
+        : deferredFirst.promise.then((response) => response.clone()),
+    )
+
+    render(
+      <StrictMode>
+        <KnowledgeExplorerPage
+          state={{
+            releaseId: 'release-a',
+            query: '条目',
+            loadedPages: 2,
+          }}
+          onStateChange={vi.fn()}
+          onReleaseResolved={vi.fn()}
+          onOpenEntry={vi.fn()}
+        />
+      </StrictMode>,
+    )
+
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (url) => url.pathname === '/api/knowledge/entries',
+        ),
+      ).toBe(true)
+    })
+
+    await releaseResponse(
+      deferredFirst,
+      json(resultPage(first, 'cursor-20', 40)),
+    )
+
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (url) => url.searchParams.get('cursor') === 'cursor-20',
+        ),
+      ).toBe(true)
+    })
+
+    await releaseResponse(
+      deferredSecond,
+      json(resultPage(second, null, 40)),
+    )
+
+    await screen.findByText('已显示 40 条，共 40 条')
+    expectEntries([...first, ...second])
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: /^继续加载 / }),
+    ).toBeNull()
   })
 
 })
