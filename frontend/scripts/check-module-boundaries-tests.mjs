@@ -23,6 +23,18 @@ const adapters = {
   moduleApiAdapters: ['modules/alpha/researchTaskApi.ts'],
 }
 
+test('R25 keeps raw HTTP in the API transport, not in the Agent adapter', async () => {
+  const violations = await check({
+    'api/client.ts': 'export const openApiStream = (url) => globalThis.fetch(url)',
+    'modules/research-agent/index.ts': 'export {}',
+    'modules/research-agent/researchAgentApi.ts': 'export const load = (url) => fetch(url)',
+  }, { 'research-agent': [] }, defaultBoundaryPolicy)
+
+  assert.deepEqual(violations, [
+    'modules/research-agent/researchAgentApi.ts uses HTTP outside the runtime adapter',
+  ])
+})
+
 async function check(files, moduleDependencies, policy = adapters) {
   const sourceRoot = await mkdtemp(path.join(tmpdir(), 'qunxue-boundaries-'))
   roots.push(sourceRoot)

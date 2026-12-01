@@ -104,16 +104,20 @@ function streamResponse(conversation: AgentConversation, runtimeMode: 'mock' | '
 
 function deferredStream(events: Array<[string, unknown]>) {
   const encoder = new TextEncoder()
+  const cancel = vi.fn()
   let controller: ReadableStreamDefaultController<Uint8Array> | null = null
   const response = new Response(new ReadableStream<Uint8Array>({
     start(streamController) {
       controller = streamController
       streamController.enqueue(encoder.encode(eventStream(events)))
     },
+    cancel,
   }), { headers: { 'Content-Type': 'text/event-stream' } })
   return {
+    cancel,
     response,
     finish(finalEvents: Array<[string, unknown]>) {
+      if (cancel.mock.calls.length) return
       controller?.enqueue(encoder.encode(eventStream(finalEvents)))
       controller?.close()
     },
@@ -1569,6 +1573,7 @@ describe('ResearchAgentConversationPage', () => {
     fireEvent.click(within(historyRail).getByRole('button', { name: new RegExp(saved.title) }))
 
     expect(await within(region).findByText(saved.turns[0].assistant.content)).toBeVisible()
+    expect(liveStream.cancel).toHaveBeenCalledTimes(1)
     liveStream.finish([
       ['assistant_delta', { delta: late.turns[0].assistant.content }],
       ['turn_completed', { conversation: late, knowledge_release_id: 'release-late' }],
@@ -2073,6 +2078,7 @@ it('cancels a bound conversation when props switch and ignores its late stream',
   page.rerender(<MemoryRouter><ResearchAgentConversationPage embedded userId="owner" conversationId="bound-b" /></MemoryRouter>)
   expect(await screen.findByText('B 的已保存回答')).toBeVisible()
   expect(pauses).toEqual(['/api/agent/runs/bound-run-a/stop'])
+  expect(old.cancel).toHaveBeenCalledTimes(1)
   old.finish([['assistant_delta', { delta: '不能污染 B 的迟到内容' }]])
   expect(screen.queryByText('A 的未完成内容')).not.toBeInTheDocument()
   expect(screen.queryByText('不能污染 B 的迟到内容')).not.toBeInTheDocument()
