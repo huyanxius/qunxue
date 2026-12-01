@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiRequestError } from '../../api/error'
 import { loginViaApi } from './accountApi'
 import { ForgotPasswordPage, LoginPage, RegisterPage } from './AccountPages'
 
@@ -47,12 +46,16 @@ describe('account pages', () => {
   })
 
   it('shows a neutral message for rejected credentials', async () => {
-    const login = vi.fn(async () => {
-      throw new ApiRequestError('account does not exist', 401)
-    })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      error: {
+        code: 'unauthenticated',
+        message: 'account does not exist',
+        trace_id: 'trace-login-401',
+      },
+    }), { status: 401, headers: { 'Content-Type': 'application/json' } })))
     render(
       <LoginPage
-        onLogin={login}
+        onLogin={loginViaApi}
         onAuthenticated={() => undefined}
         registerHref="/register"
       />,
