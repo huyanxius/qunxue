@@ -1,30 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-
-const buildUrl = vi.hoisted(() => vi.fn())
-
-vi.mock('../../api/client', () => ({
-  apiClient: { buildUrl },
-  observeSessionRejection: vi.fn(),
-}))
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   parseAgentEventStream,
   streamAgentTurn,
 } from './researchAgentApi'
-
-beforeEach(() => {
-  buildUrl.mockReset()
-  buildUrl.mockImplementation(({ path, url }: {
-    path?: Record<string, unknown>
-    url: string
-  }) => {
-    const resolvedPath = Object.entries(path ?? {}).reduce(
-      (current, [key, value]) => current.replace(`{${key}}`, encodeURIComponent(String(value))),
-      url,
-    )
-    return `https://api.qunxue.test${resolvedPath}`
-  })
-})
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -188,8 +167,7 @@ describe('research agent SSE adapter', () => {
     ))
     vi.stubGlobal('fetch', fetch)
     await streamAgentTurn({ message: '你好', idempotencyKey: 'turn-1' }, () => undefined)
-    expect(buildUrl).toHaveBeenCalledWith({ url: '/api/agent/turns' })
-    expect(fetch.mock.calls[0][0]).toBe('https://api.qunxue.test/api/agent/turns')
+    expect(fetch.mock.calls[0][0]).toBe(`${location.origin}/api/agent/turns`)
   })
 
   it('reconnects a truncated mobile stream with the same idempotency key', async () => {

@@ -9,7 +9,7 @@ import {
   updateAgentConversation,
   type AgentCanvasNodeEditRequest,
 } from '../../api/generated'
-import { apiClient, observeSessionRejection } from '../../api/client'
+import { apiClient, openApiStream } from '../../api/client'
 import { ApiRequestError } from '../../api/error'
 import type {
   AgentResearchJourneyResponse,
@@ -317,14 +317,15 @@ export async function confirmResearchStartProposal(
   return toResearchStartJourney(data)
 }
 
+class AgentStreamEndedEarly extends Error {}
+
 async function streamAgentTurnOnce(
   payload: AgentTurnRequest & { idempotencyKey: string },
   deliver: (event: AgentEvent) => boolean,
   signal?: AbortSignal,
 ): Promise<void> {
-  const response = await fetch(apiClient.buildUrl({ url: '/api/agent/turns' }), {
+  const response = await openApiStream('/api/agent/turns', {
     method: 'POST',
-    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
       'Accept': 'text/event-stream',
@@ -350,8 +351,6 @@ async function streamAgentTurnOnce(
     signal,
   })
   if (!response.ok) {
-    signal?.throwIfAborted()
-    observeSessionRejection(response, signal)
     const { status } = response
     if (status === 401 || status === 403) throw new ApiRequestError('登录状态已失效，请重新登录后继续研究。', status)
     if (status === 422) throw new ApiRequestError('问题长度或格式不符合要求，请修改后重试。', status)
@@ -363,6 +362,13 @@ async function streamAgentTurnOnce(
   const decoder = new TextDecoder()
   let buffer = ''
   let reachedEof = false
+  let canceled = false
+  const cancelReader = () => {
+    if (canceled) return
+    canceled = true
+    void reader.cancel(signal?.reason).catch(() => undefined)
+  }
+  signal?.addEventListener('abort', cancelReader, { once: true })
   try {
     while (!reachedEof) {
       signal?.throwIfAborted()
@@ -379,10 +385,11 @@ async function streamAgentTurnOnce(
       }
     }
     if (buffer.trim() && parseAgentEventStream(buffer).some(deliver)) return
-    throw new Error('Agent 流在完成前中断，请重试。')
+    throw new AgentStreamEndedEarly('Agent 流在完成前中断，请重试。')
   } finally {
     // Cancel without waiting on the network and release our reader even on error.
-    if (!reachedEof) void reader.cancel(signal?.reason).catch(() => undefined)
+    signal?.removeEventListener('abort', cancelReader)
+    if (!reachedEof) cancelReader()
     reader.releaseLock()
   }
 }
@@ -395,24 +402,32 @@ export async function streamAgentTurn(
   for (let attempt = 0; ; attempt += 1) {
     signal?.throwIfAborted()
     let terminalSeen = false
+    let subscriberFailed = false
     try {
       await streamAgentTurnOnce(payload, (event) => {
         signal?.throwIfAborted()
         terminalSeen = event.type === 'turn_completed' || event.type === 'turn_interrupted'
           || event.type === 'turn_failed' || event.type === 'research_waiting'
-        onEvent(event)
+        try {
+          onEvent(event)
+        } catch (cause: unknown) {
+          // Consumer code can throw TypeError too; it is not a failed connection.
+          subscriberFailed = true
+          throw cause
+        }
         return terminalSeen
       }, signal)
       return
     } catch (cause: unknown) {
-      if (terminalSeen || signal?.aborted || (cause as { name?: string } | null)?.name === 'AbortError') throw cause
-      const recoverable = cause instanceof TypeError
-        || (cause instanceof Error && cause.message.includes('完成前中断'))
+      if (terminalSeen || subscriberFailed) throw cause
+      signal?.throwIfAborted()
+      if ((cause as { name?: string } | null)?.name === 'AbortError') throw cause
+      const recoverable = cause instanceof TypeError || cause instanceof AgentStreamEndedEarly
       if (!recoverable || attempt >= 3) throw cause
       await new Promise<void>((resolve, reject) => {
         const abort = () => {
           globalThis.clearTimeout(timeout)
-          reject(new DOMException('Aborted', 'AbortError'))
+          reject(signal?.reason)
         }
         const timeout = globalThis.setTimeout(() => {
           signal?.removeEventListener('abort', abort)

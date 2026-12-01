@@ -157,6 +157,7 @@ function streamWithToolTrace(
 
 function pausableStream() {
   const encoder = new TextEncoder()
+  const cancel = vi.fn()
   let close = () => undefined
   const response = new Response(new ReadableStream<Uint8Array>({
     start(controller) {
@@ -168,8 +169,9 @@ function pausableStream() {
       ].join('\n\n')))
       close = () => controller.close()
     },
+    cancel,
   }), { headers: { 'Content-Type': 'text/event-stream' } })
-  return { close: () => close(), response }
+  return { cancel, close: () => { if (!cancel.mock.calls.length) close() }, response }
 }
 
 function renderPage(path = '/research/new', strict = false, userId = 'user-a') {
@@ -671,6 +673,7 @@ describe('NewResearchWorkspacePage', () => {
 
     await waitFor(() => expect(screen.getByLabelText('当前测试路径')).toHaveTextContent('/research/new?conversation_id=conversation-research-new'))
     firstPage.unmount()
+    expect(first.cancel).toHaveBeenCalledTimes(1)
     first.close()
     renderPage('/research/new?conversation_id=conversation-research-new')
     const resume = await screen.findByRole('button', { name: '继续研究' })
