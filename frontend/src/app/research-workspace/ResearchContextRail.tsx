@@ -4,6 +4,7 @@ import type { CSSProperties, ReactNode } from 'react'
 
 import type { AgentCitation, AgentToolStep } from '../../modules/research-agent'
 import { useAppLocale } from '../../i18n/appLocale'
+import { formatResearchContextElapsed, getResearchContextRailCopy } from './researchContextRailCopy'
 import './research-context-rail.css'
 
 export type ResearchActivityResult = {
@@ -84,7 +85,8 @@ function summarizeToolDetail(detail: string | null | undefined) {
 }
 
 export function ToolDetailDisclosure({ detail, className = '', showPreview = true }: { detail: string; className?: string; showPreview?: boolean }) {
-  const { text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const { activity: activityCopy } = getResearchContextRailCopy(locale)
   const { preview, truncated } = summarizeToolDetail(detail)
   if (!preview || (!truncated && !showPreview)) return null
   return (
@@ -92,7 +94,7 @@ export function ToolDetailDisclosure({ detail, className = '', showPreview = tru
       {showPreview ? <p className="research-tool-detail__preview">{preview}</p> : null}
       {truncated ? (
         <details>
-          <summary role="button">{text('查看完整工具返回', 'View full tool output')}</summary>
+          <summary role="button">{activityCopy.fullDetail}</summary>
           <pre>{detail.trim()}</pre>
         </details>
       ) : null}
@@ -118,17 +120,19 @@ function payloadLabel(value: unknown): string | null {
 }
 
 function ActivityStatus({ status, interrupted }: { status: ResearchActivity['status']; interrupted?: boolean }) {
-  const { text } = useAppLocale()
-  if (interrupted) return <WarningCircleIcon className="research-context-rail__status research-context-rail__status--interrupted" size={16} aria-label={text('已中断', 'Interrupted')} />
-  if (status === 'running') return <CircleNotchIcon className="research-context-rail__status research-context-rail__status--running" size={16} aria-label={text('进行中', 'In progress')} />
-  if (status === 'failed') return <span className="research-context-rail__status research-context-rail__status--failed" aria-label={text('失败', 'Failed')}>!</span>
-  return <CheckCircleIcon className="research-context-rail__status research-context-rail__status--done" size={16} aria-label={text('已完成', 'Completed')} />
+  const { locale } = useAppLocale()
+  const { activity: activityCopy } = getResearchContextRailCopy(locale)
+  if (interrupted) return <WarningCircleIcon className="research-context-rail__status research-context-rail__status--interrupted" size={16} aria-label={activityCopy.status.interrupted} />
+  if (status === 'running') return <CircleNotchIcon className="research-context-rail__status research-context-rail__status--running" size={16} aria-label={activityCopy.status.inProgress} />
+  if (status === 'failed') return <span className="research-context-rail__status research-context-rail__status--failed" aria-label={activityCopy.status.failed}>!</span>
+  return <CheckCircleIcon className="research-context-rail__status research-context-rail__status--done" size={16} aria-label={activityCopy.status.completedAria} />
 }
 
 function ActivityPanel({ activities, onSelect }: { activities: readonly ResearchActivity[]; onSelect?: (activity: ResearchActivity) => void }) {
-  const { text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const { activity: activityCopy } = getResearchContextRailCopy(locale)
   if (!activities.length) {
-    return <div className="research-context-rail__empty"><MagnifyingGlassIcon size={20} /><strong>{text('还没有活动', 'No activity yet')}</strong><p>{text('当 Agent 需要检索或整理证据时，过程会显示在这里。', 'When the Agent retrieves or organizes evidence, the process will appear here.')}</p></div>
+    return <div className="research-context-rail__empty"><MagnifyingGlassIcon size={20} /><strong>{activityCopy.empty.title}</strong><p>{activityCopy.empty.body}</p></div>
   }
   return (
     <div className="research-context-rail__activity-list">
@@ -137,7 +141,7 @@ function ActivityPanel({ activities, onSelect }: { activities: readonly Research
           <button type="button" className="research-context-rail__activity-button" onClick={() => onSelect?.(activity)} aria-label={activity.label}>
             <ActivityStatus status={activity.status} interrupted={activity.interrupted} />
             <span className="research-context-rail__activity-copy"><strong>{activity.label}</strong><small>{activity.detail ? summarizeToolDetail(activity.detail).preview : toolLabel(activity.tool)}</small></span>
-            <span className="research-context-rail__activity-state">{activity.interrupted ? text('已中断', 'Interrupted') : activity.status === 'running' ? text('进行中', 'In progress') : activity.status === 'failed' ? text('失败', 'Failed') : text('完成', 'Completed')}</span>
+            <span className="research-context-rail__activity-state">{activity.interrupted ? activityCopy.status.interrupted : activity.status === 'running' ? activityCopy.status.inProgress : activity.status === 'failed' ? activityCopy.status.failed : activityCopy.status.completedLabel}</span>
           </button>
           {activity.detail ? <ToolDetailDisclosure detail={activity.detail} showPreview={false} /> : null}
           {activity.input ? <p className="research-context-rail__activity-input">{payloadLabel(activity.input)}</p> : null}
@@ -153,8 +157,9 @@ function ActivityPanel({ activities, onSelect }: { activities: readonly Research
 }
 
 function SourcesPanel({ citations, selectedCitationId, onSelect, numberOf }: { citations: readonly ResearchCitation[]; selectedCitationId?: string | null; onSelect?: (citation: ResearchCitation) => void; numberOf?: (citation: ResearchCitation) => number }) {
-  const { text } = useAppLocale()
-  if (!citations.length) return <div className="research-context-rail__empty"><FileTextIcon size={20} /><strong>{text('回答完成后，来源会出现在这里', 'Sources will appear here when the answer is complete')}</strong><p>{text('当本次回答绑定知识库来源时，来源会和回答保持对应。', 'Knowledge sources stay linked to the answer that used them.')}</p></div>
+  const { locale } = useAppLocale()
+  const { sources } = getResearchContextRailCopy(locale)
+  if (!citations.length) return <div className="research-context-rail__empty"><FileTextIcon size={20} /><strong>{sources.empty.title}</strong><p>{sources.empty.body}</p></div>
   return <div className="research-context-rail__source-list">{citations.map((citation) => <button type="button" className="research-context-rail__source" data-citation-id={citation.id} data-dimension={citation.dimension ?? undefined} aria-current={citation.id === selectedCitationId ? 'true' : undefined} key={citation.id} onClick={() => onSelect?.(citation)}><span className="research-context-rail__source-index">{numberOf ? numberOf(citation) : citations.indexOf(citation) + 1}</span><span><strong>{citation.title}</strong>{citation.subtitle ? <small>{citation.subtitle}</small> : null}{citation.excerpt ? <em>{citation.excerpt}</em> : null}</span></button>)}</div>
 }
 
@@ -195,13 +200,6 @@ function RailSection({ title, count, index, meta, emptyHint, children }: RailSec
   )
 }
 
-function elapsedLabel(seconds: number, locale: 'zh-CN' | 'en-US') {
-  if (seconds < 60) return locale === 'en-US' ? `${seconds}s` : `用时 ${seconds} 秒`
-  const minutes = Math.floor(seconds / 60)
-  const rest = seconds % 60
-  return locale === 'en-US' ? `${minutes}m ${rest}s` : `用时 ${minutes} 分 ${rest} 秒`
-}
-
 function SectionsRail({
   tab,
   activities,
@@ -225,64 +223,65 @@ function SectionsRail({
   onActivitySelect?: (activity: ResearchActivity) => void
   onCitationSelect?: (citation: ResearchCitation) => void
 }) {
-  const { locale, text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const { basis, panel, sections } = getResearchContextRailCopy(locale)
   const knowledge = citations.filter((citation) => (citation.group ?? 'knowledge') === 'knowledge')
   const web = citations.filter((citation) => citation.group === 'web')
   const materials = citations.filter((citation) => citation.group === 'material')
   const numberOf = (citation: ResearchCitation) => citations.findIndex((item) => item.id === citation.id) + 1
   const running = activities.some((activity) => activity.status === 'running' && !activity.interrupted)
   const workflowMeta = elapsedSeconds && elapsedSeconds > 0
-    ? elapsedLabel(elapsedSeconds, locale)
-    : running ? text('进行中', 'Running') : null
+    ? formatResearchContextElapsed(elapsedSeconds, locale)
+    : running ? sections.workflow.running : null
   const showBasis = tab === 'basis'
   return (
-    <aside className="research-context-rail research-context-rail--sections" aria-label={text('研究面板', 'Research panel')}>
+    <aside className="research-context-rail research-context-rail--sections" aria-label={panel.title}>
       <header className="research-context-rail__header">
         {showBasis ? (
           <button className="research-context-rail__back" type="button" onClick={onBack}>
-            <ArrowLeftIcon size={15} aria-hidden="true" /><strong>{text('依据', 'Basis')}</strong>
+            <ArrowLeftIcon size={15} aria-hidden="true" /><strong>{panel.basis}</strong>
           </button>
-        ) : <strong>{text('研究面板', 'Research panel')}</strong>}
-        <button className="research-context-rail__close" type="button" aria-label={text('返回对话', 'Back to conversation')} onClick={onClose}>
+        ) : <strong>{panel.title}</strong>}
+        <button className="research-context-rail__close" type="button" aria-label={panel.back} onClick={onClose}>
           <XIcon size={18} aria-hidden="true" />
         </button>
       </header>
       <div className="research-context-rail__body">
         {showBasis ? (
-          <section className="research-context-rail__panel" role="region" aria-label={text('依据', 'Basis')} tabIndex={0}>
+          <section className="research-context-rail__panel" role="region" aria-label={panel.basis} tabIndex={0}>
             <div className="research-context-rail__basis">
-              {basisContent ?? <div className="research-context-rail__empty"><FileTextIcon size={20} /><strong>{text('选择一条来源', 'Select a source')}</strong><p>{text('选择一条来源后，这里会显示它的依据。', 'Select a source to inspect its basis here.')}</p></div>}
+              {basisContent ?? <div className="research-context-rail__empty"><FileTextIcon size={20} /><strong>{basis.empty.title}</strong><p>{basis.empty.body}</p></div>}
             </div>
           </section>
         ) : (
-          <section className="research-context-rail__sections" role="region" aria-label={text('研究面板', 'Research panel')} tabIndex={0}>
+          <section className="research-context-rail__sections" role="region" aria-label={panel.title} tabIndex={0}>
             <RailSection
-              title={text('知识库', 'Knowledge base')}
+              title={sections.knowledge.title}
               count={knowledge.length}
               index={0}
-              emptyHint={text('这次回答还没有引用知识库条目。', 'No knowledge entries cited yet.')}
+              emptyHint={sections.knowledge.empty}
             >
               <SourcesPanel citations={knowledge} selectedCitationId={selectedCitationId} onSelect={onCitationSelect} numberOf={numberOf} />
             </RailSection>
             <RailSection
-              title={text('网页', 'Web pages')}
+              title={sections.web.title}
               count={web.length}
               index={1}
-              emptyHint={text('这次回答还没有读取网页。', 'No web pages read yet.')}
+              emptyHint={sections.web.empty}
             >
               <SourcesPanel citations={web} selectedCitationId={selectedCitationId} onSelect={onCitationSelect} numberOf={numberOf} />
             </RailSection>
             {(
-              <RailSection title={text('用户文件', 'Your files')} count={materials.length} index={2} emptyHint={text('这次回答还没有引用你选择的文件。', 'This answer has not cited your selected files yet.')}>
+              <RailSection title={sections.materials.title} count={materials.length} index={2} emptyHint={sections.materials.empty}>
                 <SourcesPanel citations={materials} selectedCitationId={selectedCitationId} onSelect={onCitationSelect} numberOf={numberOf} />
               </RailSection>
             )}
             <RailSection
-              title={text('工作流程', 'Workflow')}
+              title={sections.workflow.title}
               count={activities.length}
               index={3}
               meta={workflowMeta}
-              emptyHint={text('Agent 开始检索后，这里按步骤记录它做了什么。', 'Steps appear here once the Agent starts retrieving.')}
+              emptyHint={sections.workflow.empty}
             >
               <ActivityPanel activities={activities} onSelect={onActivitySelect} />
             </RailSection>
@@ -306,7 +305,8 @@ export function ResearchContextRail({
   onActivitySelect,
   onCitationSelect,
 }: ResearchContextRailProps) {
-  const { text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const { basis, tabs } = getResearchContextRailCopy(locale)
   const tab = controlledTab ?? 'agent'
   if (variant === 'sections') {
     return (
@@ -325,14 +325,14 @@ export function ResearchContextRail({
     )
   }
   return (
-    <aside className="research-context-rail" aria-label={text('研究上下文栏', 'Research context panel')}>
-      <header className="research-context-rail__header"><div><strong>{tabLabels[tab]}</strong></div><button type="button" aria-label={text('关闭上下文栏', 'Close context panel')} onClick={onClose}><XIcon size={17} /></button></header>
+    <aside className="research-context-rail" aria-label={tabs.region}>
+      <header className="research-context-rail__header"><div><strong>{tabLabels[tab]}</strong></div><button type="button" aria-label={tabs.close} onClick={onClose}><XIcon size={17} /></button></header>
       <div className="research-context-rail__body">
         <section className="research-context-rail__panel" role="region" aria-label={tabLabels[tab]} tabIndex={0}>
-          {tab === 'agent' ? <div className="research-context-rail__agent-note"><span className="research-context-rail__agent-mark">Q</span><strong>{text('群学 Agent', 'Qunxue Agent')}</strong><p>{text('自然语言是入口。需要证据时，我会把本次会话的检索过程和来源放在这里。', 'Natural language is the starting point. When evidence is needed, retrieval activity and sources for this conversation appear here.')}</p></div> : null}
+          {tab === 'agent' ? <div className="research-context-rail__agent-note"><span className="research-context-rail__agent-mark">Q</span><strong>{tabs.agentLabel}</strong><p>{tabs.agentText}</p></div> : null}
           {tab === 'activity' ? <ActivityPanel activities={activities} onSelect={onActivitySelect} /> : null}
           {tab === 'sources' ? <SourcesPanel citations={citations} selectedCitationId={selectedCitationId} onSelect={onCitationSelect} /> : null}
-          {tab === 'basis' ? <div className="research-context-rail__basis">{basisContent ?? <div className="research-context-rail__empty"><FileTextIcon size={20} /><strong>{text('选择一条来源', 'Select a source')}</strong><p>{text('选择一条来源后，这里会显示它的依据。', 'Select a source to inspect its basis here.')}</p></div>}</div> : null}
+          {tab === 'basis' ? <div className="research-context-rail__basis">{basisContent ?? <div className="research-context-rail__empty"><FileTextIcon size={20} /><strong>{basis.empty.title}</strong><p>{basis.empty.body}</p></div>}</div> : null}
         </section>
       </div>
     </aside>
