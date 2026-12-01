@@ -6,7 +6,7 @@ from dataclasses import replace
 from hashlib import sha256
 from uuid import uuid4
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 from pydantic import BaseModel, Field, ValidationError
 from pydantic_ai import Agent, UnexpectedModelBehavior
 from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
@@ -145,7 +145,8 @@ class CourseKnowledgeGenerator:
         if endpoint.extra_headers:
             settings["extra_headers"] = dict(endpoint.extra_headers)
         async with AsyncOpenAI(
-            base_url=endpoint.base_url, api_key=endpoint.api_key, max_retries=0, timeout=timeout
+            base_url=endpoint.base_url, api_key=endpoint.api_key, max_retries=0, timeout=timeout,
+            http_client=DefaultAsyncHttpxClient(follow_redirects=False),
         ) as client:
             agent = Agent(
                 MeteredOpenAIChatModel(

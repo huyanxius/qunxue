@@ -6,7 +6,6 @@ from functools import partial
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from openai import AsyncOpenAI
 from sqlalchemy import text
 from test_agent_memory import project, register, save, seed_learning_source
 from test_memory_overview import overview
@@ -153,10 +152,9 @@ def test_bootstrap_operator_funded_capabilities(assembled_model_app, monkeypatch
             },
         )
 
-    def model_client(*, transport, **kwargs):
-        return AsyncOpenAI(
-            **kwargs, http_client=httpx.AsyncClient(transport=transport, trust_env=False)
-        )
+    def model_http_client(*, transport, **kwargs):
+        assert kwargs["follow_redirects"] is False
+        return httpx.AsyncClient(transport=transport, trust_env=False, **kwargs)
 
     for module, phase in (
         (memory_overview, "memory_overview"),
@@ -166,8 +164,8 @@ def test_bootstrap_operator_funded_capabilities(assembled_model_app, monkeypatch
         transport = httpx.MockTransport(partial(respond, phase=phase))
         monkeypatch.setattr(
             module,
-            "AsyncOpenAI",
-            partial(model_client, transport=transport),
+            "DefaultAsyncHttpxClient",
+            partial(model_http_client, transport=transport),
         )
 
     result = overview(client, task_id)
