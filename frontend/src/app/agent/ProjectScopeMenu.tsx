@@ -2,6 +2,7 @@ import { CaretDownIcon, CheckIcon, FolderIcon, ChatCircleIcon } from '@phosphor-
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useAppLocale } from '../../i18n/appLocale'
 import type { ResearchProject } from '../../modules/research-projects'
+import { agentProjectShellCopy } from './projectShellCopy'
 
 export function ProjectScopeMenu({ projects, taskId, disabled, onChange }: {
   projects: ResearchProject[]
@@ -9,7 +10,8 @@ export function ProjectScopeMenu({ projects, taskId, disabled, onChange }: {
   disabled: boolean
   onChange: (taskId: string) => void
 }) {
-  const { text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const copy = agentProjectShellCopy(locale).scope
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [offset, setOffset] = useState(0)
@@ -17,8 +19,8 @@ export function ProjectScopeMenu({ projects, taskId, disabled, onChange }: {
   const menuRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const title = projects.find((project) => project.task_id === taskId)?.project_title
-    ?? (taskId ? text('当前项目', 'Current project') : text('独立对话', 'Independent conversation'))
-  const options = [{ id: '', title: text('独立对话', 'Independent conversation') },
+    ?? (taskId ? copy.current : copy.independent)
+  const options = [{ id: '', title: copy.independent },
     ...projects.filter((project) => project.status !== 'archived' || project.task_id === taskId)
       .map((project) => ({ id: project.task_id, title: project.project_title }))]
   if (taskId && !options.some((option) => option.id === taskId)) options.push({ id: taskId, title })
@@ -51,21 +53,21 @@ export function ProjectScopeMenu({ projects, taskId, disabled, onChange }: {
     items[(current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
   }}>
     <button ref={triggerRef} type="button" className="research-agent-composer__mode-button research-agent-composer__project-button"
-      aria-label={text('对话所属项目', 'Conversation project')} title={title} aria-haspopup="dialog" aria-expanded={open}
+      aria-label={copy.conversationProject} title={title} aria-haspopup="dialog" aria-expanded={open}
       disabled={disabled} onClick={() => { setQuery(''); setOpen((current) => !current) }}>
       {taskId ? <FolderIcon size={15} /> : <ChatCircleIcon size={15} />}<span>{title}</span><CaretDownIcon size={11} />
     </button>
-    {open && !disabled ? <div ref={menuRef} role="dialog" aria-label={text('切换项目', 'Switch project')}
+    {open && !disabled ? <div ref={menuRef} role="dialog" aria-label={copy.switchProject}
       className="research-agent-composer__material-menu research-agent-composer__project-menu" style={{ left: offset }}>
-      <input type="search" aria-label={text('搜索项目', 'Search projects')} placeholder={text('搜索项目', 'Search projects')}
+      <input type="search" aria-label={copy.search} placeholder={copy.search}
         value={query} onChange={(event) => setQuery(event.target.value)} />
-      <div role="menu" aria-label={text('选择项目', 'Choose project')} className="research-agent-composer__project-options">
+      <div role="menu" aria-label={copy.chooseProject} className="research-agent-composer__project-options">
       {filteredOptions.map((option) => <button key={option.id} type="button" role="menuitemradio" aria-checked={option.id === (taskId ?? '')}
         onClick={() => { setOpen(false); if (option.id !== (taskId ?? '')) onChange(option.id); else triggerRef.current?.focus() }}>
         {option.id ? <FolderIcon size={16} /> : <ChatCircleIcon size={16} />}<span>{option.title}</span>
         {option.id === (taskId ?? '') ? <CheckIcon size={14} /> : null}
       </button>)}
-      {!filteredOptions.length ? <p>{text('没有匹配的项目', 'No matching projects')}</p> : null}
+      {!filteredOptions.length ? <p>{copy.noMatches}</p> : null}
       </div>
     </div> : null}
   </div>

@@ -6,6 +6,7 @@ import type { AgentConversationSummary } from '../../modules/research-agent'
 import { useAppLocale } from '../../i18n/appLocale'
 import './project-conversation-list.css'
 import { ProjectActionsMenu } from './ProjectActionsMenu'
+import { agentProjectShellCopy } from './projectShellCopy'
 
 export function ProjectConversationList({ projects, conversations, activeTaskId, onStart, onStartIndependent, onDeleteProject, renderConversation }: {
   projects: { task_id: string; project_title: string; status: string }[]
@@ -16,7 +17,8 @@ export function ProjectConversationList({ projects, conversations, activeTaskId,
   onDeleteProject?: (taskId: string) => Promise<void>
   renderConversation: (conversation: AgentConversationSummary) => ReactNode
 }) {
-  const { text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const copy = agentProjectShellCopy(locale).list
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(activeTaskId ? [activeTaskId] : []))
   useEffect(() => {
     if (activeTaskId) setExpanded((current) => new Set([...current, activeTaskId]))
@@ -38,27 +40,27 @@ export function ProjectConversationList({ projects, conversations, activeTaskId,
             <span>{project.project_title}</span>
           </button>
           {onDeleteProject ? <ProjectActionsMenu taskId={project.task_id} title={project.project_title} onDelete={onDeleteProject} /> : null}
-          {project.status !== 'archived' ? <button type="button" className="project-conversation-list__new" aria-label={text(`在${project.project_title}中新建对话`, `New conversation in ${project.project_title}`)} title={text('新建对话', 'New conversation')} onClick={() => onStart(project.task_id)}><PlusIcon size={15} /></button> : null}
+          {project.status !== 'archived' ? <button type="button" className="project-conversation-list__new" aria-label={copy.newInProject(project.project_title)} title={copy.newConversation} onClick={() => onStart(project.task_id)}><PlusIcon size={15} /></button> : null}
         </div>
         {open ? <div className="project-conversation-list__children">
           <div className="project-conversation-list__resources">
-            <Link to={`/research/${project.task_id}/workspace/materials`}>{text('项目材料', 'Materials')}</Link>
-            <Link to={`/research/${project.task_id}/workspace/map`}>{text('研究上下文', 'Research context')}</Link>
+            <Link to={`/research/${project.task_id}/workspace/materials`}>{copy.materials}</Link>
+            <Link to={`/research/${project.task_id}/workspace/map`}>{copy.researchContext}</Link>
           </div>
           {items.map(renderConversation)}
-          {!items.length ? <p>{text('还没有对话', 'No conversations yet')}</p> : null}
+          {!items.length ? <p>{copy.noConversations}</p> : null}
         </div> : null}
       </section>
     })}
-    <section role="group" aria-label={text('独立对话', 'Independent conversations')}>
-      <div className="project-conversation-list__independent-heading"><h3>{text('独立对话', 'Independent conversations')}</h3>
-        {onStartIndependent ? <button type="button" className="agent-conversation-history__new" aria-label={text('开始新对话', 'Start a new conversation')} title={text('开始新对话', 'Start a new conversation')} onClick={onStartIndependent}><PlusIcon size={15} /></button> : null}
+    <section role="group" aria-label={copy.independentConversations}>
+      <div className="project-conversation-list__independent-heading"><h3>{copy.independentConversations}</h3>
+        {onStartIndependent ? <button type="button" className="agent-conversation-history__new" aria-label={copy.startNewConversation} title={copy.startNewConversation} onClick={onStartIndependent}><PlusIcon size={15} /></button> : null}
       </div>
       {groups.unassigned.map(renderConversation)}
-      {!groups.unassigned.length ? <p>{text('未归属项目的对话会显示在这里', 'Conversations without a project appear here')}</p> : null}
+      {!groups.unassigned.length ? <p>{copy.unassignedConversations}</p> : null}
     </section>
-    {groups.unavailable.length ? <section role="group" aria-label={text('项目暂不可用', 'Project unavailable')}>
-      <h3>{text('项目暂不可用', 'Project unavailable')}</h3>
+    {groups.unavailable.length ? <section role="group" aria-label={copy.projectUnavailable}>
+      <h3>{copy.projectUnavailable}</h3>
       {groups.unavailable.map(renderConversation)}
     </section> : null}
   </div>
