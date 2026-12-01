@@ -9,6 +9,8 @@ _PRIVATE_ROOTS = (
     "/api/research-documents", "/api/research-document-proposals",
     "/api/shared-knowledge-bases", "/api/shared-knowledge-base-subscriptions",
     "/api/course-profile",
+    "/api/material-intake-runs", "/api/match-runs", "/api/decision-sets", "/api/theory-plans",
+    "/api/method-plans", "/api/frameworks", "/api/teaching-activities", "/api/roadshow",
 )
 
 
