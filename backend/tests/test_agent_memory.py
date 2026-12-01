@@ -301,11 +301,12 @@ def test_agent_memory_binding_requires_explicit_request_and_limits_searches(plai
     )
     assert tools.search("中文")["items"]
     assert tools.search("中文")["error"] == "memory_read_budget_exhausted"
+    conversation_id, _ = seed_learning_source(client, str(user_id))
     explicit = AgentMemoryTools(
         client.app.state.memory_service_scope,
         user_id=user_id,
         task_id=None,
-        conversation_id=uuid4(),
+        conversation_id=conversation_id,
         prompt="记住：先给结论",
         run_id=uuid4(),
     )
