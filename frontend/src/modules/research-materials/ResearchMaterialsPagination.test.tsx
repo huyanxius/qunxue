@@ -1,8 +1,32 @@
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
+import { act, cleanup, fireEvent, render as testingRender, renderHook as testingRenderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { PrivateQuerySessionContext } from '../../query/privateQueryKey'
+import { useResearchMaterialWindowKey } from './researchMaterialWindowQuery'
 import { ResearchMaterialsPanel } from './ResearchMaterialsPanel'
 import { useResearchMaterialWindow } from './useResearchMaterialWindow'
+
+const fixtureSession = { user: { userId: 'material-owner' }, sessionId: 'material-session' }
+
+function fixture() {
+  const client = new QueryClient()
+  return ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>
+    <PrivateQuerySessionContext.Provider value={fixtureSession}>{children}</PrivateQuerySessionContext.Provider>
+  </QueryClientProvider>
+}
+
+function render(ui: ReactNode) {
+  return testingRender(ui, { wrapper: fixture() })
+}
+
+function renderWindow() {
+  return testingRenderHook(() => {
+    const key = useResearchMaterialWindowKey('t1', 'workspace', true)
+    return useResearchMaterialWindow('t1', true, key!)
+  }, { wrapper: fixture() })
+}
 
 const headCursor = 'v1.synthetic_cursor'
 const header = 'X-Qunxue-Materials-Cursor'
@@ -119,6 +143,7 @@ describe('opt-in research material workbench window', () => {
     // terminal status of both loaded rows still never revisits or overwrites the page.
     await act(() => vi.advanceTimersByTimeAsync(750))
     expect(observations).toContain('m-tail')
+    await act(() => vi.advanceTimersByTimeAsync(1))
     expect(screen.getByRole('button', { name: '查看材料：更早的材料.txt' })).toHaveTextContent('已就绪')
     expect(screen.getByRole('button', { name: '查看材料：较新的材料.txt' })).toHaveTextContent('已就绪')
     await act(() => vi.advanceTimersByTimeAsync(2250))
@@ -144,6 +169,7 @@ describe('opt-in research material workbench window', () => {
     await act(async () => { loadMore() })
     expect(signal?.aborted).toBe(false)
     await act(async () => { observation.resolve(json({ material_id: 'm-head', ingestion_status: 'ready' })) })
+    await act(() => vi.advanceTimersByTimeAsync(1))
     expect(screen.getByRole('button', { name: '查看材料：较新的材料.txt' })).toHaveTextContent('已就绪')
     expect(screen.getByRole('button', { name: '查看材料：更早的材料.txt' })).toBeVisible()
   })
@@ -161,7 +187,7 @@ describe('opt-in research material workbench window', () => {
         : after === nextCursor ? page('t1', [], 'end')
         : cursors.length === 1 ? page('t1', [old], headCursor) : refresh.promise
     })
-    const { result } = renderHook(() => useResearchMaterialWindow('t1', true))
+    const { result } = renderWindow()
     await waitFor(() => expect(result.current.cursor.kind).toBe('next'))
     await act(async () => { void result.current.refreshHead(); void result.current.loadMore() })
     await act(async () => { page2.resolve(page('t1', [tail], nextCursor)) })
@@ -229,7 +255,7 @@ describe('opt-in research material workbench window', () => {
       signal = request.signal
       return lateHead.promise
     })
-    const { result } = renderHook(() => useResearchMaterialWindow('t1', true))
+    const { result } = renderWindow()
     await waitFor(() => expect(result.current.cursor.kind).toBe('next'))
     await act(async () => { void result.current.refreshHead() })
     expect(signal?.aborted).toBe(false)

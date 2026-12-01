@@ -13,16 +13,19 @@ import {
   uploadResearchMaterial as uploadResearchMaterialRequest,
   type ListResearchMaterialsErrors,
   type ListResearchMaterialsResponses,
+  type ResearchMaterialListResponse,
 } from '../../api/generated'
 import {
   normalizeResearchMaterial,
   normalizeResearchMaterialList,
+  normalizeResearchMaterialRows,
   normalizeResearchMaterialSegment,
   normalizeResearchMaterialSearchResult,
   type ResearchMaterial,
   type ResearchMaterialKind,
   type ResearchMaterialIngestionStatus,
   type ResearchMaterialList,
+  type ResearchMaterialRow,
   type ResearchMaterialSegment,
   type ResearchMaterialSearchResult,
 } from './researchMaterialsModel'
@@ -104,16 +107,27 @@ function idempotencyKey() {
     ?? `research-material:${Date.now()}:${Math.random().toString(36).slice(2)}`
 }
 
-export async function listResearchMaterials(
-  taskId: string,
-  signal?: AbortSignal,
-): Promise<ResearchMaterialList> {
+async function readLegacyMaterialList(taskId: string, signal?: AbortSignal): Promise<ResearchMaterialListResponse> {
   const result = await listResearchMaterialsRequest({
     client: apiClient,
     path: { task_id: taskId },
     signal,
   })
-  return normalizeResearchMaterialList(requireData(result, '研究材料暂时无法加载。'), taskId)
+  return requireData(result, '研究材料暂时无法加载。')
+}
+
+export async function listResearchMaterials(
+  taskId: string,
+  signal?: AbortSignal,
+): Promise<ResearchMaterialList> {
+  return normalizeResearchMaterialList(await readLegacyMaterialList(taskId, signal), taskId)
+}
+
+type MaterialRowList = { taskId: string; items: ResearchMaterialRow[] }
+
+/** Same generated legacy operation, projected before it can enter the workbench's Query cache. */
+export async function listResearchMaterialRows(taskId: string, signal: AbortSignal): Promise<MaterialRowList> {
+  return normalizeResearchMaterialRows(await readLegacyMaterialList(taskId, signal), taskId)
 }
 
 export type ResearchMaterialPageCursor =
@@ -125,7 +139,7 @@ export async function listResearchMaterialPage(
   taskId: string,
   cursor: string | null,
   signal: AbortSignal,
-): Promise<ResearchMaterialList & { readonly cursor: ResearchMaterialPageCursor }> {
+): Promise<MaterialRowList & { readonly cursor: ResearchMaterialPageCursor }> {
   // The opt-in query has no generated query fields: the route preserves old
   // unknown-parameter behavior. Reuse its generated response and shared client.
   const result = await apiClient.get<ListResearchMaterialsResponses, ListResearchMaterialsErrors>({
@@ -134,7 +148,8 @@ export async function listResearchMaterialPage(
     query: { pagination: 'keyset-v1', cursor: cursor ?? undefined },
     signal,
   })
-  const page = normalizeResearchMaterialList(requireData(result, '研究材料暂时无法加载。'), taskId)
+  const body: ResearchMaterialListResponse = requireData(result, '研究材料暂时无法加载。')
+  const page = normalizeResearchMaterialRows(body, taskId)
   if (page.taskId !== taskId || page.items.some((item) => item.taskId !== taskId)) {
     throw new ResearchMaterialsApiError('研究材料不属于当前研究。', statusOf(result))
   }

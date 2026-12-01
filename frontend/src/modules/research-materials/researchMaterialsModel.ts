@@ -69,6 +69,13 @@ export type ResearchMaterial = {
   segments?: ResearchMaterialSegment[]
 }
 
+/** The private workbench window carries metadata, never current/historical source text. */
+export type ResearchMaterialRow = Omit<ResearchMaterial, 'segments'> & { readonly segments?: never }
+
+export function toResearchMaterialRow({ segments: _segments, ...row }: ResearchMaterial): ResearchMaterialRow {
+  return row
+}
+
 export type ResearchMaterialList = {
   taskId: string
   items: ResearchMaterial[]
@@ -191,13 +198,10 @@ export function normalizeResearchMaterialSegment(
   return normalizeSegment(raw, materialId, 0)
 }
 
-export function normalizeResearchMaterial(value: unknown): ResearchMaterial {
+function normalizeResearchMaterialRow(value: unknown): ResearchMaterialRow {
   const raw = record(value)
   const materialId = stringValue(raw.material_id ?? raw.materialId)
   const status = normalizeStatus(raw.status)
-  const segments = Array.isArray(raw.segments)
-    ? raw.segments.map((item, index) => normalizeSegment(item, materialId, index))
-    : undefined
   return {
     materialId,
     taskId: stringValue(raw.task_id ?? raw.taskId),
@@ -207,28 +211,41 @@ export function normalizeResearchMaterial(value: unknown): ResearchMaterial {
     status,
     version: numberValue(raw.version, 1),
     parseVersion: nullableNumber(raw.parse_version ?? raw.parseVersion),
-    segmentCount: numberValue(raw.segment_count ?? raw.segmentCount, segments?.length ?? 0),
+    segmentCount: numberValue(raw.segment_count ?? raw.segmentCount, Array.isArray(raw.segments) ? raw.segments.length : 0),
     updatedAt: stringValue(raw.updated_at ?? raw.updatedAt),
     errorCode: nullableString(raw.error_code ?? raw.errorCode),
     ingestionJobId: nullableString(raw.ingestion_job_id ?? raw.ingestionJobId),
     ingestionStatus: normalizeIngestionStatus(raw.ingestion_status ?? raw.ingestionStatus, status),
     unavailableReason: nullableString(raw.unavailable_reason ?? raw.unavailableReason),
     materialKind: normalizeKind(raw.material_kind ?? raw.materialKind),
-    segments,
   }
 }
 
-export function normalizeResearchMaterialList(value: unknown, fallbackTaskId: string): ResearchMaterialList {
+export function normalizeResearchMaterial(value: unknown): ResearchMaterial {
+  const raw = record(value)
+  const row = normalizeResearchMaterialRow(raw)
+  const segments = Array.isArray(raw.segments)
+    ? raw.segments.map((item, index) => normalizeSegment(item, row.materialId, index))
+    : undefined
+  return { ...row, segments }
+}
+
+function normalizeMaterialList<Item>(value: unknown, fallbackTaskId: string, convert: (item: unknown) => Item) {
   const raw = record(value)
   const items = Array.isArray(raw.items)
-    ? raw.items.map(normalizeResearchMaterial)
+    ? raw.items.map(convert)
     : Array.isArray(value)
-      ? value.map(normalizeResearchMaterial)
+      ? value.map(convert)
       : []
-  return {
-    taskId: stringValue(raw.task_id ?? raw.taskId, fallbackTaskId),
-    items,
-  }
+  return { taskId: stringValue(raw.task_id ?? raw.taskId, fallbackTaskId), items }
+}
+
+export function normalizeResearchMaterialList(value: unknown, fallbackTaskId: string): ResearchMaterialList {
+  return normalizeMaterialList(value, fallbackTaskId, normalizeResearchMaterial)
+}
+
+export function normalizeResearchMaterialRows(value: unknown, fallbackTaskId: string) {
+  return normalizeMaterialList(value, fallbackTaskId, normalizeResearchMaterialRow)
 }
 
 export function normalizeResearchMaterialSearchResult(

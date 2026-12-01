@@ -81,6 +81,8 @@ type MaterialLibraryViewProps = {
   readonly materials: readonly ResearchMaterial[]
   readonly loading: boolean
   readonly error: string | null
+  readonly loadFailed: boolean
+  readonly onRetryLoad: () => void
   readonly notice: string | null
   readonly uploading: boolean
   readonly busyMaterialId: string | null
@@ -114,6 +116,8 @@ export function MaterialLibraryView({
   materials,
   loading,
   error,
+  loadFailed,
+  onRetryLoad,
   notice,
   uploading,
   busyMaterialId,
@@ -225,9 +229,10 @@ export function MaterialLibraryView({
       {empty ? (
         <div className="qx-library__empty">
           <FilePlusIcon size={26} aria-hidden="true" />
-          <strong>还没有研究材料</strong>
-          <p>先加入一份论文、访谈转录或田野笔记，Agent 才能在本次研究中引用它。</p>
+          <strong>{loadFailed ? '无法读取材料列表' : '还没有研究材料'}</strong>
+          <p>{loadFailed ? '可以重试读取，已上传材料不会因此丢失。' : '先加入一份论文、访谈转录或田野笔记，Agent 才能在本次研究中引用它。'}</p>
           <div className="qx-library__empty-actions">
+            {loadFailed ? <button type="button" className="qx-button" onClick={onRetryLoad}>重试读取材料</button> : null}
             {kindField}
             {pickButton}
           </div>

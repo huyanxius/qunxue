@@ -35,6 +35,7 @@ import {
   formatMaterialLocator,
   isMediaResearchMaterial,
   isSupportedResearchMaterialFile,
+  toResearchMaterialRow,
   type ResearchMaterial,
   type ResearchMaterialKind,
   type ResearchMaterialSearchHit,
@@ -45,6 +46,7 @@ import {
   type ResearchMaterialSelectionDraft,
 } from './researchMaterialSelection'
 import { useResearchMaterialWindow } from './useResearchMaterialWindow'
+import { useResearchMaterialWindowKey, type ResearchMaterialWindowKey } from './researchMaterialWindowQuery'
 import './research-materials.css'
 
 const READER_PAGE_SIZE = 24
@@ -78,7 +80,15 @@ type ResearchMaterialsPanelProps = {
  * 不一样，工作区那一版还得把半数控件藏掉——那是层级混乱的根，不是样式问题。现在两种呈现
  * 走同一套结构，弹窗只是多包一层模态外壳。
  */
-export function ResearchMaterialsPanel({
+export function ResearchMaterialsPanel(props: ResearchMaterialsPanelProps) {
+  const presentation = props.presentation ?? 'dialog'
+  const keyset = presentation === 'workspace' && props.enableMaterialKeyset === true
+  const queryKey = useResearchMaterialWindowKey(props.taskId, presentation, keyset)
+  if (!queryKey) return null
+  return <ScopedResearchMaterialsPanel key={JSON.stringify(queryKey)} {...props} queryKey={queryKey} />
+}
+
+function ScopedResearchMaterialsPanel({
   taskId,
   agentPanel,
   analysisPanel,
@@ -93,11 +103,16 @@ export function ResearchMaterialsPanel({
   initialSegmentId = null,
   initialParseId = null,
   onWorkspaceLocationChange,
-}: ResearchMaterialsPanelProps) {
+  queryKey,
+}: ResearchMaterialsPanelProps & { queryKey: ResearchMaterialWindowKey }) {
   const keyset = presentation === 'workspace' && enableMaterialKeyset
   const {
-    materials, setMaterials, loading, loadError, cursor, loadingMore, pageError, loadMore, cancelPendingReads, refreshHead,
-  } = useResearchMaterialWindow(taskId, keyset)
+    materials, setMaterials, loading, loadError, cursor, loadingMore, pageError, loadMore, cancelPendingReads, refreshHead, retryInitial,
+    isCurrent, scopeSignal,
+  } = useResearchMaterialWindow(taskId, keyset, queryKey)
+  // Details/selected source never enter the shared Query state. A row refresh
+  // naturally drops its old object identity, so it also drops obsolete detail.
+  const readerDetails = useRef(new WeakMap<ResearchMaterial, ResearchMaterial>())
   const [selectedMaterial, setSelectedMaterial] = useState<ResearchMaterial | null>(null)
   const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(initialSegmentId)
   const [detailLoading, setDetailLoading] = useState(false)
@@ -303,8 +318,20 @@ export function ResearchMaterialsPanel({
     })
   }, [initialMaterialId, initialParseId, keyset, mediaLocation, onWorkspaceLocationChange, selectedMaterial, selectedSegmentId])
 
+  function materialRow(material: ResearchMaterial) {
+    const row = toResearchMaterialRow(material)
+    if (material.segments) readerDetails.current.set(row, material)
+    return row
+  }
+
+  function rememberDetails(material: ResearchMaterial) {
+    setMaterials((current) => current.map((item) => item.materialId === material.materialId
+      ? materialRow({ ...item, ...material })
+      : item))
+  }
+
   async function selectMaterial(target: ResearchMaterial | string, parseId: string | null = null, segmentId: string | null = null) {
-    const material = typeof target === 'string' ? null : target
+    const material = typeof target === 'string' ? null : readerDetails.current.get(target) ?? target
     const materialId = typeof target === 'string' ? target : target.materialId
     const requestGeneration = ++materialDetailGeneration.current
     materialDetailAbortController.current?.abort()
@@ -343,7 +370,7 @@ export function ResearchMaterialsPanel({
       }
       // Historical citation views must not replace the library's current
       // parse metadata with an older snapshot.
-      if (!parseId) setMaterials((current) => current.map((item) => item.materialId === detail.materialId ? { ...item, ...detail } : item))
+      if (!parseId) rememberDetails(detail)
     } catch (cause: unknown) {
       if (
         (cause as { name?: string } | null)?.name !== 'AbortError'
@@ -424,65 +451,77 @@ export function ResearchMaterialsPanel({
     }
     // A list response that started before the upload must not erase the
     // locally inserted material when it eventually resolves.
+    const signal = scopeSignal()
+    if (!signal || !isCurrent()) return
     cancelPendingReads()
     setUploading(true)
     try {
-      const created = await uploadResearchMaterial(taskId, file, kind)
-      setMaterials((current) => [created, ...current.filter((item) => item.materialId !== created.materialId)])
+      const created = await uploadResearchMaterial(taskId, file, kind, signal)
+      if (signal.aborted || !isCurrent()) return
+      cancelPendingReads()
+      setMaterials((current) => [materialRow(created), ...current.filter((item) => item.materialId !== created.materialId)])
       // 上传响应可能只带片段数不带片段本身，补一次详情把可定位片段数补齐，让新加进来的这行
       // 立刻说得出自己有多少可引用位置。补完仍然留在材料库：加材料是库这一层的动作，刚上传
       // 就把人甩进阅读台，多半还在解析中，等于推开一扇空门。
-      await refreshMaterialDetail(created)
-      setUploadNotice('材料已加入，解析完成后即可检索。')
+      await refreshMaterialDetail(created, signal)
+      if (!signal.aborted && isCurrent()) setUploadNotice('材料已加入，解析完成后即可检索。')
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : '研究材料上传失败。')
+      if (!signal.aborted && isCurrent()) setError(cause instanceof Error ? cause.message : '研究材料上传失败。')
     } finally {
-      setUploading(false)
+      if (!signal.aborted && isCurrent()) setUploading(false)
     }
   }
 
-  async function refreshMaterialDetail(material: ResearchMaterial) {
-    if (material.segments) return
+  async function refreshMaterialDetail(material: ResearchMaterial, signal: AbortSignal) {
+    if (material.segments || signal.aborted || !isCurrent()) return
     try {
-      const detail = await getResearchMaterial(taskId, material.materialId)
-      setMaterials((current) => current.map((item) => item.materialId === detail.materialId ? { ...item, ...detail } : item))
+      const detail = await getResearchMaterial(taskId, material.materialId, signal)
+      if (!signal.aborted && isCurrent()) rememberDetails(detail)
     } catch {
       // 列表行退回上传响应里的信息即可，补详情失败不该把刚加进来的材料判成出错。
     }
   }
 
   async function retry(material: ResearchMaterial) {
+    const signal = scopeSignal()
+    if (!signal || !isCurrent()) return
     if (keyset) cancelPendingReads()
     setBusyMaterialId(material.materialId)
     setError(null)
     if (selectionDraft?.materialId === material.materialId) clearSelectionDraft()
     try {
-      const updated = await reparseResearchMaterial(taskId, material.materialId)
-      setMaterials((current) => current.map((item) => item.materialId === updated.materialId ? { ...item, ...updated } : item))
+      const updated = await reparseResearchMaterial(taskId, material.materialId, signal)
+      if (signal.aborted || !isCurrent()) return
+      cancelPendingReads()
+      rememberDetails(updated)
       setSelectedMaterial((current) => current?.materialId === updated.materialId ? { ...current, ...updated } : current)
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : '研究材料重新解析失败。')
+      if (!signal.aborted && isCurrent()) setError(cause instanceof Error ? cause.message : '研究材料重新解析失败。')
     } finally {
-      setBusyMaterialId(null)
+      if (!signal.aborted && isCurrent()) setBusyMaterialId(null)
     }
   }
 
   async function remove(material: ResearchMaterial) {
     if (!globalThis.confirm(`确定删除“${material.filename}”？删除后，Agent 将不能再检索或引用它。`)) return
+    const signal = scopeSignal()
+    if (!signal || !isCurrent()) return
     if (keyset) cancelPendingReads()
     setBusyMaterialId(material.materialId)
     setError(null)
     try {
-      await deleteResearchMaterial(taskId, material.materialId)
+      await deleteResearchMaterial(taskId, material.materialId, signal)
+      if (signal.aborted || !isCurrent()) return
+      cancelPendingReads()
       setMaterials((current) => current.filter((item) => item.materialId !== material.materialId))
       setSelectedMaterial((current) => current?.materialId === material.materialId ? null : current)
       if (selectionDraft?.materialId === material.materialId) clearSelectionDraft()
       onMaterialDeleted?.(material.materialId)
       setUploadNotice('材料已删除，后续检索不会再使用它。')
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : '研究材料删除失败。')
+      if (!signal.aborted && isCurrent()) setError(cause instanceof Error ? cause.message : '研究材料删除失败。')
     } finally {
-      setBusyMaterialId(null)
+      if (!signal.aborted && isCurrent()) setBusyMaterialId(null)
     }
   }
 
@@ -719,6 +758,8 @@ export function ResearchMaterialsPanel({
       materials={materials}
       loading={loading}
       error={error ?? loadError}
+      loadFailed={loadError !== null}
+      onRetryLoad={() => { void retryInitial() }}
       notice={uploadNotice}
       uploading={uploading}
       busyMaterialId={busyMaterialId}

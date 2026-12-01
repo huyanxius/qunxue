@@ -1,3 +1,5 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
 import ReactMarkdown from 'react-markdown'
@@ -8,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentCitation, AgentConversation, AgentResearchMapPatch } from '../../modules/research-agent'
 import type { ResearchCanvasStreamingTurn } from '../../modules/research-workspace'
 import { AppLocaleProvider } from '../../i18n/AppLocaleProvider'
+import { PrivateQuerySessionContext } from '../../query/privateQueryKey'
 import { ResearchAgentConversationPage } from './ResearchAgentConversationPage'
 
 it('preserves structured Markdown and decimal numbers in stage notes', () => {
@@ -36,6 +39,18 @@ afterEach(() => {
   window.sessionStorage.clear()
   window.localStorage.clear()
 })
+
+// These four material-dialog cases mount the Agent alone. Production already
+// supplies the private scope via AccountProvider.
+function renderWithMaterialSession(ui: ReactNode) {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PrivateQuerySessionContext.Provider value={{ user: { userId: 'user-agent' }, sessionId: 'test-material-session' }}>
+        {ui}
+      </PrivateQuerySessionContext.Provider>
+    </QueryClientProvider>,
+  )
+}
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -631,7 +646,7 @@ describe('ResearchAgentConversationPage', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    const embedded = render(
+    const embedded = renderWithMaterialSession(
       <MemoryRouter initialEntries={['/research/task-1/match']}>
         <ResearchAgentConversationPage
           embedded
@@ -802,7 +817,7 @@ describe('ResearchAgentConversationPage', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    render(
+    renderWithMaterialSession(
       <MemoryRouter initialEntries={['/research/task-1/match']}>
         <ResearchAgentConversationPage
           embedded
@@ -987,7 +1002,7 @@ describe('ResearchAgentConversationPage', () => {
     vi.stubGlobal('fetch', fetchMock)
     vi.stubGlobal('confirm', vi.fn(() => true))
 
-    render(
+    renderWithMaterialSession(
       <MemoryRouter initialEntries={['/research/task-1/match']}>
         <ResearchAgentConversationPage
           embedded
@@ -1070,7 +1085,7 @@ describe('ResearchAgentConversationPage', () => {
     vi.stubGlobal('confirm', vi.fn(() => true))
 
     try {
-      render(
+      renderWithMaterialSession(
         <MemoryRouter initialEntries={['/research/task-1/match']}>
           <ResearchAgentConversationPage embedded userId="user-agent" workspace="research" taskId="task-1" />
         </MemoryRouter>,
