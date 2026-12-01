@@ -46,7 +46,8 @@ import {
   buildPrintableDocument,
   createDocumentDiff,
   createDocxExport,
-  formatBibliography,
+  type RenderDocumentBibliography,
+  prepareBibliography,
   registerCustomCslStyle,
   type DocumentTemplateId,
   type ExportCitation,
@@ -137,6 +138,7 @@ export type ResearchDocumentWorkspaceContext = {
 type ResearchDocumentWorkbenchProps = {
   readonly userId?: string | null
   readonly citationMetadataResolver?: CitationMetadataResolver
+  readonly renderPreparedBibliography?: RenderDocumentBibliography
   readonly embedded?: boolean
   readonly workspaceMode?: 'match' | 'framework'
   readonly focusDocument?: boolean
@@ -216,7 +218,8 @@ function RecoverableResearchEditor({ editor, scope }: { editor: ResearchEditor; 
 
 export function ResearchDocumentWorkbench({
   userId = null,
-  citationMetadataResolver = () => null,
+  citationMetadataResolver,
+  renderPreparedBibliography,
   embedded = false,
   workspaceMode,
   focusDocument = false,
@@ -248,6 +251,7 @@ export function ResearchDocumentWorkbench({
   })
   const [exportState, setExportState] = useState<'idle' | 'working'>('idle')
   const [docxExportFailed, setDocxExportFailed] = useState(false)
+  const [bibliographyExportFailed, setBibliographyExportFailed] = useState(false)
   const [activeSectionId, setActiveSectionId] = useState<SectionKey>(mode === 'match' ? M4_SECTIONS[0][0] : M5_SECTIONS[0][0])
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [error, setError] = useState<string | null>(null)
@@ -768,7 +772,7 @@ export function ResearchDocumentWorkbench({
 
   function citationsFromManifest(manifest: ResearchDocumentExportResponse['manifest']) {
     return manifest.citation_audit.map<ExportCitation>((citation) => {
-      const csl = citationMetadataResolver(citation.source_id, citation.source_version)
+      const csl = citationMetadataResolver?.(citation.source_id, citation.source_version) ?? null
       return {
         citationId: citation.citation_id,
         sourceId: citation.source_id,
@@ -784,6 +788,7 @@ export function ResearchDocumentWorkbench({
     if (!document || exportState === 'working') return
     setExportState('working')
     if (kind === 'docx') setDocxExportFailed(false)
+    if (kind === 'docx' || kind === 'pdf') setBibliographyExportFailed(false)
     try {
       const exported = await loadFormalExport()
       if (!exported) return
@@ -800,11 +805,18 @@ export function ResearchDocumentWorkbench({
       }
       const formal = exported.manifest.formal_document
       const citations = citationsFromManifest(exported.manifest)
-      const bibliographyHtml = formatBibliography(citations, {
+      const bibliography = prepareBibliography(citations, {
         styleId: exported.manifest.formatting.csl_style_id,
         locale: exported.manifest.formatting.locale,
         customStyleXml: exported.manifest.formatting.custom_csl ?? undefined,
       })
+      if (bibliography && !renderPreparedBibliography) {
+        setBibliographyExportFailed(true)
+        return
+      }
+      const bibliographyHtml = bibliography && renderPreparedBibliography
+        ? renderPreparedBibliography(bibliography)
+        : ''
       const sections = Array.isArray(formal.sections)
         ? formal.sections.flatMap((section) => {
             if (!section || typeof section !== 'object') return []
@@ -943,6 +955,7 @@ export function ResearchDocumentWorkbench({
               <button className="qx-tool-control" type="button" disabled={!document || exportState === 'working'} onClick={() => void exportFormalDocument('pdf')}>打印或另存 PDF</button>
               <button className="qx-tool-control" type="button" disabled={!document || exportState === 'working'} onClick={() => void exportFormalDocument('audit')}>下载审计 JSON</button>
               {docxExportFailed ? <p role="alert">未能下载 DOCX。请保存修改，刷新页面后重试。</p> : null}
+              {bibliographyExportFailed ? <p role="alert">未能加载引用排版组件。请保存修改，刷新页面后重试。</p> : null}
             </div>
           </details>
           <button className="qx-tool-control" type="button" onClick={() => void confirmDocument()} disabled={!document || document.status === 'confirmed'}>{document?.status === 'confirmed' ? '已确认' : '确认版本'}</button>
