@@ -135,6 +135,7 @@ from qunxue_api.adapters.transcription import (
 from qunxue_api.api.contracts.common import ErrorCode, ErrorDetail, ErrorResponse
 from qunxue_api.api.contracts.material_pagination import MATERIAL_CURSOR_HEADER
 from qunxue_api.api.contracts.teaching import TeachingResult
+from qunxue_api.api.private_cache import PrivateResponseCacheMiddleware
 from qunxue_api.api.request_id import REQUEST_ID_HEADER, RequestIdMiddleware, request_id_for
 from qunxue_api.api.routes.agent import CONVERSATION_CORRELATED_OPERATIONS
 from qunxue_api.api.routes.agent import router as agent_router
@@ -411,6 +412,7 @@ def create_app(
         expose_headers=[REQUEST_ID_HEADER, "Retry-After", MATERIAL_CURSOR_HEADER],
     )
     app.add_middleware(RequestIdMiddleware)
+    app.add_middleware(PrivateResponseCacheMiddleware)
     app.state.settings = resolved_settings
     app.state.require_email_verification = require_email_verification
     app.state.email_provider = (
