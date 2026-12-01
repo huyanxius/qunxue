@@ -5,6 +5,7 @@ from fastapi import APIRouter, File, Form, Header, Query, Request, UploadFile, s
 from fastapi.responses import JSONResponse, Response
 
 from qunxue_api.api.contracts.common import ErrorCode, ErrorDetail, ErrorResponse
+from qunxue_api.api.contracts.material_pagination import MATERIAL_CURSOR_HEADER, parse_material_page
 from qunxue_api.api.contracts.research_materials import (
     ResearchMaterialIngestionResponse,
     ResearchMaterialKindInput,
@@ -228,14 +229,48 @@ async def upload_research_material(
     "",
     operation_id="list_research_materials",
     response_model=ResearchMaterialListResponse,
+    responses={
+        200: {
+            "headers": {
+                MATERIAL_CURSOR_HEADER: {
+                    "description": (
+                        "Next opaque cursor or end; absent outside pagination=keyset-v1. "
+                        "To start, add pagination=keyset-v1 and optionally limit=1–100 "
+                        "(default 100). To continue, keep the mode and pass the returned value "
+                        "as cursor unless it is end; the page size is carried in the cursor. "
+                        "This is a live list, not a snapshot or credential."
+                    ),
+                    "schema": {"type": "string"},
+                },
+            },
+        },
+    },
 )
 def list_research_materials(
     task_id: UUID,
     _task: OwnedResearchTaskDependency,
     current: CurrentSessionDependency,
     application: ResearchMaterialApplicationDependency,
-) -> ResearchMaterialListResponse:
-    summaries = application.list_summaries(user_id=current.user.user_id, task_id=task_id)
+    request: Request,
+    response: Response,
+) -> ResearchMaterialListResponse | JSONResponse:
+    user_id = current.user.user_id
+    try:
+        pagination = parse_material_page(request.query_params, user_id=user_id, task_id=task_id)
+    except ValueError:
+        return _error(
+            422, ErrorCode.VALIDATION_ERROR, "Invalid material pagination. Refresh the list."
+        )
+    if pagination is None:
+        summaries = application.list_summaries(user_id=user_id, task_id=task_id)
+    else:
+        summaries, boundary = application.list_summary_page(
+            user_id=user_id, task_id=task_id, limit=pagination.limit, after=pagination.after
+        )
+        response.headers[MATERIAL_CURSOR_HEADER] = pagination.next_cursor(
+            user_id, task_id, boundary
+        )
+        response.headers["Cache-Control"] = "private, no-store"
     return ResearchMaterialListResponse(
         task_id=task_id,
         items=[

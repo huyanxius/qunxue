@@ -9,6 +9,8 @@ from sqlalchemy import String, and_, column, delete, func, or_, select, update, 
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
+from sqlalchemy.sql import Subquery
+from sqlalchemy.sql.elements import ColumnElement
 
 from qunxue_api.adapters.model.material_access import track_material_access
 from qunxue_api.adapters.sqlite.research_intake_model import MaterialIntakeRunRow, ResearchTaskRow
@@ -30,6 +32,7 @@ from qunxue_api.modules.research_materials import (
     MaterialIngestionJob,
     MaterialIngestionStatus,
     MaterialKind,
+    MaterialListBoundary,
     MaterialListSource,
     MaterialParseVersion,
     MaterialReparseRequest,
@@ -260,17 +263,66 @@ class SqliteResearchMaterialRepository:
     def list_summary_sources(
         self, *, user_id: UUID, task_id: UUID
     ) -> tuple[MaterialListSource, ...]:
+        material = ResearchMaterialRow
         page = (
-            select(ResearchMaterialRow)
-            .where(
-                ResearchMaterialRow.user_id == str(user_id),
-                ResearchMaterialRow.task_id == str(task_id),
-                ResearchMaterialRow.status != MaterialStatus.DELETED.value,
-            )
-            .order_by(ResearchMaterialRow.created_at.desc(), ResearchMaterialRow.material_id.desc())
+            select(material)
+            .where(*self._summary_scope(user_id, task_id))
+            .order_by(material.created_at.desc(), material.material_id.desc())
             .limit(100)
             .subquery()
         )
+        sources, _ = self._read_summary_page(page, has_more=None)
+        return sources
+
+    def list_summary_page(
+        self, *, user_id: UUID, task_id: UUID, limit: int, after: MaterialListBoundary | None
+    ) -> tuple[tuple[MaterialListSource, ...], bool]:
+        if not 1 <= limit <= 100:
+            raise ValueError("page limit must be between 1 and 100")
+        material = ResearchMaterialRow
+        query = select(material.material_id, material.created_at).where(
+            *self._summary_scope(user_id, task_id)
+        )
+        if after is not None:
+            # SQLite's stored values are naive UTC. Preserve microsecond equality.
+            created_at = _utc(after.created_at).replace(tzinfo=None)
+            query = query.where(
+                or_(
+                    material.created_at < created_at,
+                    and_(
+                        material.created_at == created_at,
+                        material.material_id < str(after.material_id),
+                    ),
+                )
+            )
+        keys = (
+            query.order_by(material.created_at.desc(), material.material_id.desc())
+            .limit(limit + 1)
+            .cte("bounded_material_keys")
+        )
+        visible_ids = (
+            select(keys.c.material_id)
+            .order_by(keys.c.created_at.desc(), keys.c.material_id.desc())
+            .limit(limit)
+        )
+        # The probe row is never decoded or joined to a parse, blocks or ingestion.
+        # Project visible rows and the probe flag atomically in one read statement.
+        page = select(material).where(material.material_id.in_(visible_ids)).subquery()
+        has_more = select(func.count()).select_from(keys).scalar_subquery() > limit
+        return self._read_summary_page(page, has_more=has_more)
+
+    @staticmethod
+    def _summary_scope(user_id: UUID, task_id: UUID) -> tuple[ColumnElement[bool], ...]:
+        material = ResearchMaterialRow
+        return (
+            material.user_id == str(user_id),
+            material.task_id == str(task_id),
+            material.status != MaterialStatus.DELETED.value,
+        )
+
+    def _read_summary_page(
+        self, page: Subquery, *, has_more: ColumnElement[bool] | None
+    ) -> tuple[tuple[MaterialListSource, ...], bool]:
         material = aliased(ResearchMaterialRow, page)
         parse = ResearchMaterialParseVersionRow
         job = ResearchMaterialIngestionJobRow
@@ -305,18 +357,26 @@ class SqliteResearchMaterialRepository:
             .outerjoin(job, job.job_id == latest_job_id)
             .order_by(material.created_at.desc(), material.material_id.desc())
         )
+        if has_more is not None:
+            query = query.add_columns(has_more)
         sources = []
-        for material_row, parse_id, version, count, ingestion_row in self._session.execute(query):
+        more = False
+        for material_row, parse_id, version, count, ingestion_row, *probe in self._session.execute(
+            query
+        ):
+            more = bool(probe and probe[0])
             item = self._to_domain(material_row)
             assert item is not None
-            sources.append(MaterialListSource(
-                material=item,
-                parse_id=UUID(parse_id) if parse_id else None,
-                parse_version=version,
-                segment_count=count,
-                ingestion_job=self._to_ingestion(ingestion_row),
-            ))
-        return tuple(sources)
+            sources.append(
+                MaterialListSource(
+                    material=item,
+                    parse_id=UUID(parse_id) if parse_id else None,
+                    parse_version=version,
+                    segment_count=count,
+                    ingestion_job=self._to_ingestion(ingestion_row),
+                )
+            )
+        return tuple(sources), more
 
     def get_original(
         self, material_id: UUID, *, user_id: UUID, task_id: UUID
