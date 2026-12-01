@@ -107,6 +107,12 @@ export function AdminUsersPage({
   const mutationIntents = useRef(new MutationIntentLedger())
   const rowTriggerRef = useRef<HTMLElement | null>(null)
 
+  const handleBoundaryFailure = useCallback((failure: unknown) => {
+    if (!(failure instanceof AccountManagementRequestError)) return
+    if (failure.status === 401) onSessionExpired?.()
+    if (failure.status === 403) onForbidden?.()
+  }, [onForbidden, onSessionExpired])
+
   useEffect(() => {
     let active = true
     setDirectory({ status: 'loading' })
@@ -150,12 +156,6 @@ export function AdminUsersPage({
       active = false
     }
   }, [api, auditReloadToken])
-
-  const handleBoundaryFailure = useCallback((failure: unknown) => {
-    if (!(failure instanceof AccountManagementRequestError)) return
-    if (failure.status === 401) onSessionExpired?.()
-    if (failure.status === 403) onForbidden?.()
-  }, [onForbidden, onSessionExpired])
 
   function actionFailureMessage(failure: unknown) {
     handleBoundaryFailure(failure)
