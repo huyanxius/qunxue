@@ -28,6 +28,7 @@ import { useAppLocale } from '../../i18n/appLocale'
 import { ToolDetailDisclosure } from '../research-workspace/ResearchContextRail'
 import { AiGeneratedNotice } from '../ui/AiGeneratedNotice'
 import { ResearchAgentBot } from './ResearchAgentBot'
+import { getConversationTurnCopy } from './conversationTurnCopy'
 import { formatToolPayload, type ResearchToolStep } from './conversationEventReducer'
 import {
   citationDimension,
@@ -100,14 +101,15 @@ function researchStartHandoffFromSteps(steps: ResearchToolStep[]): ResearchStart
 }
 
 function ResearchStartHandoffCard({ handoff, onContinueResearch, busy }: { handoff: ResearchStartHandoff; onContinueResearch?: () => void; busy?: boolean }) {
-  const { text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const { handoff: handoffCopy } = getConversationTurnCopy(locale)
   return (
-    <section className="deep-research-mock-card research-flow-card" aria-label={text('研究建议', 'Research suggestion')} data-proposal-id={handoff.proposalId}>
+    <section className="deep-research-mock-card research-flow-card" aria-label={handoffCopy.start.region} data-proposal-id={handoff.proposalId}>
       <header className="research-flow-card__heading"><CompassIcon size={22} weight="regular" aria-hidden="true" /><h2>{handoff.phenomenon}</h2></header>
       {handoff.researchIntent ? <div className="deep-research-mock-card__conclusion"><p>{handoff.researchIntent}</p></div> : null}
       <div className="deep-research-mock-card__actions deep-research-mock-card__export-actions">
         <button type="button" className="deep-research-mock-card__continue" disabled={busy} onClick={onContinueResearch}>
-          {busy ? text('正在整理研究起点…', 'Preparing research…') : text('去新建研究', 'Open new research')} <CaretRightIcon size={14} aria-hidden="true" />
+          {busy ? handoffCopy.start.preparing : handoffCopy.start.open} <CaretRightIcon size={14} aria-hidden="true" />
         </button>
       </div>
     </section>
@@ -123,7 +125,8 @@ function KnowledgeHandoffCards({
   conversationId: string
   knowledgeReleaseId: string
 }) {
-  const { text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const { handoff: handoffCopy } = getConversationTurnCopy(locale)
   if (!citation.knowledge_id) return null
   const returnParams = new URLSearchParams({
     conversation_id: conversationId,
@@ -143,23 +146,23 @@ function KnowledgeHandoffCards({
 
   return (
     <div className="research-agent-knowledge-handoffs">
-      <section className="research-agent-handoff research-agent-handoff--compact" aria-label={text('知识库建议', 'Knowledge base suggestion')}>
+      <section className="research-agent-handoff research-agent-handoff--compact" aria-label={handoffCopy.knowledge.region}>
         <span className="research-agent-handoff__mark" aria-hidden="true"><ArticleIcon size={23} weight="duotone" /></span>
         <div className="research-agent-handoff__copy">
-          <small>{text('去知识库阅读', 'Read in the knowledge base')}</small>
+          <small>{handoffCopy.knowledge.caption}</small>
           <strong>{citation.label}</strong>
-          <p>{text('查看完整条目、来源与当前发布版本', 'View the full entry, its sources, and the current release')}</p>
+          <p>{handoffCopy.knowledge.detail}</p>
         </div>
-        <Link className="research-agent-handoff__link" to={entryHref}>{text('打开知识条目', 'Open knowledge entry')} <CaretRightIcon size={14} aria-hidden="true" /></Link>
+        <Link className="research-agent-handoff__link" to={entryHref}>{handoffCopy.knowledge.open} <CaretRightIcon size={14} aria-hidden="true" /></Link>
       </section>
-      <section className="research-agent-handoff research-agent-handoff--compact" aria-label={text('知识图谱建议', 'Knowledge graph suggestion')}>
+      <section className="research-agent-handoff research-agent-handoff--compact" aria-label={handoffCopy.graph.region}>
         <span className="research-agent-handoff__mark" aria-hidden="true"><TreeStructureIcon size={23} weight="duotone" /></span>
         <div className="research-agent-handoff__copy">
-          <small>{text('沿知识关系探索', 'Explore related knowledge')}</small>
+          <small>{handoffCopy.graph.caption}</small>
           <strong>{citation.label}</strong>
-          <p>{text('从这个节点继续查看关联概念与理论', 'Continue from this node to related concepts and theories')}</p>
+          <p>{handoffCopy.graph.detail}</p>
         </div>
-        <Link className="research-agent-handoff__link" to={graphHref}>{text('查看知识节点', 'View knowledge node')} <CaretRightIcon size={14} aria-hidden="true" /></Link>
+        <Link className="research-agent-handoff__link" to={graphHref}>{handoffCopy.graph.open} <CaretRightIcon size={14} aria-hidden="true" /></Link>
       </section>
     </div>
   )
@@ -196,23 +199,24 @@ function ToolLogo({ tool, state }: { tool: string; state?: string }) {
 }
 
 function StreamingRunStatus({ status, steps }: { status: AgentPageStatus; steps: ResearchToolStep[] }) {
-  const { text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const { progress } = getConversationTurnCopy(locale)
   const runningTool = [...steps].reverse().find((step) => step.status === 'running')?.tool
   const phase = runningTool && ['read_knowledge_entry', 'read_sources', 'read_research_document', 'read_research_material_context'].includes(runningTool)
-    ? text('正在阅读研究材料', 'Reading research materials')
+    ? progress.readingMaterials
     : runningTool === 'search_research_materials'
-      ? text('正在检索个人材料', 'Searching personal research materials')
+      ? progress.searchingPersonal
       : runningTool && ['search_knowledge', 'browse_knowledge_directory'].includes(runningTool)
-      ? text('正在检索知识库', 'Searching the knowledge base')
+      ? progress.searchingKnowledge
       : runningTool === 'start_theory_matching'
-        ? text('正在比较理论视角', 'Comparing theoretical perspectives')
+        ? progress.comparingTheory
         : runningTool && ['propose_document_creation', 'propose_document_revision'].includes(runningTool)
-          ? text('正在整理研究框架', 'Preparing the research framework')
+          ? progress.preparingFramework
           : runningTool
-            ? text('正在更新研究进度', 'Updating research progress')
+            ? progress.updating
             : status === 'answering'
-              ? text('正在生成回答', 'Writing the answer')
-              : text('正在理解并整理研究问题', 'Understanding and structuring the research question')
+              ? progress.writing
+              : progress.understanding
   return (
     <div className="new-research__run-status">
       <BrandLoading compact message={phase} />
@@ -221,7 +225,8 @@ function StreamingRunStatus({ status, steps }: { status: AgentPageStatus; steps:
 }
 
 function ToolTraceTimeline({ steps, onOpenActivity }: { steps: ResearchToolStep[]; onOpenActivity: () => void }) {
-  const { locale, text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const { trace } = getConversationTurnCopy(locale)
   const running = steps.some((step) => step.status === 'running')
   const interrupted = steps.some((step) => step.interrupted)
   const failed = steps.some((step) => step.status === 'failed' && !step.interrupted)
@@ -229,15 +234,15 @@ function ToolTraceTimeline({ steps, onOpenActivity }: { steps: ResearchToolStep[
 
   if (!steps.length) return null
   const statusLabel = running
-    ? text('Agent 正在调用工具', 'Agent is using tools')
+    ? trace.running
     : interrupted
-      ? text('工具调用已中断', 'Tool activity was interrupted')
+      ? trace.interrupted
       : failed
-        ? text('工具调用未完成', 'Tool activity did not complete')
-        : text('Agent 已完成工具调用', 'Agent completed its tool activity')
+        ? trace.failed
+        : trace.completed
 
   return (
-    <section className={`new-research__trace${expanded ? ' is-expanded' : ''}${running ? ' is-running' : ''}${failed ? ' is-failed' : ''}${interrupted ? ' is-interrupted' : ''}`} aria-label={text('Agent 工作过程', 'Agent activity')}>
+    <section className={`new-research__trace${expanded ? ' is-expanded' : ''}${running ? ' is-running' : ''}${failed ? ' is-failed' : ''}${interrupted ? ' is-interrupted' : ''}`} aria-label={trace.region}>
       <header className="new-research__trace-header">
         <button
           type="button"
@@ -252,11 +257,11 @@ function ToolTraceTimeline({ steps, onOpenActivity }: { steps: ResearchToolStep[
           </span>
           <span className="research-agent-tool-summary__copy">
             <strong>{statusLabel}</strong>
-            <small>{text(`${steps.length} 个实际步骤 · 按需使用知识库`, `${steps.length} actual steps · knowledge used as needed`)}</small>
+            <small>{trace.stepCount(steps.length)}</small>
           </span>
           <CaretRightIcon className="research-agent-tool-summary__caret" size={15} aria-hidden="true" />
         </button>
-        <button className="research-agent-tool-activity" type="button" onClick={onOpenActivity}>{text('查看活动', 'View activity')}</button>
+        <button className="research-agent-tool-activity" type="button" onClick={onOpenActivity}>{trace.openActivity}</button>
       </header>
       <ol className="new-research__trace-list" hidden={!expanded}>
         {steps.map((step) => (
@@ -264,7 +269,7 @@ function ToolTraceTimeline({ steps, onOpenActivity }: { steps: ResearchToolStep[
             <ToolLogo tool={step.tool} state={step.interrupted ? 'interrupted' : step.status} />
             <div>
               <strong>{localizedToolLabel(step.tool, locale, step.label)}</strong>
-              <small>{step.interrupted ? text('已中断', 'Interrupted') : step.status === 'running' ? text('进行中', 'In progress') : step.status === 'failed' ? text('失败', 'Failed') : text('已完成', 'Completed')}</small>
+              <small>{step.interrupted ? trace.steps.interrupted : step.status === 'running' ? trace.steps.running : step.status === 'failed' ? trace.steps.failed : trace.steps.completed}</small>
               <p className="new-research__trace-purpose">{localizedToolPurpose(step.tool, locale)}</p>
               {step.input ? <p className="new-research__trace-input">{formatToolPayload(step.input)}</p> : null}
               {step.detail ? <ToolDetailDisclosure detail={localizedToolDetail(step.detail, locale)} className="new-research__trace-detail" /> : null}
@@ -280,14 +285,15 @@ function ToolTraceTimeline({ steps, onOpenActivity }: { steps: ResearchToolStep[
 }
 
 function SourcePills({ citations, onSelect }: { citations: AgentCitation[]; onSelect: (citation: AgentCitation) => void }) {
-  const { locale, text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const { evidence } = getConversationTurnCopy(locale)
   if (!citations.length) return null
   return (
-    <div className="new-research__sources" aria-label={text('回答证据', 'Answer evidence')}>
-      <span className="new-research__sources-label">{text('依据', 'Evidence')}</span>
+    <div className="new-research__sources" aria-label={evidence.region}>
+      <span className="new-research__sources-label">{evidence.label}</span>
       {citations.map((citation, index) => (
-        <button type="button" key={citation.citation_id} data-dimension={citationDimension(citation) ?? undefined} onClick={() => onSelect(citation)} aria-label={text(`查看证据：${citation.label}`, `View evidence: ${citation.label}`)}>
-          <b>{index + 1}</b><span>{citation.label}<small>{citation.source_kind === 'shared_material' ? text('课程资料', 'Course material') : citationKindLabel(citation.kind, locale)}</small></span>
+        <button type="button" key={citation.citation_id} data-dimension={citationDimension(citation) ?? undefined} onClick={() => onSelect(citation)} aria-label={evidence.view(citation.label)}>
+          <b>{index + 1}</b><span>{citation.label}<small>{citation.source_kind === 'shared_material' ? evidence.courseMaterial : citationKindLabel(citation.kind, locale)}</small></span>
         </button>
       ))}
     </div>
@@ -295,7 +301,8 @@ function SourcePills({ citations, onSelect }: { citations: AgentCitation[]; onSe
 }
 
 function EvidenceOriginSummary({ citations }: { citations: AgentCitation[] }) {
-  const { text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const { evidence } = getConversationTurnCopy(locale)
   const materialCount = citations.filter((citation) => (
     (citation.kind === 'material' || citation.kind === 'research_material') && citation.source_kind !== 'shared_material'
   )).length
@@ -309,24 +316,25 @@ function EvidenceOriginSummary({ citations }: { citations: AgentCitation[] }) {
   if (!materialCount && !sharedCount && !knowledgeCount && !webCount) return null
   // 下面紧跟着的就是逐条依据，这里只需要一句话交代来源构成，不必再占一张卡片。
   const parts = [
-    knowledgeCount ? `${text('群学知识库', 'Qunxue knowledge')} ${knowledgeCount}` : null,
-    sharedCount ? `${text('课程资料', 'Course materials')} ${sharedCount}` : null,
-    materialCount ? `${text('你的研究材料', 'Your materials')} ${materialCount}` : null,
-    webCount ? `${text('公开网页', 'Public web')} ${webCount}` : null,
+    knowledgeCount ? `${evidence.origins.knowledge} ${knowledgeCount}` : null,
+    sharedCount ? `${evidence.origins.courseMaterials} ${sharedCount}` : null,
+    materialCount ? `${evidence.origins.personal} ${materialCount}` : null,
+    webCount ? `${evidence.origins.web} ${webCount}` : null,
   ].filter(Boolean)
   return (
     <p
       className="new-research__evidence-origin"
       role="status"
-      aria-label={text('本轮证据来源', 'Evidence sources for this answer')}
+      aria-label={evidence.origins.region}
     >
-      {text('本轮引用', 'Cited this turn')} · {parts.join(' · ')}
+      {evidence.origins.label} · {parts.join(' · ')}
     </p>
   )
 }
 
 function AssistantActions({ content, onRegenerate }: { content: string; onRegenerate: () => void }) {
-  const { text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const { actions } = getConversationTurnCopy(locale)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
 
   async function copyAnswer() {
@@ -344,13 +352,13 @@ function AssistantActions({ content, onRegenerate }: { content: string; onRegene
     <div className="new-research__assistant-actions">
       <button
         type="button"
-        aria-label={copyState === 'copied' ? text('已复制', 'Copied') : copyState === 'failed' ? text('复制失败', 'Copy failed') : text('复制回答', 'Copy answer')}
-        title={copyState === 'copied' ? text('已复制', 'Copied') : copyState === 'failed' ? text('复制失败', 'Copy failed') : text('复制', 'Copy')}
+        aria-label={copyState === 'copied' ? actions.copied : copyState === 'failed' ? actions.copyFailed : actions.copyAnswer}
+        title={copyState === 'copied' ? actions.copied : copyState === 'failed' ? actions.copyFailed : actions.copy}
         onClick={() => { void copyAnswer() }}
       >
         {copyState === 'copied' ? <CheckIcon size={16} /> : copyState === 'failed' ? <XCircleIcon size={16} /> : <CopyIcon size={16} />}
       </button>
-      <button type="button" aria-label={text('重新生成', 'Regenerate')} title={text('重新生成', 'Regenerate')} onClick={onRegenerate}><ArrowClockwiseIcon size={16} /></button>
+      <button type="button" aria-label={actions.regenerate} title={actions.regenerate} onClick={onRegenerate}><ArrowClockwiseIcon size={16} /></button>
     </div>
   )
 }
@@ -396,7 +404,8 @@ export function AssistantTurn({
   onContinueResearch?: () => void
   researchEntryBusy?: boolean
 }) {
-  const { text } = useAppLocale()
+  const { locale } = useAppLocale()
+  const { actions, answer: answerCopy } = getConversationTurnCopy(locale)
   const location = useLocation()
   const researchHandoff = researchStartHandoffFromSteps(toolSteps)
   const knowledgeHandoffCitation = showResearchHandoff && conversationId && knowledgeReleaseId
@@ -408,7 +417,7 @@ export function AssistantTurn({
     <article className={`new-research__turn${streaming ? ' is-streaming' : ''}`}>
       <div className="new-research__user-message" data-role="user-message"><span>{question}</span></div>
       <div className="new-research__assistant-message" data-role="assistant-response">
-        <div className="new-research__assistant-label" aria-label={text('群学 Agent', 'Qunxue Agent')}>
+        <div className="new-research__assistant-label" aria-label={answerCopy.agentLabel}>
           <ResearchAgentBot />
         </div>
         {streaming && streamingStatus ? <StreamingRunStatus status={streamingStatus} steps={toolSteps} /> : null}
@@ -417,25 +426,25 @@ export function AssistantTurn({
           {progressEnd > 0 ? <ReactMarkdown remarkPlugins={[remarkGfm, remarkProgressParagraphs]}>{displayAgentText(answer.slice(0, progressEnd))}</ReactMarkdown> : null}
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{displayAgentText(answer.slice(progressEnd))}</ReactMarkdown>
         </div> : null}
-        {!streaming && !answer && !interrupted && !failure && !creditsDepleted ? <BrandLoading compact message={text('Agent 正在组织问题与证据…', 'Agent is organizing the question and evidence…')} /> : null}
+        {!streaming && !answer && !interrupted && !failure && !creditsDepleted ? <BrandLoading compact message={answerCopy.preparing} /> : null}
         {interrupted && !failure && !creditsDepleted ? (
           <p className="qx-notice-surface new-research__turn-note is-interrupted">
             <WarningCircleIcon size={14} />
             {answer.trim() || embedded
-              ? text(`本轮已停止，已保留生成内容和 ${completedStepCount} 个已完成步骤。`, `This turn was stopped. Its generated content and ${completedStepCount} completed steps were retained.`)
-              : text('本轮已停止，未保存未完成的回答。', 'This turn was stopped before an unfinished answer was saved.')}
+              ? answerCopy.stoppedRetained(completedStepCount)
+              : answerCopy.stoppedBeforeSave}
           </p>
         ) : null}
         {creditsDepleted ? (
           <div className="qx-notice-surface new-research__turn-note is-failed" role="alert">
             <XCircleIcon size={14} />
-            <span>{text('额度不足。', 'Not enough credits.')}</span>
+            <span>{answerCopy.noCredits}</span>
             <Link
               className="underline"
               to="/settings?section=credits"
               state={{ settingsBackground: location }}
             >
-              {text('查看积分', 'View credits')}
+              {answerCopy.viewCredits}
             </Link>
           </div>
         ) : failure ? <p className="qx-notice-surface new-research__turn-note is-failed" role="alert"><XCircleIcon size={14} />{failure}</p> : null}
@@ -443,11 +452,11 @@ export function AssistantTurn({
           <div className="new-research__assistant-actions">
             <button
               type="button"
-              aria-label={interrupted && !failure ? text('继续研究', 'Continue research') : text('重试本轮', 'Retry this turn')}
+              aria-label={interrupted && !failure ? actions.continueResearch : actions.retryTurn}
               onClick={onRegenerate}
             >
               {interrupted ? <CaretRightIcon size={14} /> : <ArrowClockwiseIcon size={14} />}
-              {interrupted && !failure ? text('继续研究', 'Continue research') : text('从本轮问题重试', 'Retry this question')}
+              {interrupted && !failure ? actions.continueResearch : actions.retryQuestion}
             </button>
           </div>
         ) : null}
@@ -455,10 +464,10 @@ export function AssistantTurn({
           <p className="new-research__provenance-note">
             <WarningCircleIcon size={14} />
             {hasKnowledgeActivity(toolSteps)
-              ? text('已检索知识库，但没有可展示的来源，请谨慎引用。', 'The knowledge base was searched, but no displayable source was returned. Cite with care.')
+              ? answerCopy.provenance.noKnowledgeSource
               : hasResearchMaterialActivity(toolSteps)
-                ? text('已检索个人材料，但没有可展示的原文位置，请谨慎引用。', 'Personal materials were searched, but no displayable source position was returned. Cite with care.')
-              : text('未调用知识库 · 以下内容仅作工作假设，请结合材料核验。', 'Knowledge base not searched · treat this as a working hypothesis and verify it against your materials.')}
+                ? answerCopy.provenance.noPersonalSource
+              : answerCopy.provenance.notSearched}
           </p>
         ) : null}
         <EvidenceOriginSummary citations={citations} />
@@ -467,7 +476,7 @@ export function AssistantTurn({
           ? <KnowledgeHandoffCards citation={knowledgeHandoffCitation} conversationId={conversationId} knowledgeReleaseId={knowledgeReleaseId} />
           : null}
         {showResearchHandoff && researchHandoff ? <ResearchStartHandoffCard handoff={researchHandoff} onContinueResearch={onContinueResearch} busy={researchEntryBusy} /> : null}
-        {!streaming && answer ? <AiGeneratedNotice /> : null}
+        {!streaming && answer ? <AiGeneratedNotice message={answerCopy.aiNotice} /> : null}
         {!streaming && answer && onRegenerate ? <AssistantActions content={answer} onRegenerate={onRegenerate} /> : null}
       </div>
     </article>
