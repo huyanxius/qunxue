@@ -7,6 +7,8 @@ _PRIVATE_ROOTS = (
     "/api/session", "/api/account", "/api/admin", "/api/agent", "/api/memories",
     "/api/research-tasks",
     "/api/research-documents", "/api/research-document-proposals",
+    "/api/shared-knowledge-bases", "/api/shared-knowledge-base-subscriptions",
+    "/api/course-profile",
 )
 
 
