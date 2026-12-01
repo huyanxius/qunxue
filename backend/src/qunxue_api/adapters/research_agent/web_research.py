@@ -78,6 +78,14 @@ def _clean_text(value: str) -> str:
     return re.sub(r"\s+", " ", unescape(value)).strip()
 
 
+def _reject_tavily_redirect(response, **_kwargs):
+    # requests dispatches this per-session hook before resolving Location.
+    if 300 <= response.status_code < 400:
+        response.close()
+        raise RuntimeError("搜索服务返回了不允许的重定向")
+    return response
+
+
 def _search_tavily(
     query: str, max_results: int, *, api_key: str, timeout: float, language: str | None = None
 ) -> Iterable[Mapping[str, object]]:
@@ -94,7 +102,9 @@ def _search_tavily(
     }
     if language:
         search_options["language"] = language
-    response = TavilyClient(api_key=api_key).search(query, **search_options)
+    with TavilyClient(api_key=api_key) as client:
+        client.session.hooks["response"].append(_reject_tavily_redirect)
+        response = client.search(query, **search_options)
     values = response.get("results") if isinstance(response, Mapping) else None
     if not isinstance(values, list):
         raise RuntimeError("Tavily 返回了无效结果")

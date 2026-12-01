@@ -437,6 +437,13 @@ def test_tavily_provider_uses_sdk_search_and_preserves_raw_content(monkeypatch) 
     class FakeTavilyClient:
         def __init__(self, api_key):
             assert api_key == "test-key"
+            self.session = SimpleNamespace(hooks={"response": []})
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            assert self.session.hooks["response"] == [web_research._reject_tavily_redirect]
 
         def search(self, query, **kwargs):
             calls.append((query, kwargs))
