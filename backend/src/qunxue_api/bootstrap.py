@@ -63,6 +63,7 @@ from qunxue_api.adapters.research_agent.memory_tools import AgentMemoryTools
 from qunxue_api.adapters.research_agent.shared_knowledge import SharedKnowledgeReferences
 from qunxue_api.adapters.research_exchange import map_published_qunxue_project
 from qunxue_api.adapters.research_materials import parse_material
+from qunxue_api.adapters.research_materials.bounded_parser import BoundedCourseParser
 from qunxue_api.adapters.research_materials.doi import CrossrefDoiMetadataResolver
 from qunxue_api.adapters.retrieval import (
     RETRIEVAL_CORPUS_SCHEMA_VERSION,
@@ -134,6 +135,8 @@ from qunxue_api.adapters.transcription import (
 from qunxue_api.api.contracts.common import ErrorCode, ErrorDetail, ErrorResponse
 from qunxue_api.api.contracts.material_pagination import MATERIAL_CURSOR_HEADER
 from qunxue_api.api.contracts.teaching import TeachingResult
+from qunxue_api.api.csrf import RequestOriginMiddleware
+from qunxue_api.api.private_cache import PrivateResponseCacheMiddleware
 from qunxue_api.api.request_id import REQUEST_ID_HEADER, RequestIdMiddleware, request_id_for
 from qunxue_api.api.routes.agent import CONVERSATION_CORRELATED_OPERATIONS
 from qunxue_api.api.routes.agent import router as agent_router
@@ -306,6 +309,25 @@ def create_app(
         probe_task = None
         memory_task = None
         course_task = None
+        export_task = None
+
+        async def clean_exports():
+            while True:
+                work = asyncio.create_task(asyncio.to_thread(clean_expired_exports))
+                try:
+                    count = await asyncio.shield(work)
+                except asyncio.CancelledError:
+                    # Drain the one bounded transaction before disposing DB state.
+                    with suppress(Exception):
+                        await work
+                    raise
+                except Exception:
+                    logger.warning("Expired personal export cleanup failed; will retry.")
+                    count = 0
+                await asyncio.sleep(0.1 if count == 100 else 60)
+
+        # Also runs in mock mode: retention must not depend on model credentials.
+        export_task = asyncio.create_task(clean_exports(), name="qunxue-export-retention")
         if resolved_settings.runtime_mode != "mock":
 
             async def organize_courses():
@@ -339,6 +361,10 @@ def create_app(
         try:
             yield
         finally:
+            if export_task is not None:
+                export_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await export_task
             if course_task is not None:
                 course_task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -351,6 +377,10 @@ def create_app(
                 probe_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await probe_task
+
+    def clean_expired_exports() -> int:
+        with resolved_database.session() as session:
+            return SqliteAccountRepository(session).delete_expired_exports(now=datetime.now(UTC))
 
     def build_catalog_evidence_source(
         *,
@@ -375,6 +405,9 @@ def create_app(
 
     install_billing_error_handlers(app)
     app.add_middleware(
+        RequestOriginMiddleware, allowed_origins=list(resolved_settings.cors_allowed_origins),
+    )
+    app.add_middleware(
         CORSMiddleware,
         allow_origins=list(resolved_settings.cors_allowed_origins),
         allow_credentials=True,
@@ -383,6 +416,7 @@ def create_app(
         expose_headers=[REQUEST_ID_HEADER, "Retry-After", MATERIAL_CURSOR_HEADER],
     )
     app.add_middleware(RequestIdMiddleware)
+    app.add_middleware(PrivateResponseCacheMiddleware)
     app.state.settings = resolved_settings
     app.state.require_email_verification = require_email_verification
     app.state.email_provider = (
@@ -684,11 +718,13 @@ def create_app(
 
     app.state.professional_materials_application_scope = professional_materials_application_scope
 
+    course_parser = BoundedCourseParser()
+
     @contextmanager
     def shared_knowledge_scope():
         with resolved_database.session() as session:
             yield SharedKnowledgeApplication(
-                SqliteSharedKnowledgeRepository(session), parser=parse_material
+                SqliteSharedKnowledgeRepository(session), parser=course_parser
             )
 
     app.state.shared_knowledge_scope = shared_knowledge_scope

@@ -849,6 +849,25 @@ describe('ResearchAgentConversationPage', () => {
     })
   })
 
+  it('keeps raw HTML and script URLs inert in restored Agent answers', async () => {
+    const conversation = conversationFixture({ id: 'synthetic-unsafe-markdown', answer:
+      '**合成正常回答**\n\n<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\n[脚本链接](javascript:alert%281%29)',
+    })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = urlFor(input)
+      if (url.pathname === `/api/agent/conversations/${conversation.conversation_id}`) return json(conversation)
+      if (url.pathname === '/api/agent/conversations') return json({ items: [] })
+      return json({}, 404)
+    }))
+    renderPage('user-agent', `/agent?conversation_id=${conversation.conversation_id}`)
+    expect(await screen.findByText('合成正常回答')).toBeVisible()
+    const transcript = screen.getByRole('log', { name: '对话内容' })
+    expect(transcript.querySelector('script,img,iframe,[onerror]')).toBeNull()
+    for (const link of transcript.querySelectorAll('a[href]')) {
+      expect(link.getAttribute('href')).not.toMatch(/^(?:javascript|data):/i)
+    }
+  })
+
   it('opens a selected web citation at its original page', async () => {
     const citation: AgentCitation = {
       citation_id: 'web:https://www.gov.cn/zhengce/example.html',

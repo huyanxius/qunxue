@@ -5,7 +5,6 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from billing_test_support import configure_synthetic_billing
-from openai import AsyncOpenAI
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 from test_agent_memory import register, save, seed_learning_source
@@ -18,12 +17,13 @@ def test_real_runner_injects_memory_and_executes_explicit_write(plain_client):
     client = plain_client
     user_id = UUID(register(client))
     assert save(client).status_code == 201
+    conversation_id, _ = seed_learning_source(client, str(user_id))
     tools = SimpleNamespace(
         memory=AgentMemoryTools(
             client.app.state.memory_service_scope,
             user_id=user_id,
             task_id=None,
-            conversation_id=uuid4(),
+            conversation_id=conversation_id,
             run_id=uuid4(),
             prompt="记住：先给结论",
         ),
@@ -180,12 +180,13 @@ def test_extractor_uses_one_bounded_model_request_with_source_provenance(
             },
         )
 
-    def model_client(**kwargs):
-        return AsyncOpenAI(
-            **kwargs, http_client=httpx.AsyncClient(transport=httpx.MockTransport(response))
+    def model_http_client(**kwargs):
+        assert kwargs["follow_redirects"] is False
+        return httpx.AsyncClient(
+            transport=httpx.MockTransport(response), trust_env=False, **kwargs,
         )
 
-    monkeypatch.setattr(memory_extractor, "AsyncOpenAI", model_client)
+    monkeypatch.setattr(memory_extractor, "DefaultAsyncHttpxClient", model_http_client)
     extractor = memory_extractor.PydanticMemoryExtractor(
         base_url="https://api.deepseek.com", api_key="test-key", model=model_name
     )

@@ -8,12 +8,13 @@ from http.client import HTTPException
 from typing import Literal, TypeVar
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import Request
 from uuid import UUID
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from qunxue_api.adapters.http_no_redirect import urlopen
 from qunxue_api.adapters.model.types import (
     ModelCapabilityName,
     ModelProviderDescriptor,
@@ -249,7 +250,8 @@ class OpenAICompatibleModelProvider:
         )
         try:
             async with httpx.AsyncClient(
-                timeout=self._timeout_seconds, transport=self._probe_transport
+                timeout=self._timeout_seconds, transport=self._probe_transport,
+                follow_redirects=False,
             ) as client:
                 response = await client.post(
                     self._endpoint, headers=self._request_headers(), json=payload

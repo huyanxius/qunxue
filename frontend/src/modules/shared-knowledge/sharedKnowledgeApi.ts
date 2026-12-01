@@ -7,6 +7,7 @@ import {
   leaveSharedKnowledgeBase, uploadSharedDocument, detachSharedDocument, getSharedDocumentSource,
   type SharedKnowledgeResponse, type SharedDocumentResponse,
   type CreateSharedKnowledgeRequest, type UpdateSharedKnowledgeRequest,
+  updateSharedDocumentAvailability,
 } from '../../api/generated'
 
 import type { SharedCourse, SharedDocument, SharedSource } from './sharedKnowledgeModel'
@@ -14,13 +15,22 @@ import type { SharedCourse, SharedDocument, SharedSource } from './sharedKnowled
 function document(value: SharedDocumentResponse): SharedDocument {
   return { id: value.id, filename: value.filename, mediaType: value.media_type,
     sizeBytes: value.size_bytes, parseId: value.parse_id, status: value.status,
+    enabled: value.enabled ?? true,
     knowledgeStatus: value.knowledge_status ?? 'queued', indexStatus: value.index_status ?? 'queued',
     knowledge: value.knowledge ? { summary: value.knowledge.summary,
       topics: value.knowledge.topics.map((topic) => ({ title: topic.title, summary: topic.summary, segmentIds: topic.segment_ids })),
       relations: (value.knowledge.relations ?? []).map((relation) => ({ source: relation.source, target: relation.target, label: relation.label, segmentIds: relation.segment_ids })),
     } : null, knowledgeError: value.knowledge_error ?? null,
     indexError: value.index_error ?? null,
-    errorMessage: value.error_message ?? null, warnings: value.warnings ?? [], createdAt: value.created_at }
+    errorMessage: value.error_message ?? null, warnings: value.warnings ?? [], createdAt: value.created_at,
+    provenance: value.provenance ? {
+      uploadedByUserId: value.provenance.uploaded_by_user_id,
+      knowledgeBaseId: value.provenance.knowledge_base_id,
+      documentId: value.provenance.document_id,
+      parseId: value.provenance.parse_id,
+      contentHash: value.provenance.content_hash,
+      uploadedAt: value.provenance.uploaded_at,
+    } : null }
 }
 function course(value: SharedKnowledgeResponse): SharedCourse {
   return { id: value.id, name: value.name ?? null, description: value.description ?? null,
@@ -81,6 +91,11 @@ export async function saveCourseRole(role: 'teacher' | 'student', guideDismissed
 export async function retryCourseDocument(id: string, documentId: string) {
   return document(data(await organizeSharedDocument({ client: apiClient,
     path: { kb_id: id, document_id: documentId }, headers: headers() })))
+}
+
+export async function setCourseDocumentEnabled(id: string, documentId: string, enabled: boolean) {
+  return document(data(await updateSharedDocumentAvailability({ client: apiClient,
+    path: { kb_id: id, document_id: documentId }, body: { enabled }, headers: headers() })))
 }
 
 export async function readCourseProfile() {

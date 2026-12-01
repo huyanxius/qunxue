@@ -1,4 +1,5 @@
 from dataclasses import asdict
+from datetime import UTC
 from typing import Annotated
 from uuid import UUID
 
@@ -9,12 +10,15 @@ from qunxue_api.api.contracts.shared_knowledge import (
     CourseProfileResponse,
     CreateSharedKnowledgeRequest,
     JoinSharedKnowledgeRequest,
+    SharedDocumentAvailabilityEventsResponse,
+    SharedDocumentProvenanceResponse,
     SharedDocumentResponse,
     SharedDocumentSourceResponse,
     SharedKnowledgeJoinResponse,
     SharedKnowledgeListResponse,
     SharedKnowledgeResponse,
     UpdateCourseProfileRequest,
+    UpdateSharedDocumentAvailabilityRequest,
     UpdateSharedKnowledgeRequest,
 )
 from qunxue_api.api.dependencies import CurrentSessionDependency
@@ -42,8 +46,22 @@ def get_application(request: Request):
 Application = Annotated[SharedKnowledgeApplication, Depends(get_application)]
 
 
-def document_response(doc):
-    return SharedDocumentResponse(**asdict(doc))
+def document_response(doc, *, viewer_id: UUID, kb_id: UUID):
+    provenance = None
+    if doc.owner_user_id == viewer_id:
+        provenance = SharedDocumentProvenanceResponse(
+            uploaded_by_user_id=doc.owner_user_id,
+            knowledge_base_id=kb_id,
+            document_id=doc.id,
+            parse_id=doc.parse_id,
+            content_hash=doc.content_hash,
+            uploaded_at=doc.created_at.replace(tzinfo=UTC)
+            if doc.created_at.tzinfo is None else doc.created_at,
+        )
+    values = asdict(doc)
+    if not doc.enabled:
+        values["knowledge"] = None
+    return SharedDocumentResponse(**values, provenance=provenance)
 
 
 def projection(application, user_id, kb, *, detail=False):
@@ -60,8 +78,9 @@ def projection(application, user_id, kb, *, detail=False):
         sharing_enabled=kb.sharing_enabled,
         viewer_access="owner" if owner else "reader",
         share_token=kb.share_token if owner and detail else None,
-        ready_document_count=sum(doc.status == "ready" for doc in docs),
-        documents=[document_response(doc) for doc in docs] if detail else [],
+        ready_document_count=sum(doc.status == "ready" and doc.enabled for doc in docs),
+        documents=[document_response(doc, viewer_id=user_id, kb_id=kb.id) for doc in docs]
+        if detail else [],
     )
 
 
@@ -192,7 +211,9 @@ def upload_document(
             media_type=file.content_type or "",
             content=content,
             request_key=idempotency_key,
-        )
+        ),
+        viewer_id=current.user.user_id,
+        kb_id=kb_id,
     )
 
 
@@ -225,7 +246,7 @@ def source(
 ):
     doc = application.source(current.user.user_id, kb_id, document_id, segment_id)
     return SharedDocumentSourceResponse(
-        document=document_response(doc),
+        document=document_response(doc, viewer_id=current.user.user_id, kb_id=kb_id),
         knowledge_base_id=kb_id,
         knowledge_base_name=application.require_read(current.user.user_id, kb_id).name,
         segments=list(doc.segments),
@@ -274,4 +295,34 @@ def organize_document(
 ):
     application.require_manage(current.user.user_id, kb_id)
     application.source(current.user.user_id, kb_id, document_id)
-    return document_response(application.repository.retry_document(document_id))
+    return document_response(
+        application.repository.retry_document(document_id),
+        viewer_id=current.user.user_id,
+        kb_id=kb_id,
+    )
+
+
+@router.patch(
+    "/shared-knowledge-bases/{kb_id}/documents/{document_id}/availability",
+    operation_id="update_shared_document_availability", response_model=SharedDocumentResponse,
+)
+def update_document_availability(
+    kb_id: UUID, document_id: UUID, payload: UpdateSharedDocumentAvailabilityRequest,
+    current: CurrentSessionDependency, application: Application, _idempotency_key: IdempotencyKey,
+):
+    return document_response(application.set_document_enabled(
+        current.user.user_id, kb_id, document_id, payload.enabled,
+    ), viewer_id=current.user.user_id, kb_id=kb_id)
+
+
+@router.get(
+    "/shared-knowledge-bases/{kb_id}/documents/{document_id}/availability-events",
+    operation_id="list_shared_document_availability_events",
+    response_model=SharedDocumentAvailabilityEventsResponse,
+)
+def document_availability_events(
+    kb_id: UUID, document_id: UUID, current: CurrentSessionDependency, application: Application,
+):
+    return SharedDocumentAvailabilityEventsResponse(items=application.document_availability_events(
+        current.user.user_id, kb_id, document_id,
+    ))
