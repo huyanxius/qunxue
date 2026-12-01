@@ -30,7 +30,8 @@ import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { ResearchAgentConversationPage } from '../agent/ResearchAgentConversationPage'
 import { PageContent, PageShell } from '../ui/PageShell'
 import { ErrorState, LoadingState } from '../../ui/FeedbackStates'
-import { ResearchDocumentWorkbench, type ResearchDocumentWorkspaceContext } from './ResearchDocumentWorkbench'
+import { ResearchDocumentCenter } from './ResearchDocumentCenter'
+import type { ResearchDocumentWorkspaceContext } from './ResearchDocumentWorkbench'
 import {
   readResearchWorkspaceResumePath,
   rememberResearchWorkspaceResumePath,
@@ -322,7 +323,7 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
       : tool === 'archive'
         ? <ResearchArchivePanel taskId={taskId} />
       : (
-          <ResearchDocumentWorkbench
+          <ResearchDocumentCenter
             embedded
             userId={userId}
             workspaceMode={tool === 'writing' ? 'framework' : 'match'}
