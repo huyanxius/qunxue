@@ -538,6 +538,7 @@ def rehearse_migration(config, release, revision, inventory, backup):
     os.chown(target, config['runtime_uid'], config['runtime_gid'])
     target.chmod(0o600)
     try:
+        require(sha256(target) == snapshot['sha256'], 'Migration rehearsal snapshot SHA256 mismatch')
         migrate(config, release, revision, target)
         validate_database_contents([snapshot], {snapshot['name']: target})
     finally:
