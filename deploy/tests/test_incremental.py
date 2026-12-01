@@ -17,7 +17,7 @@ import receiver
 
 class IncrementalTests(unittest.TestCase):
     def test_real_package_sends_only_changed_service_files(self):
-        from build_release import package
+        from build_release import NOTICE_SOURCES, package
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             repo = root / 'repo'
@@ -31,6 +31,7 @@ class IncrementalTests(unittest.TestCase):
                      'backend/migrations/versions/one.py': 'revision="one"',
                      'deploy/migration-policy.json': json.dumps({'version': 1, 'strategy': 'expand-only', 'rollback_compatible': True, 'approved_additions': []}),
                      'frontend/src/main.js': 'initial'}
+            files.update({source: 'notice fixture: ' + source for source in NOTICE_SOURCES})
             for name, data in files.items():
                 target = repo / name
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -85,17 +86,37 @@ class IncrementalTests(unittest.TestCase):
             with tarfile.open(root / 'metadata.tar.gz') as archive:
                 self.assertEqual(archive.getnames(), ['release.json'])
                 self.assertEqual(json.load(archive.extractfile('release.json'))['backend_revision'], backend_sha)
+            # Notices are shipped outside the public frontend root. A change under the existing
+            # backend allowlist neither rebuilds frontend/wheels nor counts as a metadata-only release.
+            (repo / 'NOTICE').write_text('updated notice fixture')
+            git('commit', '-qam', 'Notice fixture')
+            notice_sha = git('rev-parse', 'HEAD')
+            package(repo, root / 'missing-wheels', root / 'missing-lock', root / 'notice.tar.gz',
+                    notice_sha, third / 'release.json')
+            notice_name = 'backend/data/release-notices/NOTICE'
+            with tarfile.open(root / 'notice.tar.gz') as archive:
+                self.assertEqual(set(archive.getnames()), {'release.json', notice_name})
+            notice_tree = root / 'notice'
+            updated = receiver.extract(root / 'notice.tar.gz', notice_tree, notice_sha, previous=third)
+            self.assertEqual(updated['backend_revision'], notice_sha)
+            self.assertEqual(updated['frontend_revision'], front_sha)
+            self.assertEqual(updated['dependency_lock_sha256'], manifest['dependency_lock_sha256'])
+            self.assertEqual((notice_tree / notice_name).read_text(), 'updated notice fixture')
+            self.assertEqual((third / notice_name).read_text(), 'notice fixture: NOTICE')
+            baseline_after_notice = json.loads((notice_tree / 'release.json').read_text())
+            self.assertEqual({name for name, digest in updated['files'].items()
+                              if digest != manifest['files'].get(name)}, {notice_name})
+            self.assertEqual(set(baseline_after_notice['files']), set(manifest['files']))
             # A lock fingerprint change is a backend dependency release even if wheel bytes match.
             (repo / 'backend/uv.lock').write_text('new-lock-provenance')
             git('commit', '-qam', 'Lock fixture')
             lock_sha = git('rev-parse', 'HEAD')
-            package(repo, wheels, requirements, root / 'lock.tar.gz', lock_sha, third / 'release.json')
+            package(repo, wheels, requirements, root / 'lock.tar.gz', lock_sha, notice_tree / 'release.json')
             from payload_rules import backend_changed
             with tarfile.open(root / 'lock.tar.gz') as archive:
                 locked = json.load(archive.extractfile('release.json'))
-            baseline = json.loads((third / 'release.json').read_text())
-            self.assertEqual(locked['files'], baseline['files'])
-            self.assertTrue(backend_changed(baseline, locked))
+            self.assertEqual(locked['files'], baseline_after_notice['files'])
+            self.assertTrue(backend_changed(baseline_after_notice, locked))
             self.assertEqual(locked['backend_revision'], lock_sha)
 
 
