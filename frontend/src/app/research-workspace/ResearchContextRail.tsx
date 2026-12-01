@@ -3,7 +3,7 @@ import { useId, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 
 import type { AgentCitation, AgentToolStep } from '../../modules/research-agent'
-import { useAppLocale } from '../../i18n/AppLocaleProvider'
+import { useAppLocale } from '../../i18n/appLocale'
 import './research-context-rail.css'
 
 export type ResearchActivityResult = {
@@ -73,7 +73,7 @@ const TOOL_DETAIL_PREVIEW_LIMIT = 180
 // 吸顶标题的行高，和 research-context-rail.css 里 summary 的 min-height 保持一致。
 const RAIL_STICKY_HEIGHT = 44
 
-export function summarizeToolDetail(detail: string | null | undefined) {
+function summarizeToolDetail(detail: string | null | undefined) {
   const normalized = detail?.trim() ?? ''
   if (!normalized) return { preview: '', truncated: false }
   if (normalized.length <= TOOL_DETAIL_PREVIEW_LIMIT) return { preview: normalized, truncated: false }

@@ -1,4 +1,4 @@
-import { useAppLocale } from '../../i18n/AppLocaleProvider'
+import { useAppLocale } from '../../i18n/appLocale'
 
 /**
  * 压在模型回答末尾的那一行。它回答的是"这段字是谁写的"，与来源提示不是一回事——

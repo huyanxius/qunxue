@@ -1,6 +1,6 @@
 import { CaretDownIcon, CheckIcon, FolderIcon, ChatCircleIcon } from '@phosphor-icons/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useAppLocale } from '../../i18n/AppLocaleProvider'
+import { useAppLocale } from '../../i18n/appLocale'
 import type { ResearchProject } from '../../modules/research-projects'
 
 export function ProjectScopeMenu({ projects, taskId, disabled, onChange }: {

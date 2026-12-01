@@ -110,7 +110,8 @@ import { ResearchAgentBot } from './ResearchAgentBot'
 import { ResearchAgentShader } from './ResearchAgentShader'
 import { ResearchPromptCarousel } from './ResearchPromptCarousel'
 import deepResearchGuidance from '../../assets/agent/new-research-guidance.webp'
-import { useAppLocale, type AppLocale } from '../i18n/AppLocaleProvider'
+import { useAppLocale } from '../../i18n/appLocale'
+import type { AppLocale } from '../i18n/AppLocaleProvider'
 import { AiGeneratedNotice } from '../ui/AiGeneratedNotice'
 import './research-agent-page.css'
 import './research-agent-conversation.css'
@@ -2064,7 +2065,8 @@ export function ResearchAgentConversationPage({
     question: '已有研究起点，接下来你想先推进什么？',
     options: ['把研究方案搭起来', '先查清依据', '再推敲研究问题'],
   } : null)
-  useEffect(() => { setGuidanceDismissed(false) }, [requestedConversationId, turns.at(-1)?.turn_id])
+  const lastTurnId = turns.at(-1)?.turn_id
+  useEffect(() => { setGuidanceDismissed(false) }, [requestedConversationId, lastTurnId])
   useEffect(() => {
     if (!citationRequest || !activeConversation) return
     const resolved = resolveResearchCitation(activeConversation, citationRequest.id)
@@ -2225,7 +2227,7 @@ export function ResearchAgentConversationPage({
     }
   }
 
-  function restoreRecovery(run: AgentRunRecovery) {
+  const restoreRecovery = useCallback((run: AgentRunRecovery) => {
     const attempt = recoveryAttempt(run)
     const turn = recoveryTurn(run)
     failedTurnAttempt.current = attempt
@@ -2245,7 +2247,7 @@ export function ResearchAgentConversationPage({
       deepResearchLifecycleStarted.current = true
     }
     setStatus(run.status === 'running' ? 'thinking' : 'idle')
-  }
+  }, [setComposerMode, setDeepResearchMockOptions, setDeepResearchMockQuestion, setDeepResearchMockStage, setStatus, setStreamingTurn])
 
   function resumeRecovery(run: AgentRunRecovery) {
     if (isBusy) return
@@ -2310,7 +2312,7 @@ export function ResearchAgentConversationPage({
       if (!controller.signal.aborted && requestGeneration === conversationLoadGeneration.current) setStatus((current) => current === 'loading' ? 'idle' : current)
       if (conversationLoadAbortController.current === controller) conversationLoadAbortController.current = null
     }
-  }, [activeConversation?.conversation_id, embedded, knowledgeReleaseByConversationId, onConversationChange, rememberKnowledgeRelease, requestedConversationId, requestedKnowledgeReleaseId, runtimeModeByConversationId, setSearchParams])
+  }, [activeConversation?.conversation_id, embedded, knowledgeReleaseByConversationId, onConversationChange, rememberKnowledgeRelease, requestedConversationId, requestedKnowledgeReleaseId, restoreRecovery, runtimeModeByConversationId, setSearchParams, setStreamingTurn, text])
 
   useEffect(() => {
     if (!showConversationManagement) {
@@ -2381,7 +2383,7 @@ export function ResearchAgentConversationPage({
       window.removeEventListener('pagehide', onPageHide)
       leaveConversation.current()
     }
-  }, [])
+  }, [setStreamingTurn])
 
   useLayoutEffect(() => {
     if (storageScope.current === requestedScope) return

@@ -2,7 +2,7 @@ import { BrandLoading } from '../../ui/BrandLoading'
 import type { ComponentType, PropsWithChildren, ReactNode } from 'react'
 import { ArrowRightIcon, TrayIcon } from '@phosphor-icons/react'
 
-import { useAppLocale } from '../../i18n/AppLocaleProvider'
+import { useAppLocale } from '../../i18n/appLocale'
 import { researchActionLabel, researchBlockerLabel, researchStageLabel } from './researchLabels'
 import { useMyResearchQuery } from './researchTasks'
 import './recent-research.css'

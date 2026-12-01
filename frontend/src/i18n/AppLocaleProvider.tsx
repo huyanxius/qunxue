@@ -1,22 +1,11 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { PropsWithChildren } from 'react'
 
-export type AppLocale = 'zh-CN' | 'en-US'
+import { AppLocaleContext, type AppLocale, type AppLocaleContextValue } from './appLocale'
 
-type AppLocaleContextValue = {
-  locale: AppLocale
-  setLocale(locale: AppLocale): void
-  text(zh: string, en: string): string
-}
+export type { AppLocale } from './appLocale'
 
 const localeStorageKey = 'qunxue.interface-locale'
-const defaultLocaleContext: AppLocaleContextValue = {
-  locale: 'zh-CN',
-  setLocale: () => undefined,
-  text: (zh) => zh,
-}
-
-const AppLocaleContext = createContext(defaultLocaleContext)
 
 function storedLocale(): AppLocale {
   if (typeof window === 'undefined') return 'zh-CN'
@@ -42,8 +31,4 @@ export function AppLocaleProvider({ children }: PropsWithChildren) {
   }), [locale])
 
   return <AppLocaleContext.Provider value={value}>{children}</AppLocaleContext.Provider>
-}
-
-export function useAppLocale() {
-  return useContext(AppLocaleContext)
 }

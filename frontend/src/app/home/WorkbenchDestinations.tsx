@@ -2,7 +2,7 @@ import { Link } from 'react-router'
 
 import knowledgeLibraryHero from '../../assets/workbench/knowledge-library-hero.webp'
 import researchAgentHero from '../../assets/workbench/research-agent-hero.webp'
-import { useAppLocale } from '../i18n/AppLocaleProvider'
+import { useAppLocale } from '../../i18n/appLocale'
 
 export function WorkbenchDestinations() {
   const { text } = useAppLocale()

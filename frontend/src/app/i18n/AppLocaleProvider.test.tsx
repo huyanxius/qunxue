@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 
-import { AppLocaleProvider, useAppLocale } from './AppLocaleProvider'
+import { AppLocaleProvider } from './AppLocaleProvider'
+import { useAppLocale } from '../../i18n/appLocale'
 
 afterEach(() => {
   cleanup()

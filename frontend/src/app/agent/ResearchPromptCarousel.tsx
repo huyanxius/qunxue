@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 
 import { KineticCopyCycle, type KineticCopyMessage } from './KineticCopyCycle'
-import { useAppLocale } from '../i18n/AppLocaleProvider'
+import { useAppLocale } from '../../i18n/appLocale'
 
 const researchTopicPresets = [
   '为什么同一课堂里有人总是沉默？',

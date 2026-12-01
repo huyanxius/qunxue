@@ -21,7 +21,7 @@ import {
   type CreditSummary,
   type PersonalDataExport,
 } from './accountManagementModels'
-import { useAppLocale } from '../../i18n/AppLocaleProvider'
+import { useAppLocale } from '../../i18n/appLocale'
 import { accountManagementApi } from './accountManagementApi'
 import { MutationIntentLedger } from './mutationIntent'
 import './account-settings.css'

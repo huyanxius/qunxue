@@ -1,7 +1,7 @@
 import { DotsThreeIcon, TrashIcon } from '@phosphor-icons/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useAppLocale } from '../i18n/AppLocaleProvider'
+import { useAppLocale } from '../../i18n/appLocale'
 
 export function ProjectActionsMenu({ taskId, title, onDelete }: {
   taskId: string

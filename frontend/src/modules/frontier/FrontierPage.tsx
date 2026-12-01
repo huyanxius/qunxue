@@ -13,7 +13,8 @@ import {
   type FrontierRecord,
   type FrontierState,
 } from "./model";
-import { FrontierCorpusOverview, hasCompleteCorpusOverview } from "./FrontierCorpusOverview";
+import { FrontierCorpusOverview } from "./FrontierCorpusOverview";
+import { hasCompleteCorpusOverview } from "./corpusOverview";
 import { FrontierSourceFigure } from "./FrontierSourceFigure";
 import { FrontierTopicPanel, FrontierTopicRows, FrontierRecordResults, type FrontierPagination } from "./FrontierTopicPanel";
 import type { FrontierDataset } from "./dataset";

@@ -244,13 +244,16 @@ export function ResearchMaterialsPanel({
     return () => window.clearTimeout(timer)
   }, [annotationNotice])
 
-  useEffect(() => {
+  const applyInitialSelection = useEffectEvent(() => {
     if (keyset || !initialMaterialId || initialSelectionApplied.current || !materials.length) return
     const target = materials.find((item) => item.materialId === initialMaterialId)
     if (target) {
       initialSelectionApplied.current = true
       void selectMaterial(target, initialParseId, initialSegmentId)
     }
+  })
+  useEffect(() => {
+    applyInitialSelection()
   }, [initialMaterialId, initialParseId, initialSegmentId, keyset, materials])
 
   const openExplicitMaterial = useEffectEvent((materialId: string) => {

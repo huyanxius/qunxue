@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { useAppLocale } from '../../i18n/AppLocaleProvider'
+import { useAppLocale } from '../../i18n/appLocale'
 
 export function ProjectCreatePopover({ anchor, title, saving, error, onTitleChange, onCancel, onSubmit }: {
   anchor: HTMLElement

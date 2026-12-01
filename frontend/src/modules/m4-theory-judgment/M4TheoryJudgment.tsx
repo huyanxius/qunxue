@@ -2,6 +2,7 @@ import { BrandLoading } from '../../ui/BrandLoading'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import './m4-theory-judgment.css'
+import { M4TheoryJudgmentFailure } from './m4TheoryJudgmentFailure'
 
 export type M4ApplicabilityJudgement = 'applicable' | 'partially_applicable' | 'not_applicable' | 'insufficient_evidence'
 export type M4DecisionAction = 'adopt' | 'exclude' | 'retain' | 'combine' | 'defer' | 'request_more_evidence' | 'revise_applicability'
@@ -141,20 +142,6 @@ export interface M4TheoryJudgmentGateway {
   acknowledgePartial(request: KeyedRequest & { readonly matchRunId: string; readonly matchRunVersion: number; readonly failedCandidateIds: readonly string[]; readonly acknowledgedCandidateIds: readonly string[]; readonly reason: string }): Promise<M4Workspace>
   createDecisionSet(request: KeyedRequest & { readonly matchRun: M4MatchRun; readonly draft: M4DecisionDraft }): Promise<M4DecisionSet>
   confirmPlan(request: KeyedRequest & { readonly decisionSetId: string; readonly expectedVersion: number }): Promise<M4ConfirmedPlan>
-}
-
-export type M4FailureCode = 'catalog_not_ready' | 'network' | 'model_failed' | 'draft_conflict' | 'conflict' | 'not_found' | 'unknown'
-
-export class M4TheoryJudgmentFailure extends Error {
-  readonly code: M4FailureCode
-  readonly context?: { readonly workspace?: M4Workspace }
-
-  constructor(code: M4FailureCode, message: string, context?: { readonly workspace?: M4Workspace }) {
-    super(message)
-    this.name = 'M4TheoryJudgmentFailure'
-    this.code = code
-    this.context = context
-  }
 }
 
 export interface M4TheoryJudgmentProps {

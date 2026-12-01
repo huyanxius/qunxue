@@ -22,8 +22,8 @@ import {
   type TheoryUseAssignmentInput,
 } from '../../api/generated'
 import { apiClient } from '../../api/client'
+import { M4TheoryJudgmentFailure } from './m4TheoryJudgmentFailure'
 import {
-  M4TheoryJudgmentFailure,
   type M4Candidate,
   type M4ConfirmedPlan,
   type M4DecisionDraft,

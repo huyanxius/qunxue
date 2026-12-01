@@ -281,7 +281,7 @@ export function ResearchDocumentWorkbench({
     if (!editor || !activeSection) return
     editor.commands.setContent(activeSection.content || '在这里写下你的研究判断。每次用户编辑都会形成可恢复的文档版本。', { contentType: 'markdown' })
     setSaveState('saved')
-  }, [activeSectionId, document?.revision_id, editor])
+  }, [activeSection, activeSectionId, document?.revision_id, editor])
 
   useEffect(() => {
     if (document?.formatting) setFormattingDraft(document.formatting)

@@ -5,7 +5,7 @@ import { MyResearchPage, RecentResearchPanel } from '../../modules/account'
 import { PageContent, PageShell } from '../ui/PageShell'
 import { RouterLinkAdapter } from '../ui/RouterLinkAdapter'
 import { WorkbenchDestinations } from './WorkbenchDestinations'
-import { useAppLocale } from '../i18n/AppLocaleProvider'
+import { useAppLocale } from '../../i18n/appLocale'
 import './app-home.css'
 
 export function AppHomePage() {
