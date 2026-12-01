@@ -136,8 +136,8 @@ export type MutationIntent = {
 }
 
 export type AccountManagementApi = {
-  getAccount(): Promise<AccountProfile>
-  getCreditSummary(input?: { cursor?: string; limit?: number }): Promise<CreditSummary>
+  getAccount(signal?: AbortSignal): Promise<AccountProfile>
+  getCreditSummary(input?: { cursor?: string; limit?: number }, signal?: AbortSignal): Promise<CreditSummary>
   redeemCredits(input: MutationIntent & { code: string }): Promise<CreditRedemption>
   createCreditRedemptionCodes(input: MutationIntent & {
     count: number
@@ -163,7 +163,7 @@ export type AccountManagementApi = {
     newPassword: string
     revokeOtherSessions: boolean
   }): Promise<{ revokedSessionCount: number }>
-  listSessions(): Promise<AccountSession[]>
+  listSessions(signal?: AbortSignal): Promise<AccountSession[]>
   revokeSession(sessionId: string, intent: MutationIntent): Promise<void>
   requestDataExport(intent: MutationIntent): Promise<PersonalDataExport>
   deactivateAccount(input: MutationIntent & {

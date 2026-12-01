@@ -2,17 +2,28 @@ import { apiClient } from '../../api/client'
 import { ApiRequestError } from '../../api/error'
 import { subscribeToSessionRejected } from '../../api/sessionEvents'
 import {
+  getAccount,
+  getAccountCredits,
   getCurrentSession,
   deleteResearchTask,
+  listAccountSessions,
   listResearchTasks,
   loginSession,
   logoutSession,
   registerSession,
   sendRegistrationCode,
   requestAccountPasswordReset,
+  type CreditSummaryResponse,
+  type AccountSessionResponse,
   type SessionResponse,
 } from '../../api/generated'
 import type { AccountSession, MyResearchItem } from './types'
+import type {
+  AccountProfile,
+  AccountSession as AccountDeviceSession,
+  CreditSummary,
+} from './accountManagementModels'
+import { accountJson, toAccount } from './accountManagementCompat'
 
 export function watchSessionRejection(listener: () => void) {
   return subscribeToSessionRejected(listener)
@@ -31,6 +42,80 @@ function toAccountSession(response: SessionResponse): AccountSession {
       displayName: response.user.display_name,
     },
     expiresAt: response.expires_at,
+  }
+}
+
+export async function getAccountProfileViaApi(signal?: AbortSignal): Promise<AccountProfile> {
+  return toAccount(accountJson(await getAccount({
+    client: apiClient,
+    headers: { Accept: 'application/json' },
+    signal,
+  })))
+}
+
+export async function listAccountDeviceSessionsViaApi(signal?: AbortSignal): Promise<AccountDeviceSession[]> {
+  const response = await listAccountSessions({
+    client: apiClient,
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  return accountJson(response).items.map(toAccountDeviceSession)
+}
+
+function toAccountDeviceSession(value: AccountSessionResponse): AccountDeviceSession {
+  return {
+    sessionId: value.session_id,
+    current: value.current,
+    createdAt: value.created_at,
+    lastSeenAt: value.last_seen_at,
+    expiresAt: value.expires_at,
+    deviceLabel: value.device_label,
+    ipAddress: value.ip_address,
+  }
+}
+
+function creditQueryOptions({ cursor, limit }: { cursor?: string; limit?: number }) {
+  const offset = cursor ? Number(cursor) : undefined
+  if (cursor && (!Number.isSafeInteger(offset) || String(offset) !== cursor)) {
+    // The generated request uses an integer offset, but older callers pass
+    // server cursor strings. Keep non-canonical tokens and validation intact.
+    const search = new URLSearchParams({ cursor })
+    if (limit) search.set('limit', String(limit))
+    return { query: {}, querySerializer: () => search.toString() }
+  }
+  return { query: { cursor: offset, limit: limit || undefined } }
+}
+
+export async function getAccountCreditSummaryViaApi(
+  input: { cursor?: string; limit?: number } = {},
+  signal?: AbortSignal,
+): Promise<CreditSummary> {
+  const response = await getAccountCredits({
+    client: apiClient,
+    headers: { Accept: 'application/json' },
+    ...creditQueryOptions(input),
+    signal,
+  })
+  return toAccountCreditSummary(accountJson(response))
+}
+
+function toAccountCreditSummary(value: CreditSummaryResponse): CreditSummary {
+  return {
+    balance: value.balance,
+    creditLimit: value.credit_limit,
+    grantAmount: value.grant_amount,
+    isUnlimited: value.is_unlimited,
+    entries: value.entries.map((entry) => ({
+      entryId: entry.entry_id,
+      kind: entry.kind,
+      points: entry.points,
+      balanceAfter: entry.balance_after,
+      inputTokens: entry.input_tokens,
+      outputTokens: entry.output_tokens,
+      createdAt: entry.created_at,
+    })),
+    totalEntries: value.total_entries,
+    nextCursor: value.next_cursor,
   }
 }
 
