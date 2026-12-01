@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import json
+import re
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
+from qunxue_api.adapters.research_agent.web_research import (
+    _ensure_public_url,
+    _resolve_public_addresses,
+)
 from qunxue_api.modules.transcription import (
     ParsedTranscript,
     ProcessingLocation,
@@ -27,6 +34,7 @@ class DashScopeTranscriptionProvider:
         timeout_seconds: float = 180,
         poll_interval_seconds: float = 2,
         client: httpx.Client | None = None,
+        storage_transport: httpx.BaseTransport | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
@@ -34,7 +42,8 @@ class DashScopeTranscriptionProvider:
         self._processing_location = processing_location
         self._timeout_seconds = timeout_seconds
         self._poll_interval_seconds = poll_interval_seconds
-        self._client = client or httpx.Client(timeout=timeout_seconds)
+        self._client = client or httpx.Client(timeout=timeout_seconds, follow_redirects=False)
+        self._storage_transport = storage_transport
 
     @property
     def available(self) -> bool:
@@ -59,12 +68,11 @@ class DashScopeTranscriptionProvider:
             audio_url = self._upload(filename=filename, media_type=media_type, content=content)
             task_id = self._submit(audio_url)
             result_url = self._wait_for_result(task_id)
-            response = self._client.get(result_url)
-            response.raise_for_status()
-            segments = self._segments(response.json())
+            payload = self._storage_request("GET", result_url, limit=8 * 1024 * 1024)
+            segments = self._segments(json.loads(payload))
         except TranscriptionError:
             raise
-        except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
+        except (httpx.HTTPError, OSError, KeyError, TypeError, ValueError) as error:
             raise TranscriptionError("DashScope transcription request failed") from error
         return ParsedTranscript(source_format="dashscope_filetrans", segments=segments)
 
@@ -73,13 +81,16 @@ class DashScopeTranscriptionProvider:
             f"{self._base_url}/uploads",
             headers=self._headers(),
             params={"action": "getPolicy", "model": self._model},
+            follow_redirects=False,
         )
         response.raise_for_status()
         policy = response.json()["data"]
         safe_filename = Path(filename).name
         object_key = f"{policy['upload_dir'].rstrip('/')}/{safe_filename}"
-        upload = self._client.post(
+        self._storage_request(
+            "POST",
             policy["upload_host"],
+            limit=64 * 1024,
             data={
                 "OSSAccessKeyId": policy["oss_access_key_id"],
                 "policy": policy["policy"],
@@ -91,8 +102,33 @@ class DashScopeTranscriptionProvider:
             },
             files={"file": (safe_filename, content, media_type)},
         )
-        upload.raise_for_status()
         return f"oss://{object_key}"
+
+    def _storage_request(self, method: str, url: str, *, limit: int, **kwargs) -> bytes:
+        target = _ensure_public_url(url)
+        if (
+            target.scheme != "https" or target.port not in (None, 443)
+            or re.fullmatch(r"(?:[a-z0-9-]+\.)?oss-[a-z0-9-]+\.aliyuncs\.com", target.host) is None
+        ):
+            raise ValueError("Unsupported transcription storage destination")
+        addresses = _resolve_public_addresses(target)
+        # A new client per transfer carries no control-plane credentials or
+        # cookies, and cannot reuse a connection resolved before validation.
+        with httpx.Client(
+            timeout=self._timeout_seconds, follow_redirects=False, trust_env=False,
+            transport=self._storage_transport,
+        ) as client, client.stream(
+            method, target.copy_with(host=addresses[0]),
+            headers={"Host": target.host, "Accept-Encoding": "identity"},
+            extensions={"sni_hostname": target.host}, **kwargs,
+        ) as response:
+            response.raise_for_status()
+            result = bytearray()
+            for chunk in response.iter_bytes(chunk_size=65536):
+                if len(result) + len(chunk) > limit:
+                    raise ValueError("Transcription storage response too large")
+                result.extend(chunk)
+            return bytes(result)
 
     def _submit(self, audio_url: str) -> str:
         response = self._client.post(
@@ -111,16 +147,20 @@ class DashScopeTranscriptionProvider:
                     "diarization_enabled": True,
                 },
             },
+            follow_redirects=False,
         )
         response.raise_for_status()
         return str(response.json()["output"]["task_id"])
 
     def _wait_for_result(self, task_id: str) -> str:
+        if not task_id or task_id in {".", ".."}:
+            raise TranscriptionError("DashScope transcription returned an invalid task ID")
         deadline = time.monotonic() + self._timeout_seconds
         while time.monotonic() < deadline:
             response = self._client.get(
-                f"{self._base_url}/tasks/{task_id}",
+                f"{self._base_url}/tasks/{quote(task_id, safe='')}",
                 headers=self._headers(),
+                follow_redirects=False,
             )
             response.raise_for_status()
             output = response.json()["output"]
