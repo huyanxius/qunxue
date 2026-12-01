@@ -103,6 +103,7 @@ import { ProjectScopeMenu } from './ProjectScopeMenu'
 import { agentProjectShellCopy } from './projectShellCopy'
 import { conversationHistoryCopy } from './conversationHistoryCopy'
 import { agentComposerCopy } from './agentComposerCopy'
+import { getAgentAttachmentCopy } from './agentAttachmentCopy'
 import { ProjectConversationList } from './ProjectConversationList'
 import { deleteResearchProject, listResearchProjects, type ResearchProject } from '../../modules/research-projects'
 import { createMaterialFirstResearchProject } from '../../modules/socio-match-workspace'
@@ -145,12 +146,13 @@ type DeepResearchMockStage = 'idle' | 'clarifying' | 'planning' | 'researching' 
 type DeepResearchExportState = 'idle' | 'docx' | 'pdf'
 
 function attachmentStatusLabel(material: ResearchMaterial, locale: 'zh-CN' | 'en-US') {
-  if (material.unavailableReason === 'ocr_required') return locale === 'en-US' ? 'OCR required' : '需要 OCR'
-  if (material.unavailableReason === 'transcription_unavailable') return locale === 'en-US' ? 'Transcription unavailable' : '未配置转写'
-  if (material.unavailableReason === 'transcription_required') return locale === 'en-US' ? 'Transcription required' : '等待转写'
-  if (material.ingestionStatus === 'queued') return locale === 'en-US' ? 'Queued' : '等待解析'
-  if (material.ingestionStatus === 'failed' || material.status === 'failed') return locale === 'en-US' ? 'Failed' : '解析失败'
-  return locale === 'en-US' ? 'Processing' : '处理中'
+  const { status } = getAgentAttachmentCopy(locale)
+  if (material.unavailableReason === 'ocr_required') return status.ocrRequired
+  if (material.unavailableReason === 'transcription_unavailable') return status.transcriptionUnavailable
+  if (material.unavailableReason === 'transcription_required') return status.transcriptionRequired
+  if (material.ingestionStatus === 'queued') return status.queued
+  if (material.ingestionStatus === 'failed' || material.status === 'failed') return status.failed
+  return status.processing
 }
 
 const DEEP_RESEARCH_MOCK_STEPS = [
@@ -1195,7 +1197,7 @@ export function ResearchAgentConversationPage({
     pendingConversationId,
     conversationLoadGeneration,
     setError,
-    text,
+    errorCopy: getAgentAttachmentCopy(locale).errors,
   })
 
   useLayoutEffect(() => {

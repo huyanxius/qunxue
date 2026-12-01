@@ -7,6 +7,7 @@ import {
   prepareAgentMaterialContext,
   type ResearchMaterial,
 } from '../../modules/research-materials'
+import type { AgentAttachmentErrorCopy } from './agentAttachmentCopy'
 
 interface ConversationAttachmentScope {
   taskId: string | null | undefined
@@ -14,7 +15,7 @@ interface ConversationAttachmentScope {
   pendingConversationId: RefObject<string | null>
   conversationLoadGeneration: RefObject<number>
   setError: (message: string | null) => void
-  text: (zh: string, en: string) => string
+  errorCopy: AgentAttachmentErrorCopy
 }
 
 /** Owns composer attachment selection and ingress, not the saved turn or page lifecycle. */
@@ -24,7 +25,7 @@ export function useConversationAttachments({
   pendingConversationId,
   conversationLoadGeneration,
   setError,
-  text,
+  errorCopy,
 }: ConversationAttachmentScope) {
   const [materialPickerOpen, setMaterialPickerOpen] = useState(false)
   const [materialPickerLoading, setMaterialPickerLoading] = useState(false)
@@ -59,7 +60,7 @@ export function useConversationAttachments({
     try {
       setAvailableMaterials(await listAgentMaterials())
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : text('研究材料暂时无法加载。', 'Research materials are unavailable.'))
+      setError(cause instanceof Error ? cause.message : errorCopy.libraryUnavailable)
       setMaterialPickerOpen(false)
     } finally {
       setMaterialPickerLoading(false)
@@ -73,7 +74,7 @@ export function useConversationAttachments({
         return current.filter((item) => item.materialId !== material.materialId)
       }
       if (current.length >= 20) {
-        setError(text('每轮最多附加 20 份研究材料。', 'You can attach up to 20 research materials per turn.'))
+        setError(errorCopy.limit)
         return current
       }
       return [...current, material]
@@ -85,12 +86,12 @@ export function useConversationAttachments({
     const generation = conversationLoadGeneration.current
     const unsupported = files.find((file) => !isSupportedResearchMaterialFile(file))
     if (unsupported) {
-      setError(text(`不支持“${unsupported.name}”的文件格式。`, `The file type for “${unsupported.name}” is not supported.`))
+      setError(errorCopy.unsupportedFormat(unsupported.name))
       return
     }
     const remaining = Math.max(0, 20 - attachedMaterials.length)
     if (files.length > remaining) {
-      setError(text('每轮最多附加 20 份研究材料。', 'You can attach up to 20 research materials per turn.'))
+      setError(errorCopy.limit)
       return
     }
     setMaterialUploading(true)
@@ -113,7 +114,7 @@ export function useConversationAttachments({
         setAvailableMaterials((current) => [material, ...current.filter((item) => item.materialId !== material.materialId)])
       }
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : text('研究材料上传失败。', 'Research material upload failed.'))
+      setError(cause instanceof Error ? cause.message : errorCopy.uploadFailed)
     } finally {
       setMaterialUploading(false)
       if (materialFileInputRef.current) materialFileInputRef.current.value = ''
