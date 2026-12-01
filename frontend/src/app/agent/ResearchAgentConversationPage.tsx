@@ -101,6 +101,7 @@ import { ProjectCreatePopover } from './ProjectCreatePopover'
 import { ProjectScopeMenu } from './ProjectScopeMenu'
 import { agentProjectShellCopy } from './projectShellCopy'
 import { conversationHistoryCopy } from './conversationHistoryCopy'
+import { agentComposerCopy } from './agentComposerCopy'
 import { ProjectConversationList } from './ProjectConversationList'
 import { deleteResearchProject, listResearchProjects, type ResearchProject } from '../../modules/research-projects'
 import { createMaterialFirstResearchProject } from '../../modules/socio-match-workspace'
@@ -2440,6 +2441,7 @@ export function ResearchAgentConversationPage({
     </div>
   ) : undefined
 
+  const composerCopy = agentComposerCopy(locale)
   const conversationSurface = (
         <section
           className={`research-agent-page new-research research-agent-conversation${embedded ? ' research-agent-conversation--embedded new-research__agent-panel is-agent-synced' : ''} ${isEmpty ? 'is-empty' : 'is-conversation'}${landingBackdropPhase === 'leaving' ? ' is-transitioning' : ''}${!embedded && railMounted ? ' is-rail-mounted' : ''}${!embedded && contextOpen ? ' is-rail-open' : ''}`}
@@ -2656,32 +2658,32 @@ export function ResearchAgentConversationPage({
                 ) : null}
                 {composerPrefix}
                 {attachedMaterials.length || materialUploading ? (
-                  <div className="research-agent-composer__attachments" aria-label={text('本轮附件', 'Attachments for this turn')}>
+                  <div className="research-agent-composer__attachments" aria-label={composerCopy.attachments.region}>
                     {attachedMaterials.map((material) => (
                       <span className={`research-agent-composer__attachment is-${material.status}`} key={material.materialId}>
                         <FileTextIcon size={14} aria-hidden="true" />
                         <span title={material.filename}>{material.filename}</span>
-                        <small>{material.status === 'ready' ? text('已添加', 'Added') : attachmentStatusLabel(material, locale)}</small>
+                        <small>{material.status === 'ready' ? composerCopy.attachments.added : attachmentStatusLabel(material, locale)}</small>
                         <button
                           type="button"
                           disabled={isBusy}
-                          aria-label={text(`移除附件 ${material.filename}`, `Remove attachment ${material.filename}`)}
+                          aria-label={composerCopy.attachments.remove(material.filename)}
                           onClick={() => removeAttachedMaterial(material.materialId)}
                         ><XIcon size={12} /></button>
                       </span>
                     ))}
-                    {materialUploading ? <BrandLoading compact message={text('正在上传…', 'Uploading…')} /> : null}
+                    {materialUploading ? <BrandLoading compact message={composerCopy.attachments.uploading} /> : null}
                   </div>
                 ) : null}
                 <textarea
                   ref={composerInputRef}
-                  aria-label={composerAriaLabel ?? text('问社会学 Agent', 'Ask the Sociology Agent')}
+                  aria-label={composerAriaLabel ?? composerCopy.input.label}
                   disabled={isBusy}
                   maxLength={MAX_AGENT_MESSAGE_LENGTH}
                   value={draft}
                   onChange={(event) => updateDraft(event.target.value)}
                   onKeyDown={handleKeyDown}
-                  placeholder={text('问一个问题，或描述你正在理解的现象', 'Ask a question or describe a phenomenon you are trying to understand')}
+                  placeholder={composerCopy.input.placeholder}
                   rows={1}
                 />
                 <input
@@ -2700,7 +2702,7 @@ export function ResearchAgentConversationPage({
                       ref={materialMenuButtonRef}
                       type="button"
                       className="research-agent-composer__add"
-                      aria-label={text('添加研究材料', 'Add research material')}
+                      aria-label={composerCopy.attachments.add}
                       aria-expanded={materialMenuOpen}
                       aria-controls="research-agent-material-menu"
                       disabled={materialUploading || (isBusy && !embedded)}
@@ -2716,19 +2718,19 @@ export function ResearchAgentConversationPage({
                         id="research-agent-material-menu"
                         className="research-agent-composer__material-menu"
                         role="menu"
-                        aria-label={text('添加研究材料', 'Add research material')}
+                        aria-label={composerCopy.attachments.add}
                       >
                         <button type="button" role="menuitem" disabled={isBusy} onClick={() => {
                           setMaterialMenuOpen(false)
                           materialFileInputRef.current?.click()
                         }}>
-                          <FilePlusIcon size={18} /><span>{text('上传文件', 'Upload a file')}</span>
+                          <FilePlusIcon size={18} /><span>{composerCopy.attachments.upload}</span>
                         </button>
                         <button type="button" role="menuitem" disabled={isBusy} onClick={() => { setMaterialMenuOpen(false); void openMaterialAttachmentPicker() }}>
-                          <FolderOpenIcon size={18} /><span>{text('从研究材料添加', 'Add from research materials')}</span>
+                          <FolderOpenIcon size={18} /><span>{composerCopy.attachments.fromLibrary}</span>
                         </button>
                         <button type="button" role="menuitem" onClick={openResearchMaterials}>
-                          <LinkSimpleIcon size={18} /><span>{text('查看材料库', 'Open material library')}</span>
+                          <LinkSimpleIcon size={18} /><span>{composerCopy.attachments.openLibrary}</span>
                         </button>
                       </div>
                     ) : null}
@@ -2736,41 +2738,41 @@ export function ResearchAgentConversationPage({
                   <button
                     type="button"
                     className={`research-agent-composer__web-search${webSearchEnabled ? ' is-active' : ''}`}
-                    aria-label={text('联网搜索', 'Web search')}
+                    aria-label={composerCopy.web.search}
                     aria-pressed={webSearchEnabled}
                     disabled={isBusy}
                     onClick={() => setWebSearchEnabled((enabled) => !enabled)}
                   >
                     <GlobeHemisphereWestIcon size={16} />
-                    <span>{webSearchEnabled ? text('联网已开启', 'Web on') : text('联网搜索', 'Web search')}</span>
+                    <span>{webSearchEnabled ? composerCopy.web.on : composerCopy.web.search}</span>
                   </button>
                   <ProjectScopeMenu projects={projects} taskId={taskId} disabled={isBusy || materialUploading} onChange={switchComposerProject} />
                 </div>
                 <div className="research-agent-composer__mode-entry" ref={modeMenuRef}>
                   {deepResearchIntroVisible ? (
-                    <aside className="deep-research-intro" role="dialog" aria-label={text('深入研究介绍', 'Deep research introduction')}>
+                    <aside className="deep-research-intro" role="dialog" aria-label={composerCopy.mode.intro.label}>
                       <button
                         className="deep-research-intro__close"
                         type="button"
-                        aria-label={text('关闭深入研究介绍', 'Close deep research introduction')}
+                        aria-label={composerCopy.mode.intro.close}
                         onClick={() => setDeepResearchIntroVisible(false)}
                       >
                         <XIcon size={16} weight="bold" />
                       </button>
                       <img src={deepResearchGuidance} alt="" />
                       <div className="deep-research-intro__body">
-                        <p className="deep-research-intro__eyebrow">{text('新功能', 'New feature')}</p>
-                        <h2>{text('深入研究', 'Deep research')}</h2>
-                        <p>{text('让 Agent 多轮检索知识库与网页，整理出一份带证据的研究结果。', 'Ask the Agent to search your knowledge base and the web, then shape the evidence into a research result.')}</p>
+                        <p className="deep-research-intro__eyebrow">{composerCopy.mode.intro.newFeature}</p>
+                        <h2>{composerCopy.mode.deepResearch}</h2>
+                        <p>{composerCopy.mode.intro.description}</p>
                         <div className="deep-research-intro__actions">
                           <button type="button" className="deep-research-intro__dismiss" onClick={() => setDeepResearchIntroVisible(false)}>
-                            {text('稍后再说', 'Maybe later')}
+                            {composerCopy.mode.intro.later}
                           </button>
                           <button type="button" className="deep-research-intro__try" onClick={() => {
                             setComposerMode('deep-research')
                             setDeepResearchIntroVisible(false)
                           }}>
-                            {text('试试看', 'Try it')}
+                            {composerCopy.mode.intro.tryIt}
                           </button>
                         </div>
                       </div>
@@ -2780,7 +2782,7 @@ export function ResearchAgentConversationPage({
                     ref={modeMenuButtonRef}
                     type="button"
                     className={`research-agent-composer__mode-button${composerMode === 'deep-research' ? ' is-deep-research' : ''}`}
-                    aria-label={text('选择 Agent 模式', 'Choose Agent mode')}
+                    aria-label={composerCopy.mode.choose}
                     aria-expanded={modeMenuOpen}
                     aria-controls="research-agent-mode-menu"
                     disabled={isBusy}
@@ -2789,7 +2791,7 @@ export function ResearchAgentConversationPage({
                       setModeMenuOpen((open) => !open)
                     }}
                   >
-                    <span className="research-agent-composer__mode-label">{composerMode === 'deep-research' ? text('深入研究', 'Deep research') : text('标准', 'Standard')}</span>
+                    <span className="research-agent-composer__mode-label">{composerMode === 'deep-research' ? composerCopy.mode.deepResearch : composerCopy.mode.standard}</span>
                     <CaretDownIcon size={13} weight="bold" />
                   </button>
                   {modeMenuOpen ? (
@@ -2797,7 +2799,7 @@ export function ResearchAgentConversationPage({
                       id="research-agent-mode-menu"
                       className="research-agent-composer__material-menu research-agent-composer__mode-menu"
                       role="menu"
-                      aria-label={text('选择 Agent 模式', 'Choose Agent mode')}
+                      aria-label={composerCopy.mode.choose}
                     >
                       <button
                         type="button"
@@ -2809,8 +2811,8 @@ export function ResearchAgentConversationPage({
                         }}
                       >
                         <span className="research-agent-composer__mode-copy">
-                          <strong>{text('标准模式', 'Standard mode')}</strong>
-                          <small>{text('知识库优先，按需补充联网资料', 'Knowledge first, with web sources as needed')}</small>
+                          <strong>{composerCopy.mode.standardTitle}</strong>
+                          <small>{composerCopy.mode.standardDescription}</small>
                         </span>
                         {composerMode === 'standard' ? <CheckIcon size={14} weight="bold" /> : null}
                       </button>
@@ -2825,11 +2827,8 @@ export function ResearchAgentConversationPage({
                         }}
                       >
                         <span className="research-agent-composer__mode-copy">
-                          <strong>{text('深入研究', 'Deep research')}</strong>
-                          <small>{text(
-                            '最大思考强度，多轮检索知识库与网页，并形成详细研究计划',
-                            'Maximum reasoning with multi-round knowledge and web research',
-                          )}</small>
+                          <strong>{composerCopy.mode.deepResearch}</strong>
+                          <small>{composerCopy.mode.deepResearchDescription}</small>
                         </span>
                         {composerMode === 'deep-research' ? <CheckIcon size={14} weight="bold" /> : null}
                       </button>
@@ -2838,7 +2837,7 @@ export function ResearchAgentConversationPage({
                 </div>
                 <button
                   type={canStopGeneration ? 'button' : 'submit'}
-                  aria-label={canStopGeneration ? text('停止生成', 'Stop generating') : isBusy ? text('Agent 正在加载', 'Agent is loading') : text('发送给社会学 Agent', 'Send to the Sociology Agent')}
+                  aria-label={canStopGeneration ? composerCopy.send.stop : isBusy ? composerCopy.send.loading : composerCopy.send.submit}
                   className={`research-agent-composer__send${canStopGeneration ? ' is-stop' : ''}`}
                   disabled={isBusy ? !canStopGeneration : !canSubmit}
                   onClick={canStopGeneration ? stopGeneration : undefined}
