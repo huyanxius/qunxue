@@ -247,6 +247,7 @@ export function ResearchDocumentWorkbench({
     custom_css: null,
   })
   const [exportState, setExportState] = useState<'idle' | 'working'>('idle')
+  const [docxExportFailed, setDocxExportFailed] = useState(false)
   const [activeSectionId, setActiveSectionId] = useState<SectionKey>(mode === 'match' ? M4_SECTIONS[0][0] : M5_SECTIONS[0][0])
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [error, setError] = useState<string | null>(null)
@@ -782,6 +783,7 @@ export function ResearchDocumentWorkbench({
   async function exportFormalDocument(kind: 'markdown' | 'docx' | 'pdf' | 'audit') {
     if (!document || exportState === 'working') return
     setExportState('working')
+    if (kind === 'docx') setDocxExportFailed(false)
     try {
       const exported = await loadFormalExport()
       if (!exported) return
@@ -817,14 +819,18 @@ export function ResearchDocumentWorkbench({
       if (kind === 'docx') {
         const textContainer = globalThis.document.createElement('div')
         textContainer.innerHTML = bibliographyHtml
-        const blob = await createDocxExport({
-          title: String(formal.title ?? document.title),
-          templateId: templateId as DocumentTemplateId,
-          sections,
-          citationAudit: citations,
-          bibliographyText: textContainer.textContent ?? '',
-        })
-        downloadBlob(blob, exported.filename.replace(/\.md$/i, '.docx'))
+        try {
+          const blob = await createDocxExport({
+            title: String(formal.title ?? document.title),
+            templateId: templateId as DocumentTemplateId,
+            sections,
+            citationAudit: citations,
+            bibliographyText: textContainer.textContent ?? '',
+          })
+          downloadBlob(blob, exported.filename.replace(/\.md$/i, '.docx'))
+        } catch {
+          setDocxExportFailed(true)
+        }
         return
       }
       openPrintPreview(buildPrintableDocument({
@@ -936,6 +942,7 @@ export function ResearchDocumentWorkbench({
               <button className="qx-tool-control" type="button" disabled={!document || exportState === 'working'} onClick={() => void exportFormalDocument('docx')}>下载 DOCX</button>
               <button className="qx-tool-control" type="button" disabled={!document || exportState === 'working'} onClick={() => void exportFormalDocument('pdf')}>打印或另存 PDF</button>
               <button className="qx-tool-control" type="button" disabled={!document || exportState === 'working'} onClick={() => void exportFormalDocument('audit')}>下载审计 JSON</button>
+              {docxExportFailed ? <p role="alert">未能下载 DOCX。请保存修改，刷新页面后重试。</p> : null}
             </div>
           </details>
           <button className="qx-tool-control" type="button" onClick={() => void confirmDocument()} disabled={!document || document.status === 'confirmed'}>{document?.status === 'confirmed' ? '已确认' : '确认版本'}</button>

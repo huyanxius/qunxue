@@ -22,7 +22,6 @@ import brandMarkSvg from '../../assets/qunxue-brand-mark.svg?raw'
 import { BRAND_MARK_PNG_BASE64 } from './brandMarkPng'
 import {
   referenceGroupTitles,
-  researchReportFilename,
   type ResearchReferenceGroup,
   type ResearchReport,
 } from './researchReportContent'
@@ -348,8 +347,4 @@ export async function createResearchReportDocx(report: ResearchReport) {
     }],
   })
   return await Packer.toBlob(document)
-}
-
-export function researchReportDocxFilename(report: ResearchReport) {
-  return researchReportFilename(report, 'docx')
 }
