@@ -220,6 +220,11 @@
 
 .qx-library__list { display: grid; gap: var(--qx-space-2); width: 100%; max-width: 720px; margin: 0 auto; padding: 0; list-style: none; }
 
+.qx-library__page-controls { display: grid; justify-items: center; gap: var(--qx-space-2); color: var(--qx-color-muted); font-size: var(--qx-text-meta); }
+.qx-library__page-controls p { margin: 0; }
+.qx-library__page-controls [role="alert"] { color: var(--qx-color-danger); }
+
+
 /*
  * 一行材料是一张卡，不是被分割线切开的一条。通栏细线把列表压成表格，每一行都在说
  * 「我是一张表的第 n 行」；材料是一个个可以打开的东西，卡片才对得上这件事。

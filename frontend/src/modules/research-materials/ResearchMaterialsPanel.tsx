@@ -1,6 +1,6 @@
 import type { MaterialsSharedUi } from '../../ui'
 import { ArchiveBoxIcon, CheckCircleIcon, WarningCircleIcon, XIcon } from '@phosphor-icons/react'
-import { useEffect, useRef, useState, type ReactNode, type ChangeEvent } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode, type ChangeEvent } from 'react'
 
 import { MaterialAnnotationDrawer, type AnnotationKind } from './MaterialAnnotationDrawer'
 import { MaterialLibraryView } from './MaterialLibraryView'
@@ -27,7 +27,6 @@ import {
   deleteResearchMaterial,
   getResearchMaterial,
   getResearchMaterialSegment,
-  listResearchMaterials,
   reparseResearchMaterial,
   searchResearchMaterials,
   uploadResearchMaterial,
@@ -45,6 +44,7 @@ import {
   selectionDraftFromDomRange,
   type ResearchMaterialSelectionDraft,
 } from './researchMaterialSelection'
+import { useResearchMaterialWindow } from './useResearchMaterialWindow'
 import './research-materials.css'
 
 const READER_PAGE_SIZE = 24
@@ -57,6 +57,7 @@ type ResearchMaterialsPanelProps = {
   readonly taskId: string
   readonly onClose?: () => void
   readonly presentation?: 'dialog' | 'workspace'
+  readonly enableMaterialKeyset?: boolean
   readonly sharedUi?: MaterialsSharedUi
   readonly onMaterialDeleted?: (materialId: string) => void
   readonly initialMaterialId?: string | null
@@ -85,6 +86,7 @@ export function ResearchMaterialsPanel({
   refreshKey = 0,
   onClose,
   presentation = 'dialog',
+  enableMaterialKeyset = false,
   sharedUi,
   onMaterialDeleted,
   initialMaterialId = null,
@@ -92,10 +94,12 @@ export function ResearchMaterialsPanel({
   initialParseId = null,
   onWorkspaceLocationChange,
 }: ResearchMaterialsPanelProps) {
-  const [materials, setMaterials] = useState<ResearchMaterial[]>([])
+  const keyset = presentation === 'workspace' && enableMaterialKeyset
+  const {
+    materials, setMaterials, loading, loadError, cursor, loadingMore, pageError, loadMore, cancelPendingReads, refreshHead,
+  } = useResearchMaterialWindow(taskId, keyset)
   const [selectedMaterial, setSelectedMaterial] = useState<ResearchMaterial | null>(null)
   const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(initialSegmentId)
-  const [loading, setLoading] = useState(true)
   const [detailLoading, setDetailLoading] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [busyMaterialId, setBusyMaterialId] = useState<string | null>(null)
@@ -127,8 +131,6 @@ export function ResearchMaterialsPanel({
   const [analysisMemos, setAnalysisMemos] = useState<AnalysisMemo[]>([])
   const [analysisCodebook, setAnalysisCodebook] = useState<CodebookEntry[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const materialsLoadGeneration = useRef(0)
-  const materialsLoadAbortController = useRef<AbortController | null>(null)
   const materialDetailGeneration = useRef(0)
   const materialDetailAbortController = useRef<AbortController | null>(null)
   const segmentGeneration = useRef(0)
@@ -137,44 +139,6 @@ export function ResearchMaterialsPanel({
   const segmentRefs = useRef(new Map<string, HTMLElement>())
   const scrolledCitationTarget = useRef<string | null>(null)
   const analysisLoadGeneration = useRef(0)
-  const pendingMaterialIds = materials
-    .filter((material) => material.ingestionStatus === 'queued' || material.ingestionStatus === 'processing')
-    .map((material) => material.materialId)
-    .join(',')
-
-  async function loadMaterials(signal?: AbortSignal) {
-    const requestGeneration = ++materialsLoadGeneration.current
-    setLoading(true)
-    setError(null)
-    try {
-      const result = await listResearchMaterials(taskId, signal)
-      if (signal?.aborted || requestGeneration !== materialsLoadGeneration.current) return
-      setMaterials(result.items.filter((item) => item.status !== 'deleted'))
-    } catch (cause: unknown) {
-      if (
-        (cause as { name?: string } | null)?.name !== 'AbortError'
-        && !signal?.aborted
-        && requestGeneration === materialsLoadGeneration.current
-      ) {
-        setError(cause instanceof Error ? cause.message : '研究材料暂时无法加载。')
-      }
-    } finally {
-      if (!signal?.aborted && requestGeneration === materialsLoadGeneration.current) setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    const controller = new AbortController()
-    materialsLoadAbortController.current?.abort()
-    materialsLoadAbortController.current = controller
-    void loadMaterials(controller.signal)
-    return () => {
-      controller.abort()
-      if (materialsLoadAbortController.current === controller) materialsLoadAbortController.current = null
-      materialsLoadGeneration.current += 1
-    }
-  }, [taskId])
-
   useEffect(() => {
     const query = librarySearchQuery.trim()
     if (!query) {
@@ -206,29 +170,6 @@ export function ResearchMaterialsPanel({
     }
   }, [librarySearchQuery, taskId])
 
-  useEffect(() => {
-    if (!pendingMaterialIds) return undefined
-    let active = true
-    let inFlight = false
-    const controller = new AbortController()
-    const refresh = () => {
-      if (inFlight) return
-      inFlight = true
-      void listResearchMaterials(taskId, controller.signal)
-        .then((result) => {
-          if (active) setMaterials(result.items.filter((item) => item.status !== 'deleted'))
-        })
-        .catch(() => undefined)
-        .finally(() => { inFlight = false })
-    }
-    const timer = window.setInterval(refresh, 750)
-    return () => {
-      active = false
-      window.clearInterval(timer)
-      controller.abort()
-    }
-  }, [pendingMaterialIds, taskId])
-
   async function refreshAnalysis(signal?: AbortSignal) {
     const generation = ++analysisLoadGeneration.current
     try {
@@ -259,10 +200,8 @@ export function ResearchMaterialsPanel({
 
   useEffect(() => {
     return () => {
-      materialsLoadAbortController.current?.abort()
       materialDetailAbortController.current?.abort()
       segmentAbortController.current?.abort()
-      materialsLoadGeneration.current += 1
       materialDetailGeneration.current += 1
       segmentGeneration.current += 1
     }
@@ -306,13 +245,20 @@ export function ResearchMaterialsPanel({
   }, [annotationNotice])
 
   useEffect(() => {
-    if (!initialMaterialId || initialSelectionApplied.current || !materials.length) return
+    if (keyset || !initialMaterialId || initialSelectionApplied.current || !materials.length) return
     const target = materials.find((item) => item.materialId === initialMaterialId)
     if (target) {
       initialSelectionApplied.current = true
       void selectMaterial(target, initialParseId, initialSegmentId)
     }
-  }, [initialMaterialId, initialParseId, initialSegmentId, materials])
+  }, [initialMaterialId, initialParseId, initialSegmentId, keyset, materials])
+
+  const openExplicitMaterial = useEffectEvent((materialId: string) => {
+    void selectMaterial(materialId, initialParseId, initialSegmentId)
+  })
+  useEffect(() => {
+    if (keyset && initialMaterialId) openExplicitMaterial(initialMaterialId)
+  }, [initialMaterialId, initialParseId, initialSegmentId, keyset, taskId])
 
   useEffect(() => {
     if (
@@ -340,7 +286,7 @@ export function ResearchMaterialsPanel({
 
   useEffect(() => {
     if (!onWorkspaceLocationChange) return
-    if (initialMaterialId && !selectedMaterial) return
+    if ((keyset || initialMaterialId) && !selectedMaterial) return
     const selectedSegment = selectedMaterial?.segments?.find((segment) => segment.segmentId === selectedSegmentId)
     const mediaSelected = selectedMaterial ? isMediaResearchMaterial(selectedMaterial) : false
     if (mediaSelected && !mediaLocation) return
@@ -352,9 +298,11 @@ export function ResearchMaterialsPanel({
           ?? (selectedMaterial?.materialId === initialMaterialId ? initialParseId : null),
       segmentId: mediaSelected ? mediaLocation?.segmentId ?? null : selectedSegmentId,
     })
-  }, [initialMaterialId, initialParseId, mediaLocation, onWorkspaceLocationChange, selectedMaterial, selectedSegmentId])
+  }, [initialMaterialId, initialParseId, keyset, mediaLocation, onWorkspaceLocationChange, selectedMaterial, selectedSegmentId])
 
-  async function selectMaterial(material: ResearchMaterial, parseId: string | null = null, segmentId: string | null = null) {
+  async function selectMaterial(target: ResearchMaterial | string, parseId: string | null = null, segmentId: string | null = null) {
+    const material = typeof target === 'string' ? null : target
+    const materialId = typeof target === 'string' ? target : target.materialId
     const requestGeneration = ++materialDetailGeneration.current
     materialDetailAbortController.current?.abort()
     const controller = new AbortController()
@@ -363,16 +311,16 @@ export function ResearchMaterialsPanel({
     segmentGeneration.current += 1
     if (
       selectionDraft
-      && (selectionDraft.materialId !== material.materialId || (parseId && selectionDraft.parseId !== parseId))
+      && (selectionDraft.materialId !== materialId || (parseId && selectionDraft.parseId !== parseId))
     ) clearSelectionDraft()
     setSelectedMaterial(material)
     setMediaLocation(null)
     setSelectedSegmentId(segmentId)
-    setReaderPage(segmentId && material.segments ? Math.floor(Math.max(0, material.segments.findIndex((item) => item.segmentId === segmentId)) / READER_PAGE_SIZE) : 0)
+    setReaderPage(segmentId && material?.segments ? Math.floor(Math.max(0, material.segments.findIndex((item) => item.segmentId === segmentId)) / READER_PAGE_SIZE) : 0)
     setReaderQuery('')
     setSearchOpen(false)
     setArchiveOpen(false)
-    if (material.segments && !parseId) {
+    if (material?.segments && !parseId) {
       setDetailLoading(false)
       if (materialDetailAbortController.current === controller) materialDetailAbortController.current = null
       return
@@ -380,8 +328,11 @@ export function ResearchMaterialsPanel({
     setDetailLoading(true)
     setError(null)
     try {
-      const detail = await getResearchMaterial(taskId, material.materialId, controller.signal, parseId)
+      const detail = await getResearchMaterial(taskId, materialId, controller.signal, parseId)
       if (controller.signal.aborted || requestGeneration !== materialDetailGeneration.current) return
+      if (keyset && (detail.materialId !== materialId || detail.taskId !== taskId)) {
+        throw new Error('研究材料不属于当前研究。')
+      }
       setSelectedMaterial(detail)
       if (segmentId) {
         const targetIndex = (detail.segments ?? []).findIndex((item) => item.segmentId === segmentId)
@@ -470,10 +421,7 @@ export function ResearchMaterialsPanel({
     }
     // A list response that started before the upload must not erase the
     // locally inserted material when it eventually resolves.
-    materialsLoadAbortController.current?.abort()
-    materialsLoadAbortController.current = null
-    materialsLoadGeneration.current += 1
-    setLoading(false)
+    cancelPendingReads()
     setUploading(true)
     try {
       const created = await uploadResearchMaterial(taskId, file, kind)
@@ -501,6 +449,7 @@ export function ResearchMaterialsPanel({
   }
 
   async function retry(material: ResearchMaterial) {
+    if (keyset) cancelPendingReads()
     setBusyMaterialId(material.materialId)
     setError(null)
     if (selectionDraft?.materialId === material.materialId) clearSelectionDraft()
@@ -517,6 +466,7 @@ export function ResearchMaterialsPanel({
 
   async function remove(material: ResearchMaterial) {
     if (!globalThis.confirm(`确定删除“${material.filename}”？删除后，Agent 将不能再检索或引用它。`)) return
+    if (keyset) cancelPendingReads()
     setBusyMaterialId(material.materialId)
     setError(null)
     try {
@@ -765,7 +715,7 @@ export function ResearchMaterialsPanel({
     <MaterialLibraryView
       materials={materials}
       loading={loading}
-      error={error}
+      error={error ?? loadError}
       notice={uploadNotice}
       uploading={uploading}
       busyMaterialId={busyMaterialId}
@@ -782,9 +732,14 @@ export function ResearchMaterialsPanel({
       searchLoading={librarySearchLoading}
       searchError={librarySearchError}
       onSearchQueryChange={setLibrarySearchQuery}
+      browseStatus={cursor.kind === 'unsupported' ? undefined : cursor.kind}
+      loadingMore={loadingMore}
+      pageError={pageError}
+      onLoadMore={() => { void loadMore() }}
       onOpenSearchResult={(hit) => {
         const material = materials.find((item) => item.materialId === hit.materialId)
         if (material) void selectMaterial(material, hit.parseId, hit.segmentId)
+        else if (keyset) void selectMaterial(hit.materialId, hit.parseId, hit.segmentId)
       }}
     />
   )
@@ -829,7 +784,7 @@ export function ResearchMaterialsPanel({
                   taskId={taskId}
                   selectedMaterial={selectedMaterial}
                   materials={materials}
-                  onMaterialsChanged={() => { void loadMaterials() }}
+                  onMaterialsChanged={() => { void refreshHead() }}
                 />
               </div>
             </aside>

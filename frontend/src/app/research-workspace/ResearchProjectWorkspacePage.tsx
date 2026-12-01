@@ -275,6 +275,7 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
   }
 
   const MaterialsPanel = tool === 'materials' ? SharedMaterialsPilot : ResearchMaterialsPanel
+  const enableMaterialKeyset = import.meta.env.VITE_RESEARCH_MATERIALS_KEYSET === '1' && tool === 'materials'
   const codingWorkspace = (tool === 'materials' || tool === 'analysis') && Boolean(position.materialId)
   const agentPanel = <ResearchAgentConversationPage
     embedded
@@ -297,6 +298,7 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
       key={`${taskId}:coding`}
       taskId={taskId}
       presentation="workspace"
+      enableMaterialKeyset={enableMaterialKeyset}
       initialMaterialId={position.materialId ?? null}
       initialParseId={position.parseId ?? null}
       initialSegmentId={position.segmentId ?? null}
@@ -312,7 +314,7 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
   </section></PageShell>
 
   const center = tool === 'materials'
-    ? <MaterialsPanel taskId={taskId} presentation="workspace" onWorkspaceLocationChange={updateMaterialLocation} />
+    ? <MaterialsPanel key={enableMaterialKeyset ? taskId : undefined} taskId={taskId} presentation="workspace" enableMaterialKeyset={enableMaterialKeyset} onWorkspaceLocationChange={updateMaterialLocation} />
     : tool === 'analysis'
       ? <ResearchAnalysisPanel taskId={taskId} refreshKey={centerRefreshKey} />
       : tool === 'method'
