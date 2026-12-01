@@ -140,6 +140,18 @@ describe('M4TheoryJudgment', () => {
     vi.useRealTimers()
   })
 
+  it('shows unsupported evidence URLs as text while preserving ordinary sources', async () => {
+    const value = workspace({ matchRun: { ...workspace().matchRun, candidates: [{ ...candidate,
+      supportingEvidence: [{ ...evidence, sourceUrl: 'data:text/html,<script>alert(1)</script>', sourceTitle: '合成危险来源' }],
+    }] } })
+    render(<M4TheoryJudgment task={{ taskId: 'task-1', taskVersion: 7, matchRunId: 'match-1', theoryPlanId: null, phenomenonQueryId: 'phenomenon-1', phenomenonVersion: 2, canStartMatching: false }} gateway={gateway(value)} />)
+    await screen.findByRole('article', { name: '候选理论：时间贫困理论' })
+    expect(screen.queryByRole('link', { name: /合成危险来源/ })).not.toBeInTheDocument()
+    expect(screen.getByText('合成危险来源', { selector: 'span' })).toBeVisible()
+    expect(screen.getAllByRole('link', { name: /社区关系与时间压力/ })[0])
+      .toHaveAttribute('href', 'https://example.org/source-1')
+  })
+
   it('starts one matching request while StrictMode remounts the initial effect', async () => {
     const service = gateway()
     const pending = deferred<M4Workspace>()
