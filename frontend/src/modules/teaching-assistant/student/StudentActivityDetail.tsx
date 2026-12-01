@@ -1,6 +1,7 @@
 import { BrandLoading } from '../../../ui/BrandLoading'
 import { useEffect, useRef, useState } from 'react'
 import { DocumentSourceSegment, DocumentSourceView, DocumentWorkspace, DocumentWorkspaceToolbar, type ResearchMaterialSegment } from '../../research-materials'
+import type { StudentHistoryRecord } from '../studentHistoryModels'
 import { getTeachingSource, type getTeachingActivity } from '../teachingApi'
 import '../../research-materials/research-materials.css'
 
@@ -9,9 +10,9 @@ type Result = NonNullable<Activity['result']>
 type Citation = NonNullable<Result['citations']>[number]
 type Source = Awaited<ReturnType<typeof getTeachingSource>>
 export function StudentActivityDetail({ activity, records, busy, onSave, onRun, onShare, onRevision, onOpen, onDirty }: {
-  activity: Activity; records: Activity[]; busy: boolean
+  activity: Activity; records: StudentHistoryRecord[]; busy: boolean
   onSave: (input: Activity['input'], run: boolean) => void; onRun: () => void; onShare: (value: boolean) => void
-  onRevision: () => void; onOpen: (activity: Activity) => void; onDirty: (dirty: boolean) => void
+  onRevision: () => void; onOpen: (id: string) => void; onDirty: (dirty: boolean) => void
 }) {
   const [input, setInput] = useState(activity.input)
   const inputSignature = JSON.stringify(activity.input)
@@ -44,7 +45,7 @@ export function StudentActivityDetail({ activity, records, busy, onSave, onRun, 
   const questions = result?.diagnostic_questions ?? []
   const answersComplete = questions.length > 0 && questions.every((q) => input.diagnostic_answers?.find((a) => a.question_id === q.id)?.answer.trim())
   const prior = records.find((record) => record.id === activity.source_activity_id)
-  const revisions = records.filter((record) => record.source_activity_id === activity.id)
+  const revisions = records.filter((record) => record.sourceActivityId === activity.id)
   const sourceItems = source?.items.filter((item) => !citation || ((!citation.material_id || item.material_id === citation.material_id) && (!citation.document_id || item.document_id === citation.document_id))) ?? []
   return <article className="student-learning__result">
     <h3>{activity.input.title || activity.input.objectives || '学习记录'}</h3>
@@ -59,8 +60,8 @@ export function StudentActivityDetail({ activity, records, busy, onSave, onRun, 
         {result.teacher_scores?.length ? <table aria-label="教师确认评分"><thead><tr><th>评价维度</th><th>教师确认分</th><th>反馈依据</th></tr></thead><tbody>{result.teacher_scores.map((score) => <tr key={score.dimension_id}><td>{activity.input.rubric?.find((dimension) => dimension.id === score.dimension_id)?.title ?? score.dimension_id}</td><td>{score.score === null ? '需要教师判断' : score.score}</td><td>{score.rationale}{score.citations?.map(citationButton)}</td></tr>)}</tbody></table> : null}
         {result.citations?.map(citationButton)}<div className="courses-page__actions"><button type="button" className="qx-button" disabled={busy} onClick={onRevision}>提交修改稿</button></div>
       </>}
-      {prior ? <button type="button" className="qx-button" disabled={busy} onClick={() => onOpen(prior)}>查看上一版及反馈</button> : null}
-      {revisions.map((revision) => <button type="button" className="qx-button" disabled={busy} key={revision.id} onClick={() => onOpen(revision)}>查看修改稿：{revision.input.title || revision.id}</button>)}
+      {prior ? <button type="button" className="qx-button" disabled={busy} onClick={() => onOpen(prior.id)}>查看上一版及反馈</button> : null}
+      {revisions.map((revision) => <button type="button" className="qx-button" disabled={busy} key={revision.id} onClick={() => onOpen(revision.id)}>查看修改稿：{revision.title || revision.id}</button>)}
     </> : <>
       <label className="student-materials__item"><input type="checkbox" checked={activity.shared_with_teacher} disabled={disabled} onChange={(e) => onShare(e.target.checked)} />仅分享本次学习记录及所选材料给课程教师</label>
       <p className="courses-page__hint">私人聊天和个人记忆不随本记录分享。</p>
