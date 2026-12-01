@@ -107,6 +107,24 @@ function idempotencyKey() {
     ?? `research-material:${Date.now()}:${Math.random().toString(36).slice(2)}`
 }
 
+function supportsNativeResearchUpload(file: File): boolean {
+  if (typeof window === 'undefined') return false
+  // The native encoder percent-escapes quotes and line breaks in filenames.
+  // Preserve the existing parser-visible filename for these legacy cases.
+  if (/["\\\r\n]/.test(file.name)) return false
+  try {
+    if (!(file instanceof File && file instanceof Blob) || typeof file.stream !== 'function') return false
+    // Some embedded/test DOMs expose FormData from a different realm than
+    // Request. Probe with no file bytes: Request may silently emit text/plain.
+    const probe = new FormData()
+    probe.append('file', new File([], 'multipart-probe'))
+    return new Request('https://multipart-probe.invalid/', { method: 'POST', body: probe })
+      .headers.get('Content-Type')?.startsWith('multipart/form-data;') === true
+  } catch {
+    return false
+  }
+}
+
 async function readLegacyMaterialList(taskId: string, signal?: AbortSignal): Promise<ResearchMaterialListResponse> {
   const result = await listResearchMaterialsRequest({
     client: apiClient,
@@ -246,20 +264,22 @@ export async function uploadResearchMaterial(
   materialKind: ResearchMaterialKind,
   signal?: AbortSignal,
 ): Promise<ResearchMaterial> {
-  const multipart = await createMultipartBody([
+  signal?.throwIfAborted()
+  const multipart = supportsNativeResearchUpload(file) ? undefined : await createMultipartBody([
     { name: 'file', file },
     { name: 'material_kind', value: materialKind },
     { name: 'defer_processing', value: 'true' },
   ])
+  signal?.throwIfAborted()
   const result = await uploadResearchMaterialRequest({
     client: apiClient,
     path: { task_id: taskId },
     headers: {
-      'Content-Type': multipart.contentType,
       'Idempotency-Key': idempotencyKey(),
+      ...(multipart && { 'Content-Type': multipart.contentType }),
     },
     body: { file, material_kind: materialKind, defer_processing: true },
-    bodySerializer: () => multipart.body,
+    ...(multipart && { bodySerializer: () => multipart.body }),
     signal,
   })
   return normalizeResearchMaterial(requireData(result, '研究材料上传失败。'))
