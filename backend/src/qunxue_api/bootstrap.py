@@ -135,6 +135,7 @@ from qunxue_api.adapters.transcription import (
 from qunxue_api.api.contracts.common import ErrorCode, ErrorDetail, ErrorResponse
 from qunxue_api.api.contracts.material_pagination import MATERIAL_CURSOR_HEADER
 from qunxue_api.api.contracts.teaching import TeachingResult
+from qunxue_api.api.csrf import RequestOriginMiddleware
 from qunxue_api.api.private_cache import PrivateResponseCacheMiddleware
 from qunxue_api.api.request_id import REQUEST_ID_HEADER, RequestIdMiddleware, request_id_for
 from qunxue_api.api.routes.agent import CONVERSATION_CORRELATED_OPERATIONS
@@ -403,6 +404,9 @@ def create_app(
     from qunxue_api.api.billing_errors import install_billing_error_handlers
 
     install_billing_error_handlers(app)
+    app.add_middleware(
+        RequestOriginMiddleware, allowed_origins=list(resolved_settings.cors_allowed_origins),
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(resolved_settings.cors_allowed_origins),
