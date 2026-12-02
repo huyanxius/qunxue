@@ -21,7 +21,8 @@ from qunxue_api.api.dependencies import (
 )
 from qunxue_api.api.request_id import request_id_for
 from qunxue_api.api.routes.stubs import IdempotencyKey
-from qunxue_api.application import (
+from qunxue_api.application.research_project_exchange import (
+    ResearchArchiveMaterialLimitExceeded,
     ResearchExchangeIdempotencyConflict,
     ResearchProjectImportPreview,
 )
@@ -67,6 +68,7 @@ def _error(
 )
 def export_research_project_archive(
     task_id: UUID,
+    request: Request,
     task: OwnedResearchTaskDependency,
     current: CurrentSessionDependency,
     application: ResearchProjectExchangeApplicationDependency,
@@ -80,6 +82,8 @@ def export_research_project_archive(
         )
     except ResearchExchangeIdempotencyConflict as error:
         return _error(status.HTTP_409_CONFLICT, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
+    except ResearchArchiveMaterialLimitExceeded as error:
+        return _error(422, ErrorCode.VALIDATION_ERROR, str(error), trace_id=request_id_for(request))
     filename = quote(f"{task.project_title or 'research-project'}.zip")
     losses = exported.report.losses
     return Response(

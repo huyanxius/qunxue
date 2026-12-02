@@ -120,6 +120,19 @@ class ResearchProjectMapper(Protocol):
     ) -> ResearchProjectMapping: ...
 
 
+_ARCHIVE_MATERIAL_LIMIT = 500
+
+
+class ResearchArchiveMaterialLimitExceeded(RuntimeError):
+    """A partial snapshot must not be advertised as a complete project archive."""
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(
+            f"项目材料记录超过 {limit} 条（含已删除记录），当前无法生成完整归档。"
+            "没有生成下载文件。"
+        )
+
+
 class ResearchExchangeIdempotencyConflict(RuntimeError):
     """The caller reused an exchange key whose artifact is no longer in memory."""
 
@@ -367,8 +380,18 @@ class ResearchProjectExchangeApplication:
             user_id=task.user_id,
             task_id=task.task_id,
             include_deleted=True,
-            limit=500,
+            limit=_ARCHIVE_MATERIAL_LIMIT,
         )
+        # The exchange start has already opened the write transaction. Probe
+        # the same scope/snapshot before loading any parse history or originals.
+        if len(materials) == _ARCHIVE_MATERIAL_LIMIT and self._materials.list(
+            user_id=task.user_id,
+            task_id=task.task_id,
+            include_deleted=True,
+            limit=1,
+            offset=_ARCHIVE_MATERIAL_LIMIT,
+        ):
+            raise ResearchArchiveMaterialLimitExceeded(_ARCHIVE_MATERIAL_LIMIT)
         parses = tuple(
             parse
             for material in materials
@@ -505,6 +528,7 @@ class ResearchProjectExchangeApplication:
 
 
 __all__ = [
+    "ResearchArchiveMaterialLimitExceeded",
     "ResearchExchangeIdempotencyConflict",
     "ResearchProjectArchiveExport",
     "ResearchProjectExchangeApplication",
