@@ -1,3 +1,4 @@
+import { useReducedMotion } from '../../styles/useReducedMotion'
 import type { MaterialsSharedUi } from '../../ui'
 import { DocumentWorkspace, DocumentWorkspaceToolbar, DocumentOutline, DocumentSearch, DocumentSourceView, DocumentSourceSegment } from './DocumentWorkspace'
 import {
@@ -28,6 +29,7 @@ import {
 } from '@phosphor-icons/react'
 import {
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -226,6 +228,7 @@ export function CodedDocumentWorkbench({
   onCreateMemo,
   onDecideMemo,
 }: MaterialReaderViewProps) {
+  const reducedMotion = useReducedMotion()
   const [panel, setPanel] = useState<'evidence' | 'analysis' | 'agent'>('evidence')
   const frameRef = useRef<HTMLElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -348,12 +351,16 @@ export function CodedDocumentWorkbench({
     return () => observer.disconnect()
   }, [onToggleOutline, outlineOpen])
 
+  const scrollToRetrievedSegment = useEffectEvent((element: HTMLElement) => {
+    element.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'center' })
+  })
+
   useEffect(() => {
     const targetId = pendingScrollSegmentId.current
     if (!targetId || !segments.some((segment) => segment.segmentId === targetId)) return
     const element = document.querySelector<HTMLElement>(`[data-segment-id="${targetId.replace(/["\\]/g, '\\$&')}"]`)
     if (!element) return
-    element.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    scrollToRetrievedSegment(element)
     pendingScrollSegmentId.current = null
   }, [page, segments, selectedSegmentId])
 

@@ -1,11 +1,14 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { CodedDocumentWorkbench } from './CodedDocumentWorkbench'
 import type { AnalysisAnnotation, AnalysisCode } from './researchAnalysisModel'
 import type { ResearchMaterial, ResearchMaterialSegment } from './researchMaterialsModel'
 
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 const material: ResearchMaterial = {
   materialId: 'material-1',
@@ -82,8 +85,8 @@ const code: AnalysisCode = {
   version: 1,
 }
 
-function renderReader(extra: Partial<React.ComponentProps<typeof CodedDocumentWorkbench>> = {}) {
-  return render(
+function reader(extra: Partial<React.ComponentProps<typeof CodedDocumentWorkbench>> = {}) {
+  return (
     <CodedDocumentWorkbench
       material={material}
       segments={[segment]}
@@ -115,6 +118,44 @@ function renderReader(extra: Partial<React.ComponentProps<typeof CodedDocumentWo
   )
 }
 
+function renderReader(extra: Partial<React.ComponentProps<typeof CodedDocumentWorkbench>> = {}) {
+  return render(reader(extra))
+}
+
+function motionPreference(initial: boolean) {
+  const media = Object.assign(new EventTarget(), { matches: initial })
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => (
+    query === '(prefers-reduced-motion: reduce)' ? media : { matches: false }
+  )))
+  return (matches: boolean) => act(() => {
+    media.matches = matches
+    media.dispatchEvent(new Event('change'))
+  })
+}
+
+function startRetrievedJump() {
+  const onLocateSegment = vi.fn()
+  const { rerender } = renderReader({ onLocateSegment })
+  const target = screen.getByRole('button', { name: /定位到访谈/ }).closest('[data-segment-id]')
+  expect(target).not.toBeNull()
+  const scrollIntoView = vi.fn()
+  Object.defineProperty(target!, 'scrollIntoView', { value: scrollIntoView })
+
+  fireEvent.click(screen.getByRole('button', { name: /检索/ }))
+  const retrieved = screen.getByRole('complementary', { name: '检索编码片段' })
+  fireEvent.click(within(retrieved).getByRole('button', { name: /访谈/ }))
+  expect(onLocateSegment).toHaveBeenCalledExactlyOnceWith(segment)
+  expect(scrollIntoView).not.toHaveBeenCalled()
+
+  const commitSelection = () => {
+    rerender(reader({ onLocateSegment, selectedSegmentId: segment.segmentId }))
+    expect(target).toHaveAttribute('aria-current', 'location')
+    expect(screen.getByRole('complementary', { name: '编码证据检查器' })).toBeVisible()
+  }
+
+  return { scrollIntoView, commitSelection }
+}
+
 describe('coded document workbench', () => {
   it('opens the evidence inspector from a coding stripe', () => {
     renderReader()
@@ -130,6 +171,32 @@ describe('coded document workbench', () => {
     const retrieved = screen.getByRole('complementary', { name: '检索编码片段' })
     expect(within(retrieved).getByText('检索编码片段')).toBeVisible()
     expect(within(retrieved).getByText('重新分配了照护责任')).toBeVisible()
+  })
+
+  it.each([
+    { reduce: true, behavior: 'instant' },
+    { reduce: false, behavior: 'smooth' },
+  ])('uses $behavior for a retrieved jump with reduce=$reduce', ({ reduce, behavior }) => {
+    motionPreference(reduce)
+    const jump = startRetrievedJump()
+
+    jump.commitSelection()
+
+    expect(jump.scrollIntoView).toHaveBeenCalledExactlyOnceWith({ behavior, block: 'center' })
+  })
+
+  it('applies a live preference at the next committed jump without scrolling on the change itself', () => {
+    const setReducedMotion = motionPreference(false)
+    const jump = startRetrievedJump()
+
+    setReducedMotion(true)
+    expect(jump.scrollIntoView).not.toHaveBeenCalled()
+
+    jump.commitSelection()
+    expect(jump.scrollIntoView).toHaveBeenCalledExactlyOnceWith({ behavior: 'instant', block: 'center' })
+
+    setReducedMotion(false)
+    expect(jump.scrollIntoView).toHaveBeenCalledTimes(1)
   })
 })
 
