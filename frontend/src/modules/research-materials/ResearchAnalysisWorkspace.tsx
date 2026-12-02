@@ -1,6 +1,9 @@
 import { BrandLoading } from '../../ui/BrandLoading'
 import { useMemo, useState } from 'react'
 
+import { useAppLocale } from '../../i18n/appLocale'
+import { getAnalysisCandidateReviewCopy } from './analysisCandidateReviewCopy'
+
 import type {
   AnalysisMemoKind,
   ConfigureCodebookEntryInput,
@@ -49,12 +52,7 @@ type ResearchAnalysisWorkspaceProps = {
   readonly onSetMethod?: (body: SetQualitativeMethodInput) => void | Promise<void>
 }
 
-const memoKindLabels: Record<AnalysisMemoKind, string> = {
-  descriptive: '描述备忘',
-  reflexive: '反思备忘',
-  analytic: '分析备忘',
-  methodological: '方法备忘',
-}
+const unchangedComposerCopy = getAnalysisCandidateReviewCopy('zh-CN')
 
 export function ResearchAnalysisWorkspace({
   snapshot,
@@ -77,6 +75,7 @@ export function ResearchAnalysisWorkspace({
   onSaveMatrixCell,
   onSetMethod,
 }: ResearchAnalysisWorkspaceProps) {
+  const reviewCopy = getAnalysisCandidateReviewCopy(useAppLocale().locale)
   const [scope, setScope] = useState<'material' | 'task'>(selectedMaterialId ? 'material' : 'task')
   const [composer, setComposer] = useState<'code' | 'memo' | null>(null)
   const [selectedAnnotationIds, setSelectedAnnotationIds] = useState<string[]>([])
@@ -100,6 +99,8 @@ export function ResearchAnalysisWorkspace({
   const confirmedMemos = snapshot.memos.filter((memo) => memo.status === 'confirmed')
   const candidateMemos = snapshot.memos.filter((memo) => memo.status === 'candidate' && memo.source === 'agent')
   const candidatePlans = (snapshot.coding_plans ?? []).filter((plan) => plan.status === 'candidate' && plan.source === 'agent')
+  // Batch-plan presentation remains a separate flow; its batch-only heading is unchanged.
+  const reviewHeading = candidateCodes.length || candidateMemos.length ? reviewCopy : unchangedComposerCopy
 
   function toggle(values: string[], value: string, setValues: (next: string[]) => void) {
     setValues(values.includes(value) ? values.filter((item) => item !== value) : [...values, value])
@@ -196,12 +197,12 @@ export function ResearchAnalysisWorkspace({
       </div>
 
       {candidateCodes.length || candidateMemos.length || candidatePlans.length ? (
-        <section className="research-analysis__candidates" aria-label="待确认的 Agent 建议">
-          <h4>待你判断</h4>
+        <section className="research-analysis__candidates" aria-label={reviewHeading.group}>
+          <h4>{reviewHeading.heading}</h4>
           {candidateCodes.map((code) => (
             <ResearchAnalysisCandidateCard
               key={code.code_id}
-              kindLabel="候选编码"
+              kindLabel={reviewCopy.code}
               title={code.label}
               detail={code.definition}
               rationale={code.rationale}
@@ -212,7 +213,7 @@ export function ResearchAnalysisWorkspace({
           {candidateMemos.map((memo) => (
             <ResearchAnalysisCandidateCard
               key={memo.memo_id}
-              kindLabel="备忘草稿"
+              kindLabel={reviewCopy.memo}
               title={memo.title}
               detail={memo.content}
               version={memo.version}
@@ -225,17 +226,17 @@ export function ResearchAnalysisWorkspace({
         </section>
       ) : null}
 
-      <section className="research-analysis__confirmed" aria-label="已确认分析">
+      <section className="research-analysis__confirmed" aria-label={reviewCopy.confirmedGroup}>
         {confirmedCodes.map((code) => (
           <article key={code.code_id}>
-            <span>研究者确认</span>
+            <span>{reviewCopy.confirmed}</span>
             <strong>{code.label}</strong>
             <p>{code.definition}</p>
           </article>
         ))}
         {confirmedMemos.map((memo) => (
           <article key={memo.memo_id}>
-            <span>研究者确认 · {memoKindLabels[memo.memo_kind]}</span>
+            <span>{reviewCopy.confirmed} · {reviewCopy.memoKinds[memo.memo_kind]}</span>
             <strong>{memo.title}</strong>
             <p>{memo.content}</p>
           </article>
@@ -299,7 +300,7 @@ export function ResearchAnalysisWorkspace({
           ) : (
             <>
               <label><span>备忘标题</span><input aria-label="备忘标题" value={memoTitle} onChange={(event) => setMemoTitle(event.target.value)} /></label>
-              <label><span>备忘类型</span><select aria-label="备忘类型" value={memoKind} onChange={(event) => setMemoKind(event.target.value as AnalysisMemoKind)}>{Object.entries(memoKindLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+              <label><span>备忘类型</span><select aria-label="备忘类型" value={memoKind} onChange={(event) => setMemoKind(event.target.value as AnalysisMemoKind)}>{Object.entries(unchangedComposerCopy.memoKinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
               <label><span>备忘内容</span><textarea aria-label="备忘内容" value={memoContent} onChange={(event) => setMemoContent(event.target.value)} rows={4} /></label>
               {confirmedCodes.length ? <fieldset><legend>关联编码（可选）</legend>{confirmedCodes.map((code) => <label key={code.code_id}><input type="checkbox" checked={selectedCodeIds.includes(code.code_id)} onChange={() => toggle(selectedCodeIds, code.code_id, setSelectedCodeIds)} /><span>{code.label}</span></label>)}</fieldset> : null}
             </>

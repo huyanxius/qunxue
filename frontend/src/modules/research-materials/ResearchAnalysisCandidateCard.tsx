@@ -1,5 +1,8 @@
 import { useState } from 'react'
 
+import { useAppLocale } from '../../i18n/appLocale'
+import { getAnalysisCandidateReviewCopy } from './analysisCandidateReviewCopy'
+
 import type { AnalysisRecordStatus } from './researchAnalysisModel'
 
 export type ResearchAnalysisDecision = Exclude<AnalysisRecordStatus, 'candidate'>
@@ -25,10 +28,12 @@ export function ResearchAnalysisCandidateCard({
   version,
   onDecide,
 }: ResearchAnalysisCandidateCardProps) {
+  const copy = getAnalysisCandidateReviewCopy(useAppLocale().locale)
   const [reason, setReason] = useState('')
   const [pending, setPending] = useState<ResearchAnalysisDecision | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ raw: string } | 'fallback' | null>(null)
   const normalizedReason = reason.trim()
+  const visibleError = error === 'fallback' ? copy.failed : error?.raw
 
   async function decide(decision: ResearchAnalysisDecision) {
     if (!normalizedReason || pending) return
@@ -37,39 +42,39 @@ export function ResearchAnalysisCandidateCard({
     try {
       await onDecide(decision, normalizedReason, version)
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : '候选判断未保存。')
+      setError(cause instanceof Error ? { raw: cause.message } : 'fallback')
     } finally {
       setPending(null)
     }
   }
 
   return (
-    <article className="research-analysis-candidate" aria-label={`${kindLabel}：${title}`}>
+    <article className="research-analysis-candidate" aria-label={copy.article(kindLabel, title)}>
       <header>
-        <span>Agent 建议 · 待确认</span>
+        <span>{copy.prompt}</span>
         <small>{kindLabel}</small>
       </header>
       <strong>{title}</strong>
       <p>{detail}</p>
       {rationale ? <blockquote>{rationale}</blockquote> : null}
       <label>
-        <span>判断依据</span>
+        <span>{copy.rationale}</span>
         <textarea
-          aria-label="判断依据"
+          aria-label={copy.rationale}
           disabled={pending !== null}
           onChange={(event) => setReason(event.target.value)}
-          placeholder="回到原文后，写下你保留或拒绝它的理由"
+          placeholder={copy.placeholder}
           rows={2}
           value={reason}
         />
       </label>
-      {error ? <p className="research-analysis-candidate__error" role="alert">{error}</p> : null}
+      {visibleError ? <p className="research-analysis-candidate__error" role="alert">{visibleError}</p> : null}
       <footer>
         <button type="button" disabled={!normalizedReason || pending !== null} onClick={() => { void decide('rejected') }}>
-          {pending === 'rejected' ? '正在拒绝' : `拒绝${kindLabel}`}
+          {pending === 'rejected' ? copy.rejecting : copy.reject(kindLabel)}
         </button>
         <button type="button" disabled={!normalizedReason || pending !== null} onClick={() => { void decide('confirmed') }}>
-          {pending === 'confirmed' ? '正在确认' : `确认${kindLabel}`}
+          {pending === 'confirmed' ? copy.confirming : copy.confirm(kindLabel)}
         </button>
       </footer>
     </article>
