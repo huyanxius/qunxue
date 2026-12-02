@@ -33,3 +33,21 @@ SQLite 仅用于单实例、单 worker、本地非敏感演示。
 详见 [`docs/frontier.md`](docs/frontier.md)。读 API 真实读取 SQLite；不会自动退回静态种子。
 默认 `make dev-api` 只迁移数据库，不自动导入资料。请使用单独的本地数据库导入验收语料，
 不要把示例命令指向生产数据库。前沿模型与既有研究 Agent 的 API key 完全分离。
+
+## 显式准备知识预览
+
+仅从已核准的发布目录操作，使用该目录的 `backend/src` 及锁定的后端环境。
+先查看打包预览的内容指纹。将独立核对后的完整 `sha256:` 指纹赋给
+`REVIEWED_PREVIEW_DIGEST`，再明确指定已迁移的目标 SQLite 文件：
+
+```bash
+python -m qunxue_api.adapters.sqlite.prepare_knowledge_preview fingerprint
+python -m qunxue_api.adapters.sqlite.prepare_knowledge_preview prepare \
+  --database /absolute/path/to/qunxue.db \
+  --expected-content-hash "$REVIEWED_PREVIEW_DIGEST"
+```
+
+`fingerprint` 不访问数据库。`prepare` 不从环境推断数据库地址，不新建或迁移数据库，
+只处理发布目录的打包知识，并在写入事务内核对数据库迁移版本。它只准备浏览用
+PREVIEW，不改变正式 MATCH；同版本重复执行不重建索引或写入。
+该命令须由操作人员明确运行，应用启动、健康检查及自动部署不会触发它。
