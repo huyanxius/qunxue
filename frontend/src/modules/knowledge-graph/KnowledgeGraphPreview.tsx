@@ -1,7 +1,7 @@
 import { BrandLoading } from '../../ui/BrandLoading'
 import { useQuery } from '@tanstack/react-query'
 
-import { ObsidianKnowledgeGraph } from './ObsidianKnowledgeGraph'
+import { ObsidianKnowledgeGraph } from './LazyGraphRenderers'
 import { mergeDirectoryPath } from './knowledgeGraphAdapter'
 import {
   readCurrentKnowledgeGraphRelease,
