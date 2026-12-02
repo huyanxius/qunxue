@@ -85,6 +85,7 @@ export function ResearchArchivePanel({ taskId }: ResearchArchivePanelProps) {
   async function handleExport() {
     setExporting(true)
     setError(null)
+    setExported(null)
     try {
       const value = await exportResearchArchive(taskId)
       setExported(value)
