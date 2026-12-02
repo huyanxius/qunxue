@@ -376,6 +376,8 @@ class PhenomenonService:
 
     def progress(self, task_id: UUID) -> PhenomenonProgress:
         return self._repository.progress(task_id)
+    def current_candidate_ids(self, task_ids: tuple[UUID, ...]) -> dict[UUID, UUID]:
+        return self._repository.current_candidate_ids(task_ids)
 
 
 def _optional_text(value: str | None) -> str | None:
