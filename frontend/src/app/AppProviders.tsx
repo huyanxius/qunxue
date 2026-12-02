@@ -4,6 +4,7 @@ import type { PropsWithChildren } from 'react'
 import { AccountProvider } from '../modules/account'
 import { AppLocaleProvider } from '../i18n/AppLocaleProvider'
 import { ResearchDocumentDraftProvider } from './research-workspace/ResearchDocumentDraftProvider'
+import { ResearchDocumentExportProvider } from './research-workspace/ResearchDocumentExportProvider'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -20,7 +21,9 @@ export function AppProviders({ children }: PropsWithChildren) {
     <QueryClientProvider client={queryClient}>
       <AppLocaleProvider>
         <AccountProvider>
-          <ResearchDocumentDraftProvider>{children}</ResearchDocumentDraftProvider>
+          <ResearchDocumentDraftProvider>
+            <ResearchDocumentExportProvider>{children}</ResearchDocumentExportProvider>
+          </ResearchDocumentDraftProvider>
         </AccountProvider>
       </AppLocaleProvider>
     </QueryClientProvider>
