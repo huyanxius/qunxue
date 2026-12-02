@@ -38,7 +38,6 @@ from qunxue_api.adapters.sqlite.research_material_model import (
 from qunxue_api.modules.research_materials import (
     MaterialAnchorKey,
     MaterialAnchorSource,
-    MaterialAudioRange,
     MaterialBlock,
     MaterialDeleted,
     MaterialFormat,
@@ -48,6 +47,7 @@ from qunxue_api.modules.research_materials import (
     MaterialKind,
     MaterialListBoundary,
     MaterialListSource,
+    MaterialMediaRange,
     MaterialParseVersion,
     MaterialReparseRequest,
     MaterialStatus,
@@ -57,6 +57,13 @@ from qunxue_api.modules.research_materials import (
 
 # Keep three bound parameters per tuple plus owner, task, and ready status below 999.
 _ANALYSIS_ANCHOR_BATCH_SIZE = 200
+
+# New video types use the same canonical formats that the upload path accepts.
+_VIDEO_RANGE_MEDIA_TYPES = tuple(
+    format_.canonical_media_type
+    for format_ in MaterialFormat
+    if format_.is_media and format_.canonical_media_type.startswith("video/")
+)
 
 
 def _utc(value: datetime) -> datetime:
@@ -405,14 +412,14 @@ class SqliteResearchMaterialRepository:
         )
         return bytes(row.content) if row is not None else None
 
-    def read_original_audio_range(
+    def read_original_media_range(
         self,
         material_id: UUID,
         *,
         user_id: UUID,
         task_id: UUID,
         resolve_range: Callable[[int], tuple[int, int] | None],
-    ) -> MaterialAudioRange | None:
+    ) -> MaterialMediaRange | None:
         bind = self._session.get_bind()
         if not isinstance(bind, Engine) or bind.dialect.name != "sqlite":
             return None
@@ -448,7 +455,11 @@ class SqliteResearchMaterialRepository:
                     ResearchMaterialRow.task_id == str(task_id),
                     ResearchTaskRow.user_id == str(user_id),
                     ResearchMaterialRow.status != MaterialStatus.DELETED.value,
-                    func.substr(ResearchMaterialRow.media_type, 1, 6) == "audio/",
+                    or_(
+                        # Preserve seeking for legacy audio MIME types as before.
+                        func.substr(ResearchMaterialRow.media_type, 1, 6) == "audio/",
+                        ResearchMaterialRow.media_type.in_(_VIDEO_RANGE_MEDIA_TYPES),
+                    ),
                 )
             ).one_or_none()
             if row is None:
@@ -461,10 +472,10 @@ class SqliteResearchMaterialRepository:
                 total = len(blob)
                 bounds = resolve_range(total)
                 if bounds is None:
-                    return MaterialAudioRange(media_type, total, None, b"")
+                    return MaterialMediaRange(media_type, total, None, b"")
                 start, end = bounds
                 blob.seek(start)
-                return MaterialAudioRange(media_type, total, bounds, blob.read(end - start + 1))
+                return MaterialMediaRange(media_type, total, bounds, blob.read(end - start + 1))
 
     def get_parse(
         self,

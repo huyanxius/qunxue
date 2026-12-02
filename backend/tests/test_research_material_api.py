@@ -1,6 +1,7 @@
 import asyncio
 import wave
 from io import BytesIO
+from pathlib import Path
 from uuid import UUID, uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -598,19 +599,24 @@ def test_upload_maps_an_active_parse_conflict_to_stable_409(
 
 
 def _audio_fixture(client: TestClient) -> tuple[str, str, str, bytes]:
-    _authenticate(client)
-    task_id = _task(client)
     payload_file = BytesIO()
     with wave.open(payload_file, "wb") as audio:
         audio.setnchannels(1)
         audio.setsampwidth(2)
         audio.setframerate(16_000)
         audio.writeframes(bytes(range(256)) * 512)
-    payload = payload_file.getvalue()
+    return _range_fixture(client, "ordinary-interview.wav", "audio/wav", payload_file.getvalue())
+
+
+def _range_fixture(
+    client: TestClient, filename: str, media_type: str, payload: bytes,
+) -> tuple[str, str, str, bytes]:
+    _authenticate(client)
+    task_id = _task(client)
     upload = client.post(
         f"/api/research-tasks/{task_id}/materials",
         headers={"Idempotency-Key": str(uuid4())},
-        files={"file": ("ordinary-interview.wav", payload, "audio/wav")},
+        files={"file": (filename, payload, media_type)},
     )
     assert upload.status_code == 201
     material_id = upload.json()["material_id"]
@@ -618,10 +624,19 @@ def _audio_fixture(client: TestClient) -> tuple[str, str, str, bytes]:
     return task_id, material_id, endpoint, payload
 
 
-def test_audio_range_keeps_legacy_http_contract_without_full_blob_reads(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("media_type", ["audio/wav", "video/mp4", "video/webm"])
+def test_media_range_keeps_legacy_http_contract_without_full_blob_reads(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, media_type: str,
 ) -> None:
-    task_id, material_id, endpoint, payload = _audio_fixture(client)
+    if media_type == "audio/wav":
+        task_id, material_id, endpoint, payload = _audio_fixture(client)
+    else:
+        # Two small FFmpeg testsrc2 clips (no external data or runtime FFmpeg dependency).
+        filename = f"range-sample.{media_type.removeprefix('video/')}"
+        sample = Path(__file__).parent / "fixtures" / "media" / filename
+        task_id, material_id, endpoint, payload = _range_fixture(
+            client, filename, media_type, sample.read_bytes(),
+        )
     headers_of_interest = (
         "accept-ranges", "content-disposition", "content-type", "content-length",
         "content-range", "cache-control", "etag", "vary",
@@ -650,7 +665,7 @@ def test_audio_range_keeps_legacy_http_contract_without_full_blob_reads(
 
     with monkeypatch.context() as legacy:
         legacy.setattr(
-            SqliteResearchMaterialRepository, "read_original_audio_range",
+            SqliteResearchMaterialRepository, "read_original_media_range",
             lambda *_args, **_kwargs: None, raising=False,
         )
         stock = [
@@ -699,6 +714,23 @@ def test_audio_range_keeps_legacy_http_contract_without_full_blob_reads(
     before = list(full_reads)
     assert denied(foreign_task, material_id) == denied(foreign_task, str(uuid4()))
     assert denied(task_id, material_id) == denied(str(uuid4()), material_id)
+    assert full_reads == before
+
+    # A deleted item must not return even a length or open its original BLOB.
+    deletion_task = foreign_task
+    deletion_upload = client.post(
+        f"/api/research-tasks/{deletion_task}/materials",
+        headers={"Idempotency-Key": str(uuid4())},
+        files={"file": (f"deletion.{media_type.split('/')[1]}", payload, media_type)},
+    )
+    assert deletion_upload.status_code == 201
+    deleted_material = deletion_upload.json()["material_id"]
+    deleted = client.delete(
+        f"/api/research-tasks/{deletion_task}/materials/{deleted_material}",
+        headers={"Idempotency-Key": str(uuid4())},
+    )
+    assert deleted.status_code == 204
+    assert denied(deletion_task, deleted_material) == denied(deletion_task, str(uuid4()))
     assert full_reads == before
 
 
@@ -763,7 +795,7 @@ def test_audio_range_returns_the_sqlite_lease_before_cancelled_http_send(
     "sqlite:///file::memory:?cache=shared&uri=true",
     "sqlite:///file:range-memory?mode=memory&cache=shared&uri=true",
 ])
-def test_incremental_audio_reader_leaves_memory_urls_on_legacy_path(database_url) -> None:
+def test_incremental_media_reader_leaves_memory_urls_on_legacy_path(database_url) -> None:
     engine = create_engine(database_url)
     checked_out = []
 
@@ -774,7 +806,7 @@ def test_incremental_audio_reader_leaves_memory_urls_on_legacy_path(database_url
     try:
         with Session(engine) as session:
             repo = SqliteResearchMaterialRepository(session)
-            assert repo.read_original_audio_range(
+            assert repo.read_original_media_range(
                 UUID(int=1), user_id=UUID(int=2), task_id=UUID(int=3),
                 resolve_range=lambda _size: (0, 1),
             ) is None
