@@ -1,4 +1,5 @@
 import { BrandLoading } from '../../ui/BrandLoading'
+import { prefersReducedMotion } from '../../styles/appearanceSubscriptions'
 import { CourseReferenceSelector } from '../courses/CourseReferenceSelector'
 import { composeResearchDiscussion, latestResearchAsk, resolveResearchCitation, type ResearchDiscussion } from '../../modules/research-workspace'
 import {
@@ -1578,7 +1579,8 @@ export function ResearchAgentConversationPage({
   useEffect(() => {
     const endpoint = transcriptEndRef.current
     if (endpoint && typeof endpoint.scrollIntoView === 'function') {
-      endpoint.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      // Read the current preference when following content, not on preference-only changes.
+      endpoint.scrollIntoView({ behavior: prefersReducedMotion() ? 'instant' : 'smooth', block: 'nearest' })
     }
   }, [streamingTurn?.answer, streamingTurn?.toolSteps.length, turns.length])
 
