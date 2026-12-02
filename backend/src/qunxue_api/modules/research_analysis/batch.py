@@ -96,7 +96,7 @@ class BatchCodingRun:
         *,
         processed_segments: int,
         annotation_id: UUID,
-        code_id: UUID,
+        code_id: UUID | None,
         low_confidence: bool,
         segment_id: str,
         now: datetime,
@@ -112,7 +112,7 @@ class BatchCodingRun:
             self,
             processed_segments=processed_segments,
             annotation_ids=self.annotation_ids + (annotation_id,),
-            code_ids=self.code_ids + (code_id,),
+            code_ids=self.code_ids + ((code_id,) if code_id is not None else ()),
             low_confidence_segments=self.low_confidence_segments
             + ((segment_id,) if low_confidence else ()),
             updated_at=now.astimezone(UTC),
