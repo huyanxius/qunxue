@@ -30,6 +30,7 @@ type PanelProps = { course: SharedCourse; onDirtyChange?: (dirty: boolean) => vo
 type ActivityCursor = Pick<TeachingActivity, 'id' | 'state' | 'version'>
 type RecordOpening = { id: string; controller: AbortController }
 type PollLease = { id: string; signal: AbortSignal; cancel: () => void }
+type MaterialRead = { state: 'idle' | 'loading' | 'ready' } | { state: 'error'; message: string }
 
 export function TeacherTeachingPanel(props: PanelProps) {
   const scope = usePrivateQueryKey('teaching', 'teacher', props.course.id, 'workspace')
@@ -49,6 +50,9 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
   const [input, setInput] = useState<TeachingInput>({})
   const [sourceId, setSourceId] = useState<string | null>(null)
   const [materials, setMaterials] = useState<ResearchMaterial[]>([])
+  const [materialRead, setMaterialRead] = useState<MaterialRead>({ state: 'idle' })
+  const [materialRetry, retryMaterials] = useState(0)
+  const materialsLoaded = useRef(false)
   const [source, setSource] = useState<TeachingSource | null>(null)
   const [selectedSource, setSelectedSource] = useState<string | null>(null)
   const [scores, setScores] = useState<TeachingScore[]>([])
@@ -57,6 +61,8 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
   const [busy, setBusy] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
+  const [settingsError, setSettingsError] = useState('')
+  const [overviewError, setOverviewError] = useState('')
   const [notice, setNotice] = useState('')
   const [tab, setTab] = useState<'source' | 'feedback'>('feedback')
   const [dirty, setDirty] = useState(false)
@@ -66,6 +72,8 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
   const [recordQuery, setRecordQuery] = useState('')
   const requestKey = useRef(crypto.randomUUID())
   const generation = useRef(0)
+  const overviewReadVersion = useRef(0)
+  const invalidateOverviewRead = useCallback(() => { ++overviewReadVersion.current }, [])
   // Request ownership here is synchronous: React may batch a new selection and an old poll result.
   const record = useRef<{ active: ActivityCursor | null; opening: RecordOpening | null; poll: PollLease | null }>({
     active: null, opening: null, poll: null,
@@ -87,27 +95,55 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
     showActive(next)
   }, [])
   const canManage = course.access === 'owner'
-  const reload = useCallback(async () => {
-    const [nextItems, nextSummary] = await Promise.all([listTeachingActivities(course.id), getLearningSummary(course.id)])
-    setItems(nextItems); setSummary(nextSummary)
+  const reload = useCallback(async (showAsOverviewError = false) => {
+    const version = ++overviewReadVersion.current
+    try {
+      const [nextItems, nextSummary] = await Promise.all([listTeachingActivities(course.id), getLearningSummary(course.id)])
+      if (overviewReadVersion.current !== version) return
+      setItems(nextItems); setSummary(nextSummary); setOverviewError('')
+    } catch (reason) {
+      if (overviewReadVersion.current !== version) return
+      if (!showAsOverviewError) throw reason
+      setOverviewError(message(reason))
+    }
   }, [course.id])
   useEffect(() => {
     if (!canManage) return
     const work = record.current
     const current = ++generation.current
     setLoading(true); setError(''); setActive(null); setForm(false); setDirty(false)
-    Promise.all([getTeachingSettings(course.id), listTeachingActivities(course.id), getLearningSummary(course.id), listAgentMaterials()])
-      .then(([nextSettings, nextItems, nextSummary, nextMaterials]) => {
-        if (generation.current !== current) return
-        setSettings(nextSettings); setItems(nextItems); setSummary(nextSummary); setMaterials(nextMaterials)
-      }).catch((reason) => { if (generation.current === current) setError(message(reason)) })
+    const readSettings = getTeachingSettings(course.id)
+      .then((nextSettings) => { if (generation.current === current) setSettings(nextSettings) })
+      .catch((reason) => { if (generation.current === current) setSettingsError(message(reason)) })
+    void Promise.all([readSettings, reload(true)])
       .finally(() => { if (generation.current === current) setLoading(false) })
     return () => {
       generation.current = current + 1
+      invalidateOverviewRead()
       work.opening?.controller.abort()
       work.opening = null
     }
-  }, [course.id, canManage, setActive])
+  }, [course.id, canManage, invalidateOverviewRead, reload, setActive])
+  useEffect(() => {
+    if (!form || !canPoll || materialsLoaded.current) return
+    const controller = new AbortController()
+    const { signal } = controller
+    setMaterialRead({ state: 'loading' })
+    void listAgentMaterials(signal).then((next) => {
+      if (signal.aborted) return
+      materialsLoaded.current = true
+      // An upload can finish while the first list is still in flight. Keep its ready row first.
+      setMaterials((old) => {
+        if (!old.length) return next
+        const uploaded = new Set(old.map((material) => material.materialId))
+        return [...old, ...next.filter((material) => !uploaded.has(material.materialId))]
+      })
+      setMaterialRead({ state: 'ready' })
+    }).catch((reason) => {
+      if (!signal.aborted) setMaterialRead({ state: 'error', message: message(reason) })
+    })
+    return () => controller.abort()
+  }, [form, canPoll, materialRetry])
   useEffect(() => {
     const prevent = (event: BeforeUnloadEvent) => { if (dirty) { event.preventDefault(); event.returnValue = '' } }
     window.addEventListener('beforeunload', prevent)
@@ -223,9 +259,22 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
   }
   async function saveDraft(run: boolean) {
     await action(async () => {
+      const current = generation.current
       const next = await createTeachingActivity(course.id, { kind, input, source_activity_id: sourceId, shared_with_teacher: false }, requestKey.current)
+      if (generation.current !== current) return
+      // The draft is already persisted even if generation is still pending or fails.
+      invalidateOverviewRead()
       setActive(next); setForm(false); setDirty(false); setNotice('草稿已保存')
-      if (run) setActive(await runTeachingActivity(next.id, { version: next.version }))
+      if (run) {
+        try {
+          const started = await runTeachingActivity(next.id, { version: next.version })
+          if (generation.current !== current) return
+          setActive(started)
+        } catch (reason) {
+          if (generation.current === current) void reload(true)
+          throw reason
+        }
+      }
       await reload()
     })
   }
@@ -277,6 +326,8 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
     <div className="classroom-layout"><div className="classroom-main">
     {workspaceView !== 'overview' && !form && !active && !showSettings && <section className="classroom-library"><header><div><span className="classroom-eyebrow">{workspaceView === 'lessons' ? '课程教案库' : workspaceView === 'assignments' ? '作业处理队列' : '学生主动分享'}</span><h3>{workspaceView === 'lessons' ? '教案文稿' : workspaceView === 'assignments' ? '作业管理' : '学习记录'}</h3></div><label>搜索教学记录<input type="search" value={recordQuery} onChange={(event) => setRecordQuery(event.target.value)} placeholder="搜索主题或学习目标" /></label></header><div className="classroom-table-scroll"><table aria-label="教学记录列表"><thead><tr><th>名称</th><th>状态</th><th>更新日期</th><th>操作</th></tr></thead><tbody>{libraryItems.map((item) => <tr key={item.id}><td><strong>{item.input.title || item.input.objectives || '未命名记录'}</strong><small>{item.kind === 'lesson_plan' ? `${item.input.duration_minutes ?? '—'} 分钟 · 文稿版本 ${item.version}` : item.kind === 'assignment_review' ? item.shared_with_teacher ? '学生提交' : '教师上传' : '学生授权查看'}</small></td><td><span className="classroom-state" data-state={item.state}>{stateNames[item.state]}</span></td><td><time>{new Date(item.updated_at).toLocaleDateString()}</time></td><td><button className="courses-page__text-button" onClick={() => void openRecord(item.id, 'history')}>{item.kind === 'lesson_plan' ? '打开文稿' : item.kind === 'assignment_review' ? '查看作业' : '查看记录'}<ArrowUpRightIcon size={14} /></button></td></tr>)}</tbody></table></div>{!libraryItems.length && <p className="classroom-library-empty">{recordQuery ? '没有找到匹配记录。' : workspaceView === 'lessons' ? '还没有教案。选择上方“设计下一次课堂”，开始准备课程内容。' : workspaceView === 'assignments' ? '还没有作业。可上传一份作业，或等待学生在课程中提交。' : '学生主动分享学习记录后，会出现在这里。'}</p>}</section>}
 
+    {settingsError && <p role="alert">{settingsError}</p>}
+    {overviewError && <p role="alert">{overviewError}</p>}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     {showSettings && settings && <form className="courses-page__form" onSubmit={(e) => { e.preventDefault(); void action(async () => {
       setSettings(await updateTeachingSettings(course.id, { version: settings.version, objectives: settings.objectives, rubric: settings.rubric.length ? settings.rubric : defaultRubric })); setDirty(false); setNotice('课程要求已保存。')
@@ -307,6 +358,11 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
       <fieldset><legend>本次个人材料</legend>
         <label>上传讲义或作业<input type="file" accept={RESEARCH_MATERIAL_ACCEPT} disabled={uploading} onChange={(e) => { const file = e.target.files?.[0]; if (file) void upload(file); e.target.value = '' }} /></label>
         {uploading && <BrandLoading compact message="正在上传和解析资料…" />}
+        {materialRead.state === 'loading' && <BrandLoading compact message="正在读取个人材料…" />}
+        {materialRead.state === 'error' && <>
+          <p role="alert">{materialRead.message}</p>
+          <button type="button" className="qx-button" onClick={() => retryMaterials((attempt) => attempt + 1)}>重试读取个人材料</button>
+        </>}
         {materials.map((material) => <label key={material.materialId} className="teaching-check"><input type="checkbox" disabled={material.status !== 'ready'} checked={input.material_ids?.includes(material.materialId) ?? false} onChange={(e) => change('material_ids', e.target.checked ? [...(input.material_ids ?? []), material.materialId] : input.material_ids?.filter((id) => id !== material.materialId))} />{material.filename}{material.status !== 'ready' && '（尚不可用）'}</label>)}
       </fieldset>
       <div className="courses-page__actions"><button type="button" className="qx-button" disabled={busy || uploading} onClick={() => void saveDraft(false)}>保存草稿</button><button className="research-hub__new" disabled={busy || uploading}>保存并生成</button></div>
