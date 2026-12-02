@@ -917,8 +917,68 @@ describe('ResearchMaterialsPanel', () => {
     expect(within(reader).getByRole('tabpanel', { name: '章节' })).toContainElement(within(reader).getByRole('navigation', { name: '章节导航' }))
     fireEvent.keyDown(codes, { key: 'Enter' })
     expect(codes).toHaveAttribute('aria-selected', 'true')
-    expect(within(reader).getByRole('tabpanel', { name: /代码/ })).toContainElement(within(reader).getByRole('tree', { name: '代码系统' }))
+    expect(within(reader).getByRole('tabpanel', { name: /代码/ })).toContainElement(within(reader).getByRole('region', { name: '代码系统' }))
+    expect(within(reader).queryByRole('list', { name: '可用代码' })).not.toBeInTheDocument()
+    expect(within(reader).getByText('完成第一条片段标记后，代码会出现在这里。')).toBeVisible()
     expect(search).toHaveValue('照护分工')
+  })
+
+
+  it('keeps code actions separate from the named list and the current inspector selection', async () => {
+    const segment = {
+      segment_id: 'content-1', material_id: 'material-1', parse_id: 'parse-1', ordinal: 0,
+      kind: 'paragraph', text: '合成记录用于验证代码操作。', locator: { paragraph: 1 },
+    }
+    const code = (code_id: string, label: string) => ({
+      code_id, label, task_id: 'task-1', definition: label + ' 的定义', rationale: '', annotation_ids: [],
+      source: 'researcher', status: 'confirmed', version: 1,
+      created_at: '2026-08-30T00:00:00Z', decided_at: null, decision_reason: null,
+    })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const path = new URL(request.url).pathname
+      if (path.endsWith('/analysis')) {
+        return response({ annotations: [], codes: [code('code-1', '社区互助'), code('code-2', '家庭照护')], memos: [] })
+      }
+      if (path.endsWith('/materials/material-1')) return response({ ...material, segments: [segment] })
+      return response({ task_id: 'task-1', items: [material] })
+    }))
+
+    render(<ResearchMaterialsPanel taskId="task-1" presentation="workspace" sharedUi={sharedUi} />)
+    fireEvent.click(await screen.findByRole('button', { name: '查看材料：社区访谈.docx' }))
+    const reader = await screen.findByRole('region', { name: '材料阅读台' })
+    const tabs = within(reader).getByRole('tablist', { name: '材料导航视图' })
+    const codes = await within(tabs).findByRole('tab', { name: /代码\s*2/ })
+    fireEvent.keyDown(codes, { key: 'Enter' })
+    const pane = within(reader).getByRole('region', { name: '代码系统' })
+    const clear = within(pane).getByRole('button', { name: '清除激活' })
+    const list = within(pane).getByRole('list', { name: '可用代码' })
+    const rows = within(list).getAllByRole('listitem')
+    expect(rows).toHaveLength(2)
+    expect([...list.children]).toEqual(rows)
+    expect(list).not.toContainElement(clear)
+    expect(clear).toBeDisabled()
+    expect(within(pane).queryByRole('tree')).not.toBeInTheDocument()
+
+    const toggle = within(rows[0]).getByRole('button', { name: '激活代码 社区互助' })
+    const open = within(rows[0]).getByRole('button', { name: /社区互助\s*0/ })
+    const other = within(rows[1]).getByRole('button', { name: '激活代码 家庭照护' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(open).not.toHaveAttribute('aria-current')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(other).toHaveAttribute('aria-pressed', 'false')
+    expect(open).not.toHaveAttribute('aria-current')
+    expect(clear).toBeEnabled()
+
+    fireEvent.click(open)
+    expect(open).toHaveAttribute('aria-current', 'true')
+    expect(within(reader).getByText('社区互助 的定义')).toBeVisible()
+
+    fireEvent.click(clear)
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(clear).toBeDisabled()
+    expect(open).toHaveAttribute('aria-current', 'true')
   })
 
 })

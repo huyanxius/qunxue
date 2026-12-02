@@ -636,21 +636,21 @@ export function CodedDocumentWorkbench({
 
   const chapters = <DocumentOutline headings={headings} selectedId={selectedSegmentId} open={outlineOpen} onSelect={(segment) => { onSelectSegment(segment); if (narrow) onToggleOutline() }} />
   const codeTree = (
-    <div className="qx-reader__code-tree" role="tree" aria-label="代码系统">
+    <section className="qx-reader__code-tree" aria-label="代码系统">
       <div className="qx-reader__code-tree-head"><span>代码系统</span><button type="button" onClick={() => setActiveCodeIds([])} disabled={!activeCodeIds.length}>清除激活</button></div>
-      {codes.length ? codes.map((code, index) => {
+      {codes.length ? <ul role="list" aria-label="可用代码" className="qx-reader__code-list">{codes.map((code, index) => {
         const active = activeCodeIds.includes(code.code_id)
         const selected = selectedCodeId === code.code_id
         const inferredDepth = Math.max(0, code.label.split(/\s*(?:>|::|\/|›)\s*/).length - 1)
         const depth = Math.max(codeDepth(code.code_id), inferredDepth)
         return (
-          <div className={`qx-code-node${active ? ' is-active' : ''}${selected ? ' is-selected' : ''}`} key={code.code_id} role="treeitem" aria-selected={selected} style={{ '--code-depth': depth } as CSSProperties}>
+          <li className={`qx-code-node${active ? ' is-active' : ''}${selected ? ' is-selected' : ''}`} key={code.code_id} style={{ '--code-depth': depth } as CSSProperties}>
             <button type="button" className="qx-code-node__activate" aria-label={`${active ? '停用' : '激活'}代码 ${code.label}`} aria-pressed={active} onClick={() => setActiveCodeIds((current) => active ? current.filter((id) => id !== code.code_id) : [...current, code.code_id])}><span className="qx-code-node__swatch" style={{ '--code-color': effectiveCodeColor(code, index) } as CSSProperties} aria-hidden="true" /></button>
-            <button type="button" className="qx-code-node__label" onClick={() => { setSelectedCodeId(code.code_id); setInspectorMode('code') }}><span>{depth ? <CaretRightIcon size={11} aria-hidden="true" /> : null}{code.label}</span><small>{code.annotation_ids.length}</small></button>
-          </div>
+            <button type="button" className="qx-code-node__label" aria-current={selected || undefined} onClick={() => { setSelectedCodeId(code.code_id); setInspectorMode('code') }}><span>{depth ? <CaretRightIcon size={11} aria-hidden="true" /> : null}{code.label}</span><small>{code.annotation_ids.length}</small></button>
+          </li>
         )
-      }) : <p className="qx-reader__sidebar-empty">完成第一条片段标记后，代码会出现在这里。</p>}
-    </div>
+      })}</ul> : <p className="qx-reader__sidebar-empty">完成第一条片段标记后，代码会出现在这里。</p>}
+    </section>
   )
   const chaptersLabel = <><ListBulletsIcon size={14} aria-hidden="true" />章节</>
   const codesLabel = <><TagIcon size={14} aria-hidden="true" />代码<span>{codes.length}</span></>

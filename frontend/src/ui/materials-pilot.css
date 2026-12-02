@@ -32,7 +32,7 @@
   border-radius: 0;
   box-shadow: none;
 }
-.qx-reader__search-field input[data-slot='input']::placeholder { color: revert; }
+.qx-reader__search-field input[data-slot='input']::placeholder { color: var(--qx-color-muted); }
 
 .qx-reader__sidebar[data-slot='tabs'] { gap: 0; }
 .qx-reader__sidebar-tabs[data-slot='tabs-list'] {
