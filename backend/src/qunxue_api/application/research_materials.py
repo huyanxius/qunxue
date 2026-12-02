@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from qunxue_api.modules.research_intake import ResearchTaskRepository
 from qunxue_api.modules.research_materials import (
+    MaterialAudioRange,
     MaterialBlock,
     MaterialFormat,
     MaterialIngestionJob,
@@ -22,6 +23,7 @@ from qunxue_api.modules.research_materials import (
     MaterialVersionConflict,
     ParsedMaterial,
     ResearchMaterial,
+    ResearchMaterialAudioRangeReader,
     ResearchMaterialRepository,
     ResearchMaterialSearchRepository,
     ResearchMaterialSearchResult,
@@ -376,6 +378,23 @@ class ResearchMaterialApplication:
         if content is None:
             raise MaterialNotFound(str(material_id))
         return material, content
+
+    def try_read_original_audio_range(
+        self,
+        *,
+        user_id: UUID,
+        task_id: UUID,
+        material_id: UUID,
+        resolve_range: Callable[[int], tuple[int, int] | None],
+    ) -> MaterialAudioRange | None:
+        reader = self._materials
+        if not isinstance(reader, ResearchMaterialAudioRangeReader):
+            return None
+        # The optional reader resolves task and material ownership together with
+        # the byte handle, without holding another connection while it borrows one.
+        return reader.read_original_audio_range(
+            material_id, user_id=user_id, task_id=task_id, resolve_range=resolve_range
+        )
 
     def current_segments(
         self,

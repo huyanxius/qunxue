@@ -1,9 +1,14 @@
+import asyncio
+import wave
 from io import BytesIO
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import Session
 
 from qunxue_api.adapters.sqlite.research_material_repository import (
     SqliteResearchMaterialRepository,
@@ -590,3 +595,190 @@ def test_upload_maps_an_active_parse_conflict_to_stable_409(
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "research_material_version_conflict"
+
+
+def _audio_fixture(client: TestClient) -> tuple[str, str, str, bytes]:
+    _authenticate(client)
+    task_id = _task(client)
+    payload_file = BytesIO()
+    with wave.open(payload_file, "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(16_000)
+        audio.writeframes(bytes(range(256)) * 512)
+    payload = payload_file.getvalue()
+    upload = client.post(
+        f"/api/research-tasks/{task_id}/materials",
+        headers={"Idempotency-Key": str(uuid4())},
+        files={"file": ("ordinary-interview.wav", payload, "audio/wav")},
+    )
+    assert upload.status_code == 201
+    material_id = upload.json()["material_id"]
+    endpoint = f"/api/research-tasks/{task_id}/materials/{material_id}/content"
+    return task_id, material_id, endpoint, payload
+
+
+def test_audio_range_keeps_legacy_http_contract_without_full_blob_reads(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task_id, material_id, endpoint, payload = _audio_fixture(client)
+    headers_of_interest = (
+        "accept-ranges", "content-disposition", "content-type", "content-length",
+        "content-range", "cache-control", "etag", "vary",
+    )
+    cases = [
+        (None, 200, payload),
+        ("bytes=64-1087", 206, payload[64:1088]),
+        ("bytes=-1024", 206, payload[-1024:]),
+        (f"bytes={len(payload)-509}-", 206, payload[-509:]),
+        ("bytes=two-three", 416, b""),
+        (f"bytes={len(payload)}-", 416, b""),
+    ]
+    legacy_scope = SqliteResearchMaterialRepository.get_original
+    full_reads = []
+
+    def get_original(repository, *args, **kwargs):
+        result = legacy_scope(repository, *args, **kwargs)
+        if result is not None:
+            full_reads.append(len(result))
+        return result
+
+    monkeypatch.setattr(SqliteResearchMaterialRepository, "get_original", get_original)
+
+    def get(range_value):
+        return client.get(endpoint, headers={"Range": range_value} if range_value else {})
+
+    with monkeypatch.context() as legacy:
+        legacy.setattr(
+            SqliteResearchMaterialRepository, "read_original_audio_range",
+            lambda *_args, **_kwargs: None, raising=False,
+        )
+        stock = [
+            (resp.status_code, resp.content, {h: resp.headers.get(h) for h in headers_of_interest})
+            for value, _, _ in cases
+            for resp in (get(value),)
+        ]
+    assert full_reads == [len(payload)] * len(cases)
+    full_reads.clear()
+    for (value, status_code, expected), original in zip(cases, stock, strict=True):
+        result = get(value)
+        actual = (result.status_code, result.content, {
+            h: result.headers.get(h) for h in headers_of_interest
+        })
+        assert actual == original
+        assert (result.status_code, result.content) == (status_code, expected)
+    assert full_reads == [len(payload)]
+
+    def denied(task, material):
+        resp = client.get(
+            f"/api/research-tasks/{task}/materials/{material}/content",
+            headers={"Range": "bytes=0-15"},
+        )
+        assert resp.status_code == 404
+        assert resp.headers.get("content-range") is None
+        error = resp.json()["error"]
+        return error["code"], error["message"].replace(task, "<task>")
+
+    wrong_task = _task(client)
+    assert denied(wrong_task, material_id) == denied(wrong_task, str(uuid4()))
+    doc_upload = _upload(client, task_id)
+    assert doc_upload.status_code == 201
+    document = client.get(
+        f"/api/research-tasks/{task_id}/materials/{doc_upload.json()['material_id']}/content",
+        headers={"Range": "bytes=0-5"},
+    )
+    assert document.status_code == 206
+    assert document.content == "第一段".encode()[:6]
+    assert full_reads[-1] > 6
+
+    assert client.post(
+        "/api/session/logout", headers={"Idempotency-Key": str(uuid4())},
+    ).status_code == 200
+    _authenticate(client)
+    foreign_task = _task(client)
+    before = list(full_reads)
+    assert denied(foreign_task, material_id) == denied(foreign_task, str(uuid4()))
+    assert denied(task_id, material_id) == denied(str(uuid4()), material_id)
+    assert full_reads == before
+
+
+def test_audio_range_returns_the_sqlite_lease_before_cancelled_http_send(
+    client: TestClient,
+) -> None:
+    _, _, endpoint, payload = _audio_fixture(client)
+    engine = client.app.state.database.engine
+    active_readers = set()
+    observations = []
+
+    def begin(conn, _cursor, statement, _parameters, _context, _executemany):
+        if statement == "BEGIN":
+            active_readers.add(conn.connection.driver_connection)
+            observations.append("read-open")
+
+    def returned(dbapi_connection, _connection):
+        if dbapi_connection in active_readers:
+            assert not dbapi_connection.in_transaction
+            active_readers.remove(dbapi_connection)
+            observations.append("read-returned")
+
+    event.listen(engine, "before_cursor_execute", begin)
+    event.listen(engine, "checkin", returned)
+
+    async def exercise() -> None:
+        async def transport(scope, receive, send):
+            async def cancel_after_response_start(message):
+                if message["type"] == "http.response.start":
+                    assert not active_readers
+                    assert observations == ["read-open", "read-returned"]
+                if message["type"] == "http.response.body":
+                    assert message.get("body") == payload[140:174]
+                    raise asyncio.CancelledError
+                await send(message)
+
+            await client.app(scope, receive, cancel_after_response_start)
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=transport),
+            base_url=str(client.base_url),
+            cookies=dict(client.cookies),
+        ) as asgi:
+            with pytest.raises(asyncio.CancelledError):
+                await asgi.get(endpoint, headers={"Range": "bytes=140-173"})
+
+    try:
+        asyncio.run(exercise())
+        assert not active_readers
+        again = client.get(endpoint, headers={"Range": "bytes=140-173"})
+        assert again.status_code == 206
+        assert again.content == payload[140:174]
+        assert observations == ["read-open", "read-returned"] * 2
+    finally:
+        event.remove(engine, "before_cursor_execute", begin)
+        event.remove(engine, "checkin", returned)
+
+
+@pytest.mark.parametrize("database_url", [
+    "sqlite://",
+    "sqlite:///:memory:",
+    "sqlite:///file::memory:?cache=shared&uri=true",
+    "sqlite:///file:range-memory?mode=memory&cache=shared&uri=true",
+])
+def test_incremental_audio_reader_leaves_memory_urls_on_legacy_path(database_url) -> None:
+    engine = create_engine(database_url)
+    checked_out = []
+
+    def checkout(*_args):
+        checked_out.append(True)
+
+    event.listen(engine, "checkout", checkout)
+    try:
+        with Session(engine) as session:
+            repo = SqliteResearchMaterialRepository(session)
+            assert repo.read_original_audio_range(
+                UUID(int=1), user_id=UUID(int=2), task_id=UUID(int=3),
+                resolve_range=lambda _size: (0, 1),
+            ) is None
+        # The caller can fall back through the existing session-backed reader.
+        assert not checked_out
+    finally:
+        engine.dispose()
