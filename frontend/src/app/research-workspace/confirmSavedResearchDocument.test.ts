@@ -50,7 +50,7 @@ it('confirms the real saved version on the origin with the same request contract
   expect(confirm).toHaveBeenCalledExactlyOnceWith({
     path: { document_id: 'document-a' }, body: { expected_version: 4 }, headers: { 'Idempotency-Key': 'stable-key' },
   })
-  expect(onConfirmed).toHaveBeenCalledExactlyOnceWith(confirmed)
+  expect(onConfirmed).toHaveBeenCalledExactlyOnceWith(confirmed, 4)
 })
 
 it('leaves the dispatched confirmation intact but does not publish its late result into another view', async () => {

@@ -14,7 +14,6 @@ import {
   type ResearchDocumentCompletionGateResponse,
   type ResearchDocumentExportResponse,
   type ResearchDocumentProposalResponse,
-  type ResearchDocumentResponse,
 } from './generated'
 
 function withClient<T extends object>(options: T): T & { client: typeof apiClient } {
@@ -166,9 +165,38 @@ export type M5ResearchDeliveryState = Readonly<{
   completion: M5CompletionStatus
 }>
 
-function mapSection(
-  section: ResearchDocumentResponse['sections'][number],
-): M5ResearchDocumentSection {
+export type M5DeliveryDetails = Pick<M5ResearchDeliveryState, 'document' | 'proposals' | 'versions'>
+
+type DeliverySectionSource = Readonly<{
+  section_id: string
+  key: string
+  title: string
+  content: string
+  status: M5SectionStatus
+  evidence_refs?: readonly Readonly<{ evidence_ref_id: string; knowledge_release_id?: string | null; source_id: string }>[]
+}>
+
+// Both approved app adapters deal in this projection, not the generated DTO.
+// Formatting, citations, and the SDK envelope are intentionally outside M5.
+type DeliveryDocumentSource = Readonly<{
+  actor: string
+  change_summary: string
+  confirmed_at: string | null
+  created_at: string
+  document_id: string
+  knowledge_release_id: string
+  research_analysis: unknown
+  restored_from_version: number | null
+  revision_id: string
+  sections: readonly DeliverySectionSource[]
+  status: 'draft' | 'confirmed'
+  task_id: string
+  theory_plan_id: string | null
+  title: string
+  version: number
+}>
+
+function mapSection(section: DeliverySectionSource): M5ResearchDocumentSection {
   return {
     sectionId: section.section_id,
     key: section.key,
@@ -244,7 +272,7 @@ function mapResearchAnalysisBasis(value: unknown): M5ResearchAnalysisBasis | nul
   }
 }
 
-function mapDocument(document: ResearchDocumentResponse): M5ResearchDocument {
+export function mapM5ResearchDocument(document: DeliveryDocumentSource): M5ResearchDocument {
   return {
     analysisBasis: mapResearchAnalysisBasis(
       document.research_analysis,
@@ -330,14 +358,18 @@ function waitingCompletion(
 export async function loadM5ResearchDelivery(input: {
   taskId: string
   confirmedTheoryPlanId: string
+  signal?: AbortSignal
+  onDetails?: (details: M5DeliveryDetails) => void
 }): Promise<M5ResearchDeliveryState> {
+  const { signal } = input
   const [documentsResult, proposalsResult] = await Promise.all([
-    listDocumentsRequest(withClient({ path: { task_id: input.taskId } })),
-    listTaskProposalsRequest(withClient({ path: { task_id: input.taskId } })),
+    listDocumentsRequest(withClient({ path: { task_id: input.taskId }, signal })),
+    listTaskProposalsRequest(withClient({ path: { task_id: input.taskId }, signal })),
   ])
+  signal?.throwIfAborted()
   const documents = requireData(documentsResult, '研究文档暂时无法加载。').items
     .filter((document) => document.theory_plan_id === input.confirmedTheoryPlanId)
-    .map(mapDocument)
+    .map(mapM5ResearchDocument)
   const proposals = requireData(proposalsResult, 'Agent 建议暂时无法加载。').items
     .filter((proposal) => proposal.theory_plan_id === input.confirmedTheoryPlanId)
     .map(mapProposal)
@@ -351,6 +383,7 @@ export async function loadM5ResearchDelivery(input: {
 
   const document = documents[0] ?? null
   if (!document) {
+    input.onDetails?.({ document: null, proposals, versions: [] })
     const completion = waitingCompletion(proposals)
     return {
       taskId: input.taskId,
@@ -363,19 +396,26 @@ export async function loadM5ResearchDelivery(input: {
     }
   }
 
-  const [versionsResult, gateResult] = await Promise.all([
-    listVersionsRequest(withClient({ path: { document_id: document.documentId } })),
-    getCompletionGateRequest(withClient({ path: { document_id: document.documentId } })),
+  const [historyResult, completionResult] = await Promise.allSettled([
+    listVersionsRequest(withClient({ path: { document_id: document.documentId }, signal })).then(result => {
+      signal?.throwIfAborted()
+      const versions = requireData(result, '版本历史暂时无法加载。').items.map(mapM5ResearchDocument)
+      input.onDetails?.({ document, proposals, versions })
+      return versions
+    }),
+    readM5CompletionGate(document, signal),
   ])
-  const versions = requireData(versionsResult, '版本历史暂时无法加载。').items.map(mapDocument)
-  const gate = requireData(gateResult, '完成门禁暂时无法检查。')
-  const completed = document.status === 'confirmed'
+  signal?.throwIfAborted()
+  if (historyResult.status === 'rejected') throw historyResult.reason
+  if (completionResult.status === 'rejected') throw completionResult.reason
+  const versions = historyResult.value
+  const completion = completionResult.value
   const pendingProposalCount = proposals.filter((proposal) => proposal.status === 'pending').length
-  const phase: M5DeliveryPhase = completed
+  const phase: M5DeliveryPhase = completion.completed
     ? 'completed'
     : pendingProposalCount > 0
       ? 'awaiting_review'
-      : gate.ready
+      : completion.ready
         ? 'ready_to_complete'
         : 'editing'
 
@@ -386,15 +426,29 @@ export async function loadM5ResearchDelivery(input: {
     document,
     proposals,
     versions,
-    completion: {
-      documentId: gate.document_id,
-      version: gate.version,
-      ready: gate.ready,
-      completed,
-      pendingProposalCount: gate.pending_proposal_count,
-      blockers: gate.blockers,
-      checks: gate.checks.map(mapCompletionCheck),
-    },
+    completion,
+  }
+}
+
+/** A one-read check of the saved revision, not a reload of M5 proposals/history. */
+export async function readM5CompletionGate(
+  document: Pick<M5ResearchDocument, 'documentId' | 'status' | 'version'>,
+  signal?: AbortSignal,
+): Promise<M5CompletionStatus> {
+  const result = await getCompletionGateRequest(withClient({ path: { document_id: document.documentId }, signal }))
+  signal?.throwIfAborted()
+  const gate = requireData(result, '完成门禁暂时无法检查。')
+  if (gate.document_id !== document.documentId || gate.version !== document.version) {
+    throw new M5ResearchDeliveryError('完成检查对应的文稿版本已变化。', 409)
+  }
+  return {
+    documentId: gate.document_id,
+    version: gate.version,
+    ready: gate.ready,
+    completed: document.status === 'confirmed',
+    pendingProposalCount: gate.pending_proposal_count,
+    blockers: gate.blockers,
+    checks: gate.checks.map(mapCompletionCheck),
   }
 }
 
@@ -414,7 +468,7 @@ export async function createM5ResearchDocument(input: {
       sections: input.sections.map(toSectionContract),
     },
   }))
-  return mapDocument(requireData(result, '创建 M5 研究文档失败。'))
+  return mapM5ResearchDocument(requireData(result, '创建 M5 研究文档失败。'))
 }
 
 export async function saveM5ResearchDocument(input: {
@@ -434,7 +488,7 @@ export async function saveM5ResearchDocument(input: {
       source: 'user_edit',
     },
   }))
-  return mapDocument(requireData(result, '保存研究文档失败，本地修改会保留。'))
+  return mapM5ResearchDocument(requireData(result, '保存研究文档失败，本地修改会保留。'))
 }
 
 export async function acceptM5Proposal(input: {
@@ -448,7 +502,7 @@ export async function acceptM5Proposal(input: {
     body: { expected_document_version: input.expectedDocumentVersion },
   }))
   const accepted = requireData(result, '接受 Agent 建议失败。')
-  return { document: mapDocument(accepted.document), proposal: mapProposal(accepted.proposal) }
+  return { document: mapM5ResearchDocument(accepted.document), proposal: mapProposal(accepted.proposal) }
 }
 
 export async function rejectM5Proposal(input: {
@@ -480,7 +534,7 @@ export async function restoreM5ResearchDocument(input: {
       reason: input.reason,
     },
   }))
-  return mapDocument(requireData(result, '恢复历史版本失败。'))
+  return mapM5ResearchDocument(requireData(result, '恢复历史版本失败。'))
 }
 
 export async function confirmM5ResearchDocument(input: {
@@ -493,17 +547,20 @@ export async function confirmM5ResearchDocument(input: {
     headers: { 'Idempotency-Key': input.idempotencyKey },
     body: { expected_version: input.expectedVersion },
   }))
-  return mapDocument(requireData(result, '完成研究失败，请根据门禁提示检查。'))
+  return mapM5ResearchDocument(requireData(result, '完成研究失败，请根据门禁提示检查。'))
 }
 
 export async function exportM5ResearchDocument(input: {
   documentId: string
   version?: number
+  signal?: AbortSignal
 }) {
   const result = await exportDocumentRequest(withClient({
     path: { document_id: input.documentId },
     query: { version: input.version },
+    signal: input.signal,
   }))
+  input.signal?.throwIfAborted()
   return mapExport(requireData(result, '完整研究成果包导出失败。'))
 }
 

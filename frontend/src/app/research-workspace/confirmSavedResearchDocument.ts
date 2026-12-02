@@ -9,7 +9,7 @@ type ConfirmationRequest = {
   saveCurrentSection: () => Promise<SavedRevision | null>
   isCurrent: () => boolean
   idempotencyKey: () => string
-  onConfirmed: (document: ConfirmedDocument) => Promise<void> | void
+  onConfirmed: (document: ConfirmedDocument, expectedVersion: number) => Promise<void> | void
 }
 
 function sameDocument(origin: DocumentIdentity, value: DocumentIdentity) {
@@ -32,6 +32,6 @@ export async function confirmSavedResearchDocument({
   // Do not cancel a confirmation once the explicit action has been sent.
   // Its response can affect only the still-open originating view.
   if (result.data && isCurrent() && sameDocument(origin, result.data)) {
-    await onConfirmed(result.data)
+    await onConfirmed(result.data, saved.version)
   }
 }
