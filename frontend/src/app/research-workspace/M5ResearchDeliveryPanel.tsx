@@ -9,6 +9,7 @@ import { type M5GenerationAttempt, M5GenerationState } from './M5GenerationState
 import { type M5Proposal, M5ProposalReview } from './M5ProposalReview'
 import { M5ResearchAnalysisBasis } from './M5ResearchAnalysisBasis'
 import { M5VersionHistory } from './M5VersionHistory'
+import { getM5ProposalReviewCopy } from './m5ProposalReviewCopy'
 import { getM5VersionHistoryCopy } from './m5VersionHistoryCopy'
 
 import './m5-research-delivery.css'
@@ -31,6 +32,7 @@ type Props = {
 function proposalPresentation(
   proposal: M5ResearchDeliveryState['proposals'][number],
   state: M5ResearchDeliveryState,
+  copy: ReturnType<typeof getM5ProposalReviewCopy>,
 ): M5Proposal {
   const target = proposal.proposedSections[0] ?? null
   const before = proposal.kind === 'revise_section' && target
@@ -44,18 +46,18 @@ function proposalPresentation(
     status: proposal.status,
     kind: proposal.kind,
     targetLabel: proposal.kind === 'create'
-      ? `正式研究框架草稿 · ${proposal.proposedSections.length}/12 个章节`
+      ? copy.createTitle(proposal.proposedSections.length)
       : target?.title ?? proposal.title,
     before,
     after,
     rationale: proposal.rationale,
     decisionReason: proposal.decisionReason,
     provenance: {
-      releaseLabel: `知识版本 ${proposal.knowledgeReleaseId}`,
+      releaseLabel: copy.release(proposal.knowledgeReleaseId),
       modelLabel: proposal.modelProvider && proposal.modelName
         ? `${proposal.modelProvider} · ${proposal.modelName}`
-        : '旧建议未保留模型标识',
-      agentRunLabel: `运行 ${proposal.agentRunId}`,
+        : copy.unrecordedModel,
+      agentRunLabel: copy.runId(proposal.agentRunId),
     },
   }
 }
@@ -72,7 +74,9 @@ export function M5ResearchDeliveryPanel({
   onConfirm,
   onExport,
 }: Props) {
-  const { actor } = getM5VersionHistoryCopy(useAppLocale().locale)
+  const { locale } = useAppLocale()
+  const { actor } = getM5VersionHistoryCopy(locale)
+  const proposalCopy = getM5ProposalReviewCopy(locale)
   const pendingProposal = state.proposals.some((proposal) => proposal.status === 'pending')
   const versions = state.versions.map((version) => ({
     version: version.version,
@@ -96,7 +100,7 @@ export function M5ResearchDeliveryPanel({
       {state.proposals.map((proposal) => (
         <M5ProposalReview
           key={proposal.proposalId}
-          proposal={proposalPresentation(proposal, state)}
+          proposal={proposalPresentation(proposal, state, proposalCopy)}
           onAccept={onAcceptProposal}
           onReject={onRejectProposal}
         />
