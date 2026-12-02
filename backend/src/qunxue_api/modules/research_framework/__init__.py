@@ -17,6 +17,7 @@ from qunxue_api.modules.research_framework.document import (
     ResearchDocumentService,
     ResearchDocumentSnapshot,
     ResearchDocumentStatus,
+    ResearchDocumentVersionAudit,
 )
 from qunxue_api.modules.research_framework.proposals import (
     ResearchDocumentProposalAcceptance,
@@ -71,6 +72,7 @@ __all__ = [
     "ResearchDocumentService",
     "ResearchDocumentSnapshot",
     "ResearchDocumentStatus",
+    "ResearchDocumentVersionAudit",
     "ResearchDocumentProposalAcceptance",
     "ResearchDocumentProposalKind",
     "ResearchDocumentProposalRepository",

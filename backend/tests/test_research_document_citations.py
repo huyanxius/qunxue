@@ -20,6 +20,7 @@ from qunxue_api.modules.research_framework import (
     ResearchDocumentService,
     ResearchDocumentSnapshot,
     ResearchDocumentStatus,
+    ResearchDocumentVersionAudit,
 )
 
 
@@ -308,7 +309,7 @@ def test_export_manifest_identifies_the_exact_version_and_flattens_citation_audi
         plan=plan,
         match_run=SimpleNamespace(model=None, candidates=()),
         proposals=(),
-        versions=(document,),
+        versions=(ResearchDocumentVersionAudit.from_snapshot(document),),
     )
 
     assert manifest["document_identity"] == {
