@@ -46,8 +46,11 @@ export async function listStudentActivityHistory(courseId: string, signal: Abort
 export async function createTeachingActivity(courseId: string, body: api.CreateTeachingActivity, key?: string) {
   return unwrap(await api.createTeachingActivity({ client: apiClient, path: { kb_id: courseId }, body, headers: headers(key) }))
 }
-export async function getTeachingActivity(id: string) {
-  return unwrap(await api.getTeachingActivity({ client: apiClient, path: { activity_id: id } }))
+export async function getTeachingActivity(id: string, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  const result = await api.getTeachingActivity({ client: apiClient, path: { activity_id: id }, signal })
+  signal?.throwIfAborted()
+  return unwrap(result)
 }
 export async function updateTeachingActivity(id: string, body: api.UpdateTeachingActivity, key?: string) {
   return unwrap(await api.updateTeachingActivity({ client: apiClient, path: { activity_id: id }, body, headers: headers(key) }))

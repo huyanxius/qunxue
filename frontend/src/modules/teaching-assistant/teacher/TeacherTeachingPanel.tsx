@@ -3,6 +3,7 @@ import lessonArtwork from '../../../assets/classroom/humanist-seminar.webp'
 import assignmentArtwork from '../../../assets/classroom/civic-observation.webp'
 import { ArrowUpRightIcon, BookOpenIcon, FilesIcon, SlidersHorizontalIcon, ClipboardTextIcon, ChartBarIcon, ClockIcon, CheckCircleIcon } from '@phosphor-icons/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { usePrivateQueryKey } from '../../../query/privateQueryKey'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { SharedCourse } from '../../shared-knowledge'
@@ -25,7 +26,16 @@ const defaultRubric: RubricDimension[] = [
 const stateNames = { draft: '草稿', running: '执行中', ready: '待复核', reviewed: '已复核', published: '已发布', failed: '执行失败' }
 const message = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试。'
 
-export function TeacherTeachingPanel({ course, onDirtyChange }: { course: SharedCourse; onDirtyChange?: (dirty: boolean) => void }) {
+type PanelProps = { course: SharedCourse; onDirtyChange?: (dirty: boolean) => void }
+
+export function TeacherTeachingPanel(props: PanelProps) {
+  const scope = usePrivateQueryKey('teaching', 'teacher', props.course.id, 'workspace')
+  const [, userId, sessionId] = scope
+  if (props.course.access !== 'owner') return null
+  return <TeacherWorkspace key={JSON.stringify(scope)} {...props} canPoll={Boolean(userId && sessionId)} />
+}
+
+function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { canPoll: boolean }) {
   const [settings, setSettings] = useState<TeachingSettings | null>(null)
   const [items, setItems] = useState<TeachingActivity[]>([])
   const [summary, setSummary] = useState<LearningSummary | null>(null)
@@ -78,17 +88,36 @@ export function TeacherTeachingPanel({ course, onDirtyChange }: { course: Shared
   const activeState = active?.state
   const activeResult = active?.result
   useEffect(() => {
-    if (!activeId || activeState !== 'running') return
-    let stopped = false
-    const timer = setInterval(() => {
-      getTeachingActivity(activeId).then((next) => {
-        if (stopped) return
+    if (!canPoll || !activeId || activeState !== 'running') return
+    const controller = new AbortController()
+    const { signal } = controller
+    const activityId = activeId
+    const current = generation.current
+    let timer: ReturnType<typeof setTimeout>
+
+    const schedule = () => { timer = setTimeout(() => { void poll() }, 2000) }
+
+    async function poll() {
+      try {
+        const next = await getTeachingActivity(activityId, signal)
+        if (signal.aborted) return
         setActive(next)
-        if (next.state !== 'running') void reload().catch((reason) => setError(message(reason)))
-      }).catch((reason) => { if (!stopped) setError(message(reason)) })
-    }, 2000)
-    return () => { stopped = true; clearInterval(timer) }
-  }, [activeId, activeState, reload])
+        if (next.state !== 'running') {
+          // A terminal state stops this poll, but the workspace still refreshes its lists once.
+          void reload().catch((reason) => { if (generation.current === current) setError(message(reason)) })
+          return
+        }
+      } catch (reason) {
+        if (signal.aborted) return
+        setError(message(reason))
+      }
+      // Slow or failed reads do not overlap the next check.
+      schedule()
+    }
+
+    schedule()
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [activeId, activeState, canPoll, reload])
   useEffect(() => {
     const result = activeResult
     setScores(result?.teacher_scores?.length ? result.teacher_scores : (result?.suggested_scores ?? []).map((s) => ({ ...s })))
