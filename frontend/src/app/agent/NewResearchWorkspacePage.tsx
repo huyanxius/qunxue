@@ -20,7 +20,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 
 import {
   confirmResearchStartProposal,
@@ -34,16 +34,12 @@ import {
   type ResearchCanvasProjection,
   type ResearchCanvasStreamingTurn,
 } from '../../modules/research-workspace'
-import {
-  isSupportedResearchMaterialFile,
-  RESEARCH_MATERIAL_ACCEPT,
-  uploadInitialResearchMaterials,
-} from '../../modules/research-materials'
-import { createMaterialFirstResearchProject } from '../../modules/socio-match-workspace'
+import { RESEARCH_MATERIAL_ACCEPT } from '../../modules/research-materials'
 import { ResearchMapCanvas } from '../research-workspace/ResearchMapCanvas'
 import { legacyResearchWorkspaceDestination, researchWorkspaceDestination } from '../research-workspace/researchProjectWorkspaceModel'
 import { PageContent, PageShell } from '../ui/PageShell'
 import { ResearchAgentConversationPage } from './ResearchAgentConversationPage'
+import { useNewResearchInitialMaterials } from './useNewResearchInitialMaterials'
 import './new-research-workspace.css'
 
 const AGENT_PANEL_WIDTH_STORAGE_KEY = 'qunxue.research.agent-panel-width'
@@ -139,6 +135,7 @@ function ResearchStartRecoveryError({ message, busy, onRetry, onContinue }: {
 
 export function NewResearchWorkspacePage({ userId }: { userId: string | null }) {
   const navigate = useNavigate()
+  const { key: locationKey } = useLocation()
   const [mobilePane, setMobilePane] = useState<'agent' | 'map'>('agent')
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedConversationId = searchParams.get('conversation_id')
@@ -150,10 +147,6 @@ export function NewResearchWorkspacePage({ userId }: { userId: string | null }) 
   const [journeyLoading, setJourneyLoading] = useState(false)
   const [journeyError, setJourneyError] = useState<string | null>(null)
   const [journeyConfirming, setJourneyConfirming] = useState(false)
-  const [materialTaskId, setMaterialTaskId] = useState<string | null>(requestedTaskId)
-  const [materialUploading, setMaterialUploading] = useState(false)
-  const [materialEntryError, setMaterialEntryError] = useState<string | null>(null)
-  const [materialSourceNames, setMaterialSourceNames] = useState<string[]>([])
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [suggestedPrompt, setSuggestedPrompt] = useState<string | null>(null)
   const [suggestedPromptKey, setSuggestedPromptKey] = useState(0)
@@ -164,14 +157,25 @@ export function NewResearchWorkspacePage({ userId }: { userId: string | null }) 
   const activeResizePointer = useRef<number | null>(null)
   const mouseResizeCleanup = useRef<(() => void) | null>(null)
   const panelWidthRef = useRef(readStoredAgentPanelWidth())
-  const materialEntryRequestKey = useRef<string | null>(null)
   const [agentPanelWidth, setAgentPanelWidth] = useState(panelWidthRef.current)
   const [agentPanelMaxWidth, setAgentPanelMaxWidth] = useState(MAX_AGENT_PANEL_WIDTH)
   const [resizingAgentPanel, setResizingAgentPanel] = useState(false)
   const currentConversation = conversation?.conversation_id === requestedConversationId ? conversation : null
-  const activeTaskId = currentConversation?.task_id
+  const routeTaskId = currentConversation?.task_id
     ?? (journey?.conversationId === requestedConversationId ? journey.taskId : null)
-    ?? requestedTaskId ?? materialTaskId
+    ?? requestedTaskId
+  const setMaterialTaskInUrl = useCallback((taskId: string) => {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current)
+      next.set('task_id', taskId)
+      return next
+    }, { replace: true })
+  }, [setSearchParams])
+  const material = useNewResearchInitialMaterials({
+    userId, locationKey, conversationId: requestedConversationId, urlTaskId: requestedTaskId, taskId: routeTaskId,
+    onTaskCreated: setMaterialTaskInUrl,
+  })
+  const activeTaskId = routeTaskId ?? material.taskId
 
   const [discussion, setDiscussion] = useState<ResearchDiscussion | null>(null)
   const [citationRequest, setCitationRequest] = useState<{ id: string; key: number } | null>(null)
@@ -241,59 +245,17 @@ export function NewResearchWorkspacePage({ userId }: { userId: string | null }) 
   useEffect(() => () => journeyAbortController.current?.abort(), [])
   useEffect(() => () => mouseResizeCleanup.current?.(), [])
   useEffect(() => {
-    setMaterialTaskId(requestedTaskId)
-    if (!requestedTaskId) {
-      materialEntryRequestKey.current = null
-      setMaterialSourceNames([])
-      setMaterialEntryError(null)
-    }
-  }, [requestedTaskId])
-
-  useEffect(() => {
     if (conversation?.conversation_id === requestedConversationId) return
     journeyAbortController.current?.abort()
     setConversation(null)
     setJourney(null)
     setJourneyError(null)
     setJourneyLoading(false)
-    setMaterialSourceNames([])
-    setMaterialEntryError(null)
     setSelectedNodeId(null)
     setSuggestedPrompt(null)
     // Clear only on navigation; a completed turn may arrive before its URL update.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedConversationId])
-
-  async function startFromMaterials(files: File[]) {
-    if (!files.length || materialUploading) return
-    const unsupported = files.find((file) => !isSupportedResearchMaterialFile(file))
-    if (unsupported) {
-      setMaterialEntryError(`${unsupported.name} 不是可导入的 PDF、DOCX、TXT 或 Markdown 文件。`)
-      return
-    }
-    setMaterialSourceNames(files.map((file) => file.name))
-    setMaterialUploading(true)
-    setMaterialEntryError(null)
-    try {
-      materialEntryRequestKey.current ??= `material-entry:${globalThis.crypto?.randomUUID?.() ?? Date.now()}`
-      const taskId = materialTaskId
-        ?? (await createMaterialFirstResearchProject(
-          materialEntryRequestKey.current,
-          files[0].name,
-        )).taskId
-      setMaterialTaskId(taskId)
-      setSearchParams((current) => {
-        const next = new URLSearchParams(current)
-        next.set('task_id', taskId)
-        return next
-      }, { replace: true })
-      await uploadInitialResearchMaterials(taskId, files)
-    } catch (cause: unknown) {
-      setMaterialEntryError(cause instanceof Error ? cause.message : '材料暂时无法导入，请重试。')
-    } finally {
-      setMaterialUploading(false)
-    }
-  }
 
   async function confirmResearchStart() {
     const proposal = journey?.proposal
@@ -460,11 +422,20 @@ export function NewResearchWorkspacePage({ userId }: { userId: string | null }) 
   return (
     <PageShell workspace wide railContentRef={setHistoryRailTarget}>
       <PageContent>
-        <section className="new-research" aria-label="新建研究工作区">
+        <section className={`new-research${material.recovery ? ' new-research--material-recovery' : ''}`} aria-label="新建研究工作区">
           <nav className="mobile-only mobile-pane-tabs" aria-label="研究工作区视图">
             <button type="button" aria-pressed={mobilePane === 'agent'} onClick={() => setMobilePane('agent')}>Agent</button>
             <button type="button" aria-pressed={mobilePane === 'map'} onClick={() => setMobilePane('map')}>研究地图</button>
           </nav>
+          {material.recovery ? (
+            <div className="new-research__material-recovery">
+              <p role={material.error ? 'alert' : 'status'}>
+                {material.error ? <WarningCircleIcon size={16} aria-hidden="true" /> : null}
+                <span>{material.error ?? material.retryingLabel}</span>
+              </p>
+              {material.canRetry ? <button className="qx-button" type="button" disabled={material.busy} onClick={material.retry}>{material.retryLabel}</button> : null}
+            </div>
+          ) : null}
           <div data-mobile-pane={mobilePane} ref={workspaceRef} className="new-research__workspace" data-resizing={resizingAgentPanel} style={{ '--new-research-agent-width': `${agentPanelWidth}px` } as CSSProperties}>
             <div className="new-research__map-column">
               <ResearchMapCanvas
@@ -475,9 +446,9 @@ export function NewResearchWorkspacePage({ userId }: { userId: string | null }) 
                   <div className="new-research__entry-actions" role="group" aria-label="研究起点">
                     <p className="research-map__idle-guidance">直接提问，或先放入一批材料</p>
                     <div>
-                      <button className={`qx-tool-control${materialUploading ? ' is-busy' : ''}`} type="button" disabled={materialUploading} onClick={() => materialInputRef.current?.click()}>
-                        {materialUploading ? <CircleNotchIcon size={13} /> : <FileTextIcon size={13} />}
-                        <span>{materialUploading ? '正在导入…' : '从材料开始研究'}</span>
+                      <button className={`qx-tool-control${material.busy ? ' is-busy' : ''}`} type="button" disabled={material.busy} onClick={() => materialInputRef.current?.click()}>
+                        {material.busy ? <CircleNotchIcon size={13} /> : <FileTextIcon size={13} />}
+                        <span>{material.busy ? '正在导入…' : '从材料开始研究'}</span>
                       </button>
                       <Link className="qx-tool-control" to="/research/existing"><FolderOpenIcon size={13} />接入已有研究</Link>
                     </div>
@@ -488,14 +459,14 @@ export function NewResearchWorkspacePage({ userId }: { userId: string | null }) 
                       multiple
                       accept={RESEARCH_MATERIAL_ACCEPT}
                       aria-label="从材料开始研究"
-                      disabled={materialUploading}
+                      disabled={material.busy}
                       onChange={(event) => {
                         const files = Array.from(event.target.files ?? [])
                         event.target.value = ''
-                        void startFromMaterials(files)
+                        material.start(files)
                       }}
                     />
-                    {materialEntryError ? <small role="alert"><WarningCircleIcon size={13} />{materialEntryError}</small> : null}
+                    {material.error ? <small role="alert"><WarningCircleIcon size={13} />{material.error}</small> : null}
                   </div>
                 ) : undefined}
                 selectedNodeId={selectedNodeId}
@@ -533,13 +504,13 @@ export function NewResearchWorkspacePage({ userId }: { userId: string | null }) 
               workspace={activeTaskId ? "research" : "agent"}
               taskId={activeTaskId ?? null}
               composerAriaLabel="和 Agent 讨论你的研究"
-              composerPrefix={materialSourceNames.length ? (
+              composerPrefix={material.sourceNames.length ? (
                 <div className="new-research__material-source" role="status" aria-label="材料来源">
                   <FileTextIcon size={13} aria-hidden="true" />
                   <span>材料来源</span>
-                  <strong title={materialSourceNames.join('、')}>{materialSourceNames[0]}</strong>
-                  {materialSourceNames.length > 1 ? <small>另 {materialSourceNames.length - 1} 份</small> : null}
-                  <em>{materialEntryError ? '导入失败' : materialUploading ? '导入中' : '已添加'}</em>
+                  <strong title={material.sourceNames.join('、')}>{material.sourceNames[0]}</strong>
+                  {material.sourceNames.length > 1 ? <small>另 {material.sourceNames.length - 1} 份</small> : null}
+                  <em>{material.error ? '导入失败' : material.busy ? '导入中' : '已添加'}</em>
                 </div>
               ) : null}
               suggestedPrompt={suggestedPrompt}
