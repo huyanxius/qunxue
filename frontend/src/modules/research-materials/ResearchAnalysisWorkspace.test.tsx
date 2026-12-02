@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { AppLocaleContext } from '../../i18n/appLocale'
 import type { ResearchAnalysisSnapshot } from './researchAnalysisModel'
 import { ResearchAnalysisWorkspace } from './ResearchAnalysisWorkspace'
 
@@ -85,6 +86,26 @@ const comparisonSnapshot: ResearchAnalysisSnapshot = {
 }
 
 describe('ResearchAnalysisWorkspace', () => {
+  it('localizes review labels around unchanged evidence, candidate, and confirmed record content', () => {
+    const decide = vi.fn(async () => undefined)
+    render(
+      <AppLocaleContext.Provider value={{ locale: 'en-US', setLocale: () => {}, text: (_zh, en) => en }}>
+        <ResearchAnalysisWorkspace
+          snapshot={snapshot} selectedMaterialId={null}
+          onCreateCode={vi.fn()} onCreateMemo={vi.fn()} onDecideCode={decide} onDecideMemo={vi.fn()}
+        />
+      </AppLocaleContext.Provider>,
+    )
+    const pending = within(screen.getByRole('region', { name: 'Agent suggestions awaiting review' }))
+    expect(pending.getByRole('heading', { name: 'Review suggestions' })).toBeVisible()
+    expect(pending.getByRole('article', { name: 'Code suggestion: 家庭责任重组' })).toBeVisible()
+    const confirmed = within(screen.getByRole('region', { name: 'Confirmed analysis' }))
+    expect(confirmed.getByText('Confirmed by the researcher · Analytic memo')).toBeVisible()
+    expect(confirmed.getByText('经济资源差异也可能解释责任安排。')).toBeVisible()
+    expect(screen.getByText('姐姐承担了大部分照护')).toBeVisible()
+    expect(decide).not.toHaveBeenCalled()
+  })
+
   it('requires a reason and submits every coding-plan item through the existing review rail', () => {
     const decidePlan = vi.fn(async () => undefined)
     render(

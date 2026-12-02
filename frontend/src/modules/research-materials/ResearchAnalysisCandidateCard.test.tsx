@@ -1,11 +1,41 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { AppLocaleContext } from '../../i18n/appLocale'
 import { ResearchAnalysisCandidateCard } from './ResearchAnalysisCandidateCard'
 
 afterEach(cleanup)
 
 describe('ResearchAnalysisCandidateCard', () => {
+  it('shows English review controls, preserving an opaque candidate and the raw conflict', async () => {
+    const reason = '已核对原文与反例'
+    const conflict = '原始服务提示：版本已变化。'
+    const decide = vi.fn(async () => { throw new Error(conflict) })
+    render(
+      <AppLocaleContext.Provider value={{ locale: 'en-US', setLocale: () => {}, text: (_zh, en) => en }}>
+        <ResearchAnalysisCandidateCard
+          kindLabel="Code suggestion" title="原样建议题目" detail="原样候选定义"
+          rationale="原样建议理由" version={5} onDecide={decide}
+        />
+      </AppLocaleContext.Provider>,
+    )
+    const card = within(screen.getByRole('article', { name: 'Code suggestion: 原样建议题目' }))
+    const input = card.getByRole('textbox', { name: 'Reason for your decision' })
+    const confirm = card.getByRole('button', { name: 'Confirm code suggestion' })
+    expect(card.getByText('原样候选定义')).toBeVisible()
+    expect(card.getByText('原样建议理由')).toBeVisible()
+    expect(confirm).toBeDisabled()
+    fireEvent.change(input, { target: { value: '   ' } })
+    expect(confirm).toBeDisabled()
+    expect(decide).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: '  '+reason+'  ' } })
+    fireEvent.click(confirm)
+    await waitFor(() => expect(decide).toHaveBeenCalledExactlyOnceWith('confirmed', reason, 5))
+    expect(await card.findByRole('alert')).toHaveTextContent(conflict)
+    expect(input).toHaveValue('  '+reason+'  ')
+    expect(confirm).toBeEnabled()
+  })
+
   it('requires the user reason and sends the visible candidate version when confirming', async () => {
     const decide = vi.fn(async () => undefined)
     render(
