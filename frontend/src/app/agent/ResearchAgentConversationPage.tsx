@@ -106,6 +106,7 @@ import { agentComposerCopy } from './agentComposerCopy'
 import { getAgentAttachmentCopy } from './agentAttachmentCopy'
 import { agentOperationCopy } from './agentOperationCopy'
 import { agentEvidenceCopy } from './agentEvidenceCopy'
+import { getCompletedResearchReportCopy } from './agentCompletedResearchReportCopy'
 import { ProjectConversationList } from './ProjectConversationList'
 import { deleteResearchProject, listResearchProjects, type ResearchProject } from '../../modules/research-projects'
 import { createMaterialFirstResearchProject } from '../../modules/socio-match-workspace'
@@ -203,6 +204,8 @@ function DeepResearchMockFlow({
   onContinueResearch?: () => void
   researchEntryBusy?: boolean
 }) {
+  const { locale } = useAppLocale()
+  const completedCopy = getCompletedResearchReportCopy(locale)
   const [customIntent, setCustomIntent] = useState('')
   const [detailsOpen, setDetailsOpen] = useState(false)
   // 选完到计划卡出现之间要等一次往返，中间没有反馈就像点空了。
@@ -284,17 +287,19 @@ function DeepResearchMockFlow({
   const reachedIndex = done ? DEEP_RESEARCH_MOCK_STEPS.length : stepIndex
   const toolCalls = toolSteps.length
     ? toolSteps.map((step) => ({ tool: step.tool, label: step.label, detail: step.detail || '' }))
-    : [{ tool: 'research', label: done ? '工具调用已完成' : '等待工具调用', detail: done ? '' : '研究即将开始' }]
+    : [{ tool: 'research', label: done ? completedCopy.toolsComplete : '等待工具调用', detail: done ? '' : '研究即将开始' }]
   return (
     <section
       className={`deep-research-mock-card deep-research-mock-card--progress${done ? ' deep-research-mock-card--done' : ''}`}
-      aria-label={done ? '研究结论' : '研究进度'}
+      aria-label={done ? completedCopy.region : '研究进度'}
       aria-live="polite"
     >
-      <div className="deep-research-mock-card__eyebrow">{done ? '研究完成' : '正在深入研究'}</div>
-      <h2>{done ? '已经整理好一份带证据的结论' : '我正在逐步核对证据'}</h2>
+      <div className="deep-research-mock-card__eyebrow">{done ? completedCopy.eyebrow : '正在深入研究'}</div>
+      <h2>{done ? completedCopy.heading : '我正在逐步核对证据'}</h2>
       <div className="deep-research-mock-card__progress-meta">
-        <span>{elapsedSeconds > 0 ? `${done ? '用时' : '已运行'} ${formatElapsed(elapsedSeconds)}` : done ? '研究已完成' : '正在开始'}</span>
+        <span>{elapsedSeconds > 0
+          ? (done ? completedCopy.time(elapsedSeconds) : `已运行 ${formatElapsed(elapsedSeconds)}`)
+          : done ? completedCopy.completed : '正在开始'}</span>
         <span>{percent}%</span>
       </div>
       <div className="deep-research-mock-card__progress-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
@@ -309,16 +314,17 @@ function DeepResearchMockFlow({
       </div> : null}
       {done ? (
         <div className="deep-research-mock-card__conclusion">
-          <div className="deep-research-mock-card__eyebrow">研究结论</div>
-          <p>{conclusion || '这一轮没有产生可摘录的结论，完整回答见上方正文。'}</p>
+          <div className="deep-research-mock-card__eyebrow">{completedCopy.region}</div>
+          <p>{conclusion || completedCopy.missingConclusion}</p>
           <div className="deep-research-mock-card__result-meta">
-            <span>知识库 {knowledgeCount ?? 0} 条</span>
-            <span>网页资料 {webCount ?? 0} 条</span>
+            <span>{completedCopy.knowledgeCount(knowledgeCount ?? 0)}</span>
+            <span>{completedCopy.webCount(webCount ?? 0)}</span>
           </div>
         </div>
       ) : null}
       <button type="button" className="deep-research-mock-card__details-toggle" onClick={() => setDetailsOpen((open) => !open)} aria-expanded={detailsOpen}>
-        {detailsOpen ? '收起工具调用' : '查看工具调用'}<CaretDownIcon size={13} weight="bold" className={detailsOpen ? 'is-open' : ''} />
+        {done ? (detailsOpen ? completedCopy.hideTools : completedCopy.showTools)
+          : (detailsOpen ? '收起工具调用' : '查看工具调用')}<CaretDownIcon size={13} weight="bold" className={detailsOpen ? 'is-open' : ''} />
       </button>
       {detailsOpen ? (
         <div className="deep-research-mock-card__tool-calls">
@@ -333,19 +339,19 @@ function DeepResearchMockFlow({
       ) : null}
       {done ? (
         <div className="deep-research-mock-card__export">
-          <p>这一轮的问答连同全部引用，可以直接导出成一份带来源的研究报告。</p>
+          <p>{completedCopy.exportHint}</p>
           <div className="deep-research-mock-card__export-actions">
             {onExport ? <>
               <button type="button" disabled={exportState !== 'idle'} onClick={() => onExport('docx')}>
-                <DownloadSimpleIcon size={14} weight="bold" />{exportState === 'docx' ? '正在生成 Word…' : '下载 Word'}
+                <DownloadSimpleIcon size={14} weight="bold" />{exportState === 'docx' ? completedCopy.generatingWord : completedCopy.exportWord}
               </button>
               <button type="button" disabled={exportState !== 'idle'} onClick={() => onExport('pdf')}>
-                <FilePdfIcon size={14} />{exportState === 'pdf' ? '正在生成 PDF…' : '下载 PDF'}
+                <FilePdfIcon size={14} />{exportState === 'pdf' ? completedCopy.generatingPdf : completedCopy.exportPdf}
               </button>
             </> : null}
             <button type="button" className="deep-research-mock-card__continue"
               disabled={researchEntryBusy} onClick={onContinueResearch}>
-              {researchEntryBusy ? '正在整理研究起点…' : '继续形成研究'}<CaretRightIcon size={14} />
+              {researchEntryBusy ? completedCopy.preparingResearch : completedCopy.continueResearch}<CaretRightIcon size={14} />
             </button>
           </div>
         </div>
