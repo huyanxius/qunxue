@@ -1,0 +1,67 @@
+import type { AppLocale } from '../../i18n/appLocale'
+
+const zh = {
+  toolbar: {
+    documentRegion: '研究文档节点',
+    reviewed: '已审阅',
+    waitingOnDraft: '保存未完成，草稿仍在本标签页',
+    saving: '正在保存…',
+    unsaved: '有未保存更改',
+    export: '导出',
+    exportLabel: '导出研究文档',
+    markdown: '下载 Markdown',
+    docx: '下载 DOCX',
+    pdf: '打印或另存 PDF',
+    audit: '下载审计 JSON',
+    docxFailed: '未能下载 DOCX。请保存修改，刷新页面后重试。',
+    bibliographyFailed: '未能加载引用排版组件。请保存修改，刷新页面后重试。',
+    confirm: '确认版本',
+    confirmed: '已确认',
+    researchMethods: '制定研究方法',
+    collapse: '收起',
+  },
+  history: {
+    title: (count?: number) => count === undefined ? '版本与恢复' : `版本与恢复（${count}）`,
+    loading: '正在读取历史版本…',
+    unavailable: '暂时无法读取历史版本。',
+    current: '当前版本',
+    restore: '恢复',
+  },
+}
+
+const copyByLocale = {
+  'zh-CN': zh,
+  'en-US': {
+    toolbar: {
+      documentRegion: 'Research document',
+      reviewed: 'Reviewed',
+      waitingOnDraft: 'Not saved yet. Your draft is still in this tab.',
+      saving: 'Saving…',
+      unsaved: 'Unsaved changes',
+      export: 'Export',
+      exportLabel: 'Export research document',
+      markdown: 'Download Markdown',
+      docx: 'Download DOCX',
+      pdf: 'Print or save as PDF',
+      audit: 'Download audit JSON',
+      docxFailed: 'Could not download the DOCX. Save your changes, refresh, and try again.',
+      bibliographyFailed: 'Could not load the citation formatter. Save your changes, refresh, and try again.',
+      confirm: 'Confirm version',
+      confirmed: 'Confirmed',
+      researchMethods: 'Research methods',
+      collapse: 'Collapse',
+    },
+    history: {
+      title: (count?: number) => count === undefined ? 'Version history' : `Version history (${count})`,
+      loading: 'Loading version history…',
+      unavailable: 'Could not load version history.',
+      current: 'Current version',
+      restore: 'Restore',
+    },
+  },
+} satisfies Record<AppLocale, typeof zh>
+
+// Interface copy follows the app locale, never the document's citation locale.
+export function getResearchDocumentWorkbenchCopy(locale: AppLocale) {
+  return copyByLocale[locale]
+}
