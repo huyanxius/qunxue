@@ -82,8 +82,9 @@ const other = activity('other', '另一份教案', 'draft')
 
 function pendingActivity() {
   let resolve!: (data: api.TeachingActivity) => void
-  const promise = new Promise<api.TeachingActivity>((done) => { resolve = done })
-  return { promise, resolve }
+  let reject!: (error: Error) => void
+  const promise = new Promise<api.TeachingActivity>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
 
 async function advance(ms: number) {
@@ -207,4 +208,149 @@ test('a transient read keeps the old interval and a terminal response refreshes 
   expect(api.getTeachingActivity).toHaveBeenCalledTimes(4)
   expect(api.listTeachingActivities).toHaveBeenCalledTimes(2)
   expect(api.getLearningSummary).toHaveBeenCalledTimes(2)
+})
+
+test('a different record wins even when it and the obsolete status return in one React commit', async () => {
+  vi.useFakeTimers()
+  const obsolete = pendingActivity()
+  const openNext = pendingActivity()
+  vi.mocked(api.getTeachingActivity).mockResolvedValueOnce(running).mockReturnValueOnce(obsolete.promise).mockReturnValueOnce(openNext.promise)
+  await showRunning([running, other])
+  await advance(2000)
+  const oldSignal = vi.mocked(api.getTeachingActivity).mock.calls[1][1]
+  fireEvent.click(screen.getByRole('button', { name: /另一份教案/ }))
+  await act(async () => {
+    openNext.resolve(other)
+    obsolete.resolve(ready)
+  })
+  expect(screen.getByRole('heading', { name: '另一份教案 · 草稿' })).toBeVisible()
+  expect(oldSignal?.aborted).toBe(true)
+  expect(api.listTeachingActivities).toHaveBeenCalledTimes(1)
+  await advance(6000)
+  expect(api.getTeachingActivity).toHaveBeenCalledTimes(3)
+})
+
+test('a failed switch keeps the original record and resumes its polling once', async () => {
+  vi.useFakeTimers()
+  const obsolete = pendingActivity()
+  const failedOpen = pendingActivity()
+  vi.mocked(api.getTeachingActivity).mockResolvedValueOnce(running).mockReturnValueOnce(obsolete.promise)
+    .mockReturnValueOnce(failedOpen.promise).mockResolvedValueOnce(ready)
+  await showRunning([running, other])
+  await advance(2000)
+  const oldSignal = vi.mocked(api.getTeachingActivity).mock.calls[1][1]
+  fireEvent.click(screen.getByRole('button', { name: /另一份教案/ }))
+  expect(oldSignal?.aborted).toBe(true)
+  await advance(4500)
+  expect(api.getTeachingActivity).toHaveBeenCalledTimes(3)
+  await act(async () => {
+    failedOpen.reject(new Error('无法打开该教案'))
+    obsolete.reject(new Error('不显示已取消的检查'))
+  })
+  expect(screen.getByRole('heading', { name: '运行中的教案 · 执行中' })).toBeVisible()
+  expect(screen.getByRole('alert')).toHaveTextContent('无法打开该教案')
+  expect(screen.getByRole('alert')).not.toHaveTextContent('不显示已取消的检查')
+  await advance(1999)
+  expect(api.getTeachingActivity).toHaveBeenCalledTimes(3)
+  await advance(1)
+  expect(api.getTeachingActivity).toHaveBeenLastCalledWith(running.id, expect.any(AbortSignal))
+  expect(screen.getByRole('heading', { name: '运行中的教案 · 待复核' })).toBeVisible()
+  await advance(6000)
+  expect(api.getTeachingActivity).toHaveBeenCalledTimes(4)
+  expect(api.listTeachingActivities).toHaveBeenCalledTimes(2)
+  expect(api.getLearningSummary).toHaveBeenCalledTimes(2)
+})
+
+test('opening the same running record again neither cancels its status nor replaces a newer terminal version', async () => {
+  vi.useFakeTimers()
+  const currentPoll = pendingActivity()
+  const repeatedOpen = pendingActivity()
+  vi.mocked(api.getTeachingActivity).mockResolvedValueOnce(running).mockReturnValueOnce(currentPoll.promise)
+    .mockReturnValueOnce(repeatedOpen.promise)
+  await showRunning()
+  await advance(2000)
+  const statusSignal = vi.mocked(api.getTeachingActivity).mock.calls[1][1]
+  fireEvent.click(screen.getByRole('button', { name: /运行中的教案/ }))
+  fireEvent.click(screen.getByRole('button', { name: /运行中的教案/ }))
+  expect(statusSignal?.aborted).toBe(false)
+  expect(api.getTeachingActivity).toHaveBeenCalledTimes(3)
+  await act(async () => {
+    currentPoll.resolve(ready)
+    repeatedOpen.resolve(running)
+  })
+  expect(screen.getByRole('heading', { name: '运行中的教案 · 待复核' })).toBeVisible()
+  await advance(6200)
+  expect(api.getTeachingActivity).toHaveBeenCalledTimes(3)
+  expect(api.listTeachingActivities).toHaveBeenCalledTimes(2)
+  expect(api.getLearningSummary).toHaveBeenCalledTimes(2)
+})
+
+test('leaving the classroom view during a switch aborts both and late results do not reopen a record', async () => {
+  vi.useFakeTimers()
+  const obsolete = pendingActivity()
+  const openNext = pendingActivity()
+  vi.mocked(api.getTeachingActivity).mockResolvedValueOnce(running).mockReturnValueOnce(obsolete.promise).mockReturnValueOnce(openNext.promise)
+  await showRunning([running, other])
+  await advance(2000)
+  fireEvent.click(screen.getByRole('button', { name: /另一份教案/ }))
+  const [, statusSignal] = vi.mocked(api.getTeachingActivity).mock.calls[1]
+  const [, selectionSignal] = vi.mocked(api.getTeachingActivity).mock.calls[2]
+  expect(statusSignal?.aborted).toBe(true)
+  expect(selectionSignal?.aborted).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: '教学总览' }))
+  expect(selectionSignal?.aborted).toBe(true)
+  await act(async () => {
+    obsolete.resolve(ready)
+    openNext.resolve(other)
+  })
+  await advance(6200)
+  expect(screen.queryByLabelText('当前教学活动')).not.toBeInTheDocument()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(api.getTeachingActivity).toHaveBeenCalledTimes(3)
+  expect(api.listTeachingActivities).toHaveBeenCalledTimes(1)
+})
+
+test('rapid changes keep the latest explicit selection, not an earlier failure', async () => {
+  vi.useFakeTimers()
+  const slowMiddle = pendingActivity()
+  const newest = pendingActivity()
+  const third = activity('third', '第三份教案', 'draft')
+  vi.mocked(api.getTeachingActivity).mockResolvedValueOnce(running).mockReturnValueOnce(slowMiddle.promise).mockReturnValueOnce(newest.promise)
+  await showRunning([running, other, third])
+  fireEvent.click(screen.getByRole('button', { name: /另一份教案/ }))
+  const firstSignal = vi.mocked(api.getTeachingActivity).mock.calls[1][1]
+  fireEvent.click(screen.getByRole('button', { name: /第三份教案/ }))
+  expect(firstSignal?.aborted).toBe(true)
+  await act(async () => {
+    newest.resolve(third)
+    slowMiddle.reject(new Error('旧选项不应报错'))
+  })
+  expect(screen.getByRole('heading', { name: '第三份教案 · 草稿' })).toBeVisible()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(api.getTeachingActivity).toHaveBeenCalledTimes(3)
+})
+
+test('revision and evidence commands still load the chosen activity and its source', async () => {
+  vi.useFakeTimers()
+  const revised = { ...other, source_activity_id: 'first-version' }
+  const original = activity('first-version', '第一版教案', 'draft')
+  const assignment = { ...activity('evidence-work', '证据作业', 'reviewed'), kind: 'assignment_review' as const }
+  vi.mocked(api.getLearningSummary).mockResolvedValue({
+    sample_count: 1,
+    issues: [{ description: '样例问题', evidence: ['已发布样例'], activity_ids: [assignment.id] }],
+  })
+  vi.mocked(api.getTeachingActivity).mockResolvedValueOnce(running).mockResolvedValueOnce(revised)
+    .mockResolvedValueOnce(original).mockResolvedValueOnce(assignment)
+  await showRunning([running, revised])
+  fireEvent.click(screen.getByRole('button', { name: /另一份教案/ }))
+  await act(async () => {})
+  expect(screen.getByRole('heading', { name: '另一份教案 · 草稿' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '查看上一版' }))
+  await act(async () => {})
+  expect(screen.getByRole('heading', { name: '第一版教案 · 草稿' })).toBeVisible()
+  expect(api.getTeachingSource).toHaveBeenLastCalledWith(original.id, expect.any(AbortSignal))
+  fireEvent.click(screen.getByRole('button', { name: '打开依据作业' }))
+  await act(async () => {})
+  expect(screen.getByRole('heading', { name: '证据作业 · 已复核' })).toBeVisible()
+  expect(api.getTeachingSource).toHaveBeenLastCalledWith(assignment.id, expect.any(AbortSignal))
 })

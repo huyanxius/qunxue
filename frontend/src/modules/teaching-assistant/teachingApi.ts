@@ -55,8 +55,11 @@ export async function getTeachingActivity(id: string, signal?: AbortSignal) {
 export async function updateTeachingActivity(id: string, body: api.UpdateTeachingActivity, key?: string) {
   return unwrap(await api.updateTeachingActivity({ client: apiClient, path: { activity_id: id }, body, headers: headers(key) }))
 }
-export async function getTeachingSource(id: string) {
-  return unwrap(await api.getTeachingSource({ client: apiClient, path: { activity_id: id } }))
+export async function getTeachingSource(id: string, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  const result = await api.getTeachingSource({ client: apiClient, path: { activity_id: id }, signal })
+  signal?.throwIfAborted()
+  return unwrap(result)
 }
 export async function runTeachingActivity(id: string, body: api.TeachingVersion, key?: string) {
   return unwrap(await api.runTeachingActivity({ client: apiClient, path: { activity_id: id }, body, headers: headers(key) }))
