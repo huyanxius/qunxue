@@ -2,6 +2,8 @@ import cytoscape, { type Core, type ElementDefinition } from 'cytoscape'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CornersOutIcon, ShuffleIcon } from '@phosphor-icons/react'
 
+import { prefersReducedMotion } from '../../styles/appearanceSubscriptions'
+import { useReducedMotion } from '../../styles/useReducedMotion'
 import './ObsidianKnowledgeGraph.css'
 import type { KnowledgeGraphProjection } from './types'
 
@@ -501,6 +503,11 @@ const workspaceGraphStyle: cytoscape.StylesheetJson = [
   },
 ]
 
+const reducedMotionStyle = {
+  selector: 'node.is-reduced-motion, edge.is-reduced-motion',
+  style: { 'transition-duration': 0 },
+} satisfies cytoscape.StylesheetJson[0]
+
 const previewGraphStyle: cytoscape.StylesheetJson = [
   ...workspaceGraphStyle,
   {
@@ -593,6 +600,7 @@ export function ObsidianKnowledgeGraph({
 }: ObsidianKnowledgeGraphProps) {
   const canvasRef = useRef<HTMLDivElement>(null)
   const graphRef = useRef<Core | undefined>(undefined)
+  const updateGraphMotionRef = useRef<((reduced: boolean) => void) | undefined>(undefined)
   const onExpandNodeRef = useRef(onExpandNode)
   const onSelectEdgeRef = useRef(onSelectEdge)
   const onSelectKnowledgeRef = useRef(onSelectKnowledge)
@@ -613,9 +621,7 @@ export function ObsidianKnowledgeGraph({
     [focusNodeId, projection],
   )
   const hasEdges = projection.edges.length > 0
-  const reduceMotion = typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  const animateLayout = variant === 'preview' && !reduceMotion
+  const reduceMotion = useReducedMotion()
   const layoutDuration = variant === 'preview' ? 1900 : 560
 
   useEffect(() => () => {
@@ -647,12 +653,15 @@ export function ObsidianKnowledgeGraph({
     let resizeObserver: ResizeObserver | undefined
     let visibilityObserver: IntersectionObserver | undefined
     let frame = 0
+    let motionReduced = prefersReducedMotion()
     let tourInterval: ReturnType<typeof setInterval> | undefined
     let tourStartTimer: ReturnType<typeof setTimeout> | undefined
     let entryTimer: ReturnType<typeof setTimeout> | undefined
     const revealTimers: Array<ReturnType<typeof setTimeout>> = []
     let revealStarted = false
-    let revealComplete = variant !== 'preview' || reduceMotion
+    let revealComplete = variant !== 'preview' || motionReduced
+    let previewFitPending = variant === 'preview' && !motionReduced
+    let viewportTouched = false
     let pointerInside = false
     let inViewport = variant !== 'preview'
     let documentVisible = typeof document === 'undefined'
@@ -667,9 +676,13 @@ export function ObsidianKnowledgeGraph({
       tourStartTimer = undefined
     }
 
+    const clearRevealSchedule = () => {
+      revealTimers.splice(0).forEach((timer) => clearTimeout(timer))
+    }
+
     const canTour = () => (
       variant === 'preview'
-      && !reduceMotion
+      && !motionReduced
       && !focusNodeId
       && revealComplete
       && inViewport
@@ -741,7 +754,7 @@ export function ObsidianKnowledgeGraph({
     const revealPreview = () => {
       if (!graph || revealStarted || variant !== 'preview') return
       revealStarted = true
-      if (reduceMotion) {
+      if (motionReduced) {
         graph.elements().removeClass('is-awaiting-reveal')
         revealComplete = true
         return
@@ -781,6 +794,8 @@ export function ObsidianKnowledgeGraph({
       clearTourSchedule()
     }
 
+    const markViewportTouched = () => { viewportTouched = true }
+
     const resumeAfterPointer = () => {
       pointerInside = false
       setHoveredLabel('')
@@ -793,6 +808,38 @@ export function ObsidianKnowledgeGraph({
       else clearTourSchedule()
     }
 
+    const applyMotionPreference = (nextReduced: boolean) => {
+      if (!graph || motionReduced === nextReduced) return
+      motionReduced = nextReduced
+      const current = graph
+      if (!motionReduced) {
+        current.elements().removeClass('is-reduced-motion')
+        scheduleTour()
+        return
+      }
+
+      clearTourSchedule()
+      clearRevealSchedule()
+      revealStarted = true
+      revealComplete = true
+      if (entryTimer) clearTimeout(entryTimer)
+      if (activationTimerRef.current) clearTimeout(activationTimerRef.current)
+      activationTimerRef.current = undefined
+      setTourLabel('')
+      setActivationPoint(undefined)
+      current.batch(() => {
+        const items = current.elements()
+        items.addClass('is-reduced-motion')
+        items.removeClass('is-awaiting-reveal is-entering')
+      })
+      const cameraAnimating = current.animated?.() ?? false
+      const finishInitialFit = previewFitPending && !viewportTouched
+      // Only a still-untouched preview may finish its initial fit immediately.
+      // A camera move already requested by the user completes naturally.
+      if (!cameraAnimating || finishInitialFit) current.elements().stop?.(true, true)
+      if (cameraAnimating && finishInitialFit) current.stop?.(true, true)
+    }
+
     try {
       graph = cytoscape({
         autoungrabify: false,
@@ -802,20 +849,25 @@ export function ObsidianKnowledgeGraph({
         layout: layoutOptions(
           Boolean(focusNodeId),
           hasEdges,
-          animateLayout,
+          variant === 'preview' && !motionReduced,
           layoutDuration,
         ),
         maxZoom: 3.2,
         minZoom: 0.16,
-        style: variant === 'preview' ? previewGraphStyle : workspaceGraphStyle,
+        style: [...(variant === 'preview' ? previewGraphStyle : workspaceGraphStyle), reducedMotionStyle],
         userPanningEnabled: true,
         userZoomingEnabled: variant === 'workspace',
       })
       graphRef.current = graph
+      updateGraphMotionRef.current = applyMotionPreference
+      if (motionReduced) graph.elements().addClass?.('is-reduced-motion')
       if (variant === 'preview') {
-        if (!reduceMotion) graph.elements().addClass?.('is-awaiting-reveal')
-        graph.one('layoutstop', () => fitView(graph!, focusNodeId, true))
-      } else if (!reduceMotion) {
+        if (!motionReduced) graph.elements().addClass?.('is-awaiting-reveal')
+        graph.one('layoutstop', () => {
+          previewFitPending = false
+          if (!motionReduced || !viewportTouched) fitView(graph!, focusNodeId, true)
+        })
+      } else if (!motionReduced) {
         graph.elements().addClass?.('is-entering')
         entryTimer = setTimeout(() => {
           graph?.elements().removeClass('is-entering')
@@ -824,7 +876,7 @@ export function ObsidianKnowledgeGraph({
       graph.on('tap', 'node', (event) => {
         const nodeType = event.target.data('nodeType') ?? 'entry'
         const nodeId = event.target.id()
-        if (!reduceMotion) {
+        if (!motionReduced) {
           const point = event.target.renderedPosition?.()
           if (point) {
             setActivationPoint({ key: Date.now(), x: point.x, y: point.y })
@@ -857,6 +909,7 @@ export function ObsidianKnowledgeGraph({
       graph.on('mouseout', 'edge', (event) => event.target.removeClass('is-hovered'))
       canvas.addEventListener('pointerenter', pauseForPointer)
       canvas.addEventListener('pointerleave', resumeAfterPointer)
+      canvas.addEventListener('pointerdown', markViewportTouched)
       document.addEventListener('visibilitychange', handleVisibilityChange)
       frame = globalThis.requestAnimationFrame?.(() => {
         if (graph) fitView(graph, focusNodeId, variant === 'preview')
@@ -888,25 +941,22 @@ export function ObsidianKnowledgeGraph({
       if (frame) globalThis.cancelAnimationFrame?.(frame)
       clearTourSchedule()
       if (entryTimer) clearTimeout(entryTimer)
-      revealTimers.forEach((timer) => clearTimeout(timer))
+      clearRevealSchedule()
       resizeObserver?.disconnect()
       visibilityObserver?.disconnect()
       canvas.removeEventListener('pointerenter', pauseForPointer)
       canvas.removeEventListener('pointerleave', resumeAfterPointer)
+      canvas.removeEventListener('pointerdown', markViewportTouched)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
+      updateGraphMotionRef.current = undefined
       graphRef.current = undefined
       graph?.destroy()
     }
-  }, [
-    animateLayout,
-    elements,
-    focusNodeId,
-    hasEdges,
-    layoutDuration,
-    projection,
-    reduceMotion,
-    variant,
-  ])
+  }, [elements, focusNodeId, hasEdges, layoutDuration, projection, variant])
+
+  useEffect(() => {
+    updateGraphMotionRef.current?.(reduceMotion)
+  }, [reduceMotion])
 
   const visibleLabel = hoveredLabel || tourLabel
 
