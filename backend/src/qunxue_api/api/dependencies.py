@@ -170,7 +170,7 @@ def get_research_batch_coding_application(
 
 ResearchBatchCodingApplicationDependency = Annotated[
     ResearchBatchCodingApplication,
-    Depends(get_research_batch_coding_application),
+    Depends(get_research_batch_coding_application, scope="function"),
 ]
 
 
