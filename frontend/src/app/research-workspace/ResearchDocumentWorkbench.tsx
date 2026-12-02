@@ -14,7 +14,6 @@ import {
   createTheoryDecisions,
   confirmTheoryPlan,
   createMatchRun,
-  exportResearchDocument,
   getMatchRun,
   getResearchTaskNavigation,
   listResearchDocuments,
@@ -37,23 +36,18 @@ import {
 import type { AgentConversation } from '../../modules/research-agent'
 import { ErrorState } from '../../ui/FeedbackStates'
 import { RecoveryBoundary } from '../../ui/RecoveryBoundary'
-import { openPrintPreview } from '../../ui/printDocument'
 import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { PageContent, PageShell } from '../ui/PageShell'
 import { M5ResearchDeliveryController } from './M5ResearchDeliveryController'
 import {
-  buildPrintableDocument,
   createDocumentDiff,
-  createDocxExport,
   type RenderDocumentBibliography,
-  prepareBibliography,
   registerCustomCslStyle,
-  type DocumentTemplateId,
-  type ExportCitation,
 } from '../../modules/research-document'
 import { confirmSavedResearchDocument } from './confirmSavedResearchDocument'
 import { type DocumentDraftScope, draftPrincipal, sameDraftRevision } from './documentDraftRuntime'
 import { documentDraftRevision, useResearchDocumentDraft } from './useResearchDocumentDraft'
+import { useResearchDocumentExport } from './useResearchDocumentExport'
 import { useResearchDocumentVersionHistory } from './useResearchDocumentVersionHistory'
 import './research-document-workbench.css'
 
@@ -114,7 +108,6 @@ type ResearchDocumentProposalResponse = NonNullable<Awaited<ReturnType<typeof li
 type ResearchDocumentResponse = NonNullable<Awaited<ReturnType<typeof listResearchDocuments>>['data']>['items'][number]
 type ResearchTaskNavigationResponse = NonNullable<Awaited<ReturnType<typeof getResearchTaskNavigation>>['data']>
 type MatchRunResponse = NonNullable<Awaited<ReturnType<typeof getMatchRun>>['data']>
-type ResearchDocumentExportResponse = NonNullable<Awaited<ReturnType<typeof exportResearchDocument>>['data']>
 type TheoryDecisionSetResponse = NonNullable<Awaited<ReturnType<typeof listTheoryDecisions>>['data']>['decision_sets'][number]
 type TheoryDecisionAction = TheoryDecisionSetResponse['decisions'][number]['action']
 type CitationMetadataResolver = (
@@ -277,9 +270,6 @@ export function ResearchDocumentWorkbench({
     custom_csl: null,
     custom_css: null,
   })
-  const [exportState, setExportState] = useState<'idle' | 'working'>('idle')
-  const [docxExportFailed, setDocxExportFailed] = useState(false)
-  const [bibliographyExportFailed, setBibliographyExportFailed] = useState(false)
   const [activeSectionId, setActiveSectionId] = useState<SectionKey>(mode === 'match' ? M4_SECTIONS[0][0] : M5_SECTIONS[0][0])
   // A ready document from an earlier location must not canonicalize the new location before its own load.
   const [settledDocumentLoad, setSettledDocumentLoad] = useState<{
@@ -894,111 +884,16 @@ export function ResearchDocumentWorkbench({
     setFormattingDraft((current) => ({ ...current, template_id: 'custom', custom_css: css }))
   }
 
-  function downloadBlob(blob: Blob, filename: string) {
-    const url = URL.createObjectURL(blob)
-    const anchor = globalThis.document.createElement('a')
-    anchor.href = url
-    anchor.download = filename
-    anchor.click()
-    URL.revokeObjectURL(url)
-  }
-
-  async function loadFormalExport() {
-    if (!document || dormantRecovery || mustResolveDraft || autosavePaused) return null
-    // 导出跟随本次编辑保存后的版本，不能在自动保存期间退回旧正文。
-    const latestDocument = saveState === 'saved' ? document : await saveSection()
-    if (!latestDocument || activeEditorSession.current !== editorSession) return null
-    const result = await exportResearchDocument({ path: { document_id: latestDocument.document_id }, query: { version: latestDocument.version } })
-    return result.data ?? null
-  }
-
-  function citationsFromManifest(manifest: ResearchDocumentExportResponse['manifest']) {
-    return manifest.citation_audit.map<ExportCitation>((citation) => {
-      const csl = citationMetadataResolver?.(citation.source_id, citation.source_version) ?? null
-      return {
-        citationId: citation.citation_id,
-        sourceId: citation.source_id,
-        sourceVersion: citation.source_version,
-        locator: citation.locator ?? {},
-        state: citation.state === 'verified' && !csl ? 'needs_verification' : citation.state,
-        csl,
-      }
-    })
-  }
-
-  async function exportFormalDocument(kind: 'markdown' | 'docx' | 'pdf' | 'audit') {
-    if (!document || exportState === 'working') return
-    setExportState('working')
-    if (kind === 'docx') setDocxExportFailed(false)
-    if (kind === 'docx' || kind === 'pdf') setBibliographyExportFailed(false)
-    try {
-      const exported = await loadFormalExport()
-      if (!exported) return
-      if (kind === 'markdown') {
-        downloadBlob(new Blob([exported.markdown], { type: 'text/markdown;charset=utf-8' }), exported.filename)
-        return
-      }
-      if (kind === 'audit') {
-        downloadBlob(
-          new Blob([JSON.stringify(exported.manifest, null, 2)], { type: 'application/json;charset=utf-8' }),
-          exported.filename.replace(/\.md$/i, '.audit.json'),
-        )
-        return
-      }
-      const formal = exported.manifest.formal_document
-      const citations = citationsFromManifest(exported.manifest)
-      const bibliography = prepareBibliography(citations, {
-        styleId: exported.manifest.formatting.csl_style_id,
-        locale: exported.manifest.formatting.locale,
-        customStyleXml: exported.manifest.formatting.custom_csl ?? undefined,
-      })
-      if (bibliography && !renderPreparedBibliography) {
-        setBibliographyExportFailed(true)
-        return
-      }
-      const bibliographyHtml = bibliography && renderPreparedBibliography
-        ? renderPreparedBibliography(bibliography)
-        : ''
-      const sections = Array.isArray(formal.sections)
-        ? formal.sections.flatMap((section) => {
-            if (!section || typeof section !== 'object') return []
-            const item = section as { title?: unknown; content?: unknown }
-            return [{ title: String(item.title ?? ''), markdown: String(item.content ?? '') }]
-          })
-        : []
-      const templateId = (exported.manifest.formatting.template_id === 'asa'
-        || exported.manifest.formatting.template_id === 'custom')
-        ? exported.manifest.formatting.template_id
-        : 'chinese-social-science'
-      if (kind === 'docx') {
-        const textContainer = globalThis.document.createElement('div')
-        textContainer.innerHTML = bibliographyHtml
-        try {
-          const blob = await createDocxExport({
-            title: String(formal.title ?? document.title),
-            templateId: templateId as DocumentTemplateId,
-            sections,
-            citationAudit: citations,
-            bibliographyText: textContainer.textContent ?? '',
-          })
-          downloadBlob(blob, exported.filename.replace(/\.md$/i, '.docx'))
-        } catch {
-          setDocxExportFailed(true)
-        }
-        return
-      }
-      openPrintPreview(buildPrintableDocument({
-        title: String(formal.title ?? document.title),
-        templateId: templateId as DocumentTemplateId,
-        sections,
-        citationAudit: citations,
-        bibliographyHtml,
-        customCss: exported.manifest.formatting.custom_css ?? undefined,
-      }), '浏览器阻止了打印预览窗口。')
-    } finally {
-      setExportState('idle')
-    }
-  }
+  const { state: exportState, start: exportFormalDocument } = useResearchDocumentExport({
+    principal,
+    document: loadState === 'ready' && !dormantRecovery && !mustResolveDraft && !autosavePaused ? document : null,
+    citationMetadataResolver,
+    renderPreparedBibliography,
+    async readSavedSnapshot() {
+      const latest = saveState === 'saved' ? document : await saveSection()
+      return activeEditorSession.current === editorSession ? latest : null
+    },
+  })
 
   function openSectionNode(nodeId: string) {
     setSelectedMapNodeId(nodeId)
@@ -1096,12 +991,12 @@ export function ResearchDocumentWorkbench({
           <details className="document-export-menu">
             <summary className="qx-tool-control" aria-label="导出研究文档"><DownloadSimpleIcon /> 导出</summary>
             <div>
-              <button className="qx-tool-control" type="button" disabled={!document || exportState === 'working' || cannotUseSavedActions} onClick={() => void exportFormalDocument('markdown')}>下载 Markdown</button>
-              <button className="qx-tool-control" type="button" disabled={!document || exportState === 'working' || cannotUseSavedActions} onClick={() => void exportFormalDocument('docx')}>下载 DOCX</button>
-              <button className="qx-tool-control" type="button" disabled={!document || exportState === 'working' || cannotUseSavedActions} onClick={() => void exportFormalDocument('pdf')}>打印或另存 PDF</button>
-              <button className="qx-tool-control" type="button" disabled={!document || exportState === 'working' || cannotUseSavedActions} onClick={() => void exportFormalDocument('audit')}>下载审计 JSON</button>
-              {docxExportFailed ? <p role="alert">未能下载 DOCX。请保存修改，刷新页面后重试。</p> : null}
-              {bibliographyExportFailed ? <p role="alert">未能加载引用排版组件。请保存修改，刷新页面后重试。</p> : null}
+              <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('markdown')}>下载 Markdown</button>
+              <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('docx')}>下载 DOCX</button>
+              <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('pdf')}>打印或另存 PDF</button>
+              <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('audit')}>下载审计 JSON</button>
+              {exportState.docxFailed ? <p role="alert">未能下载 DOCX。请保存修改，刷新页面后重试。</p> : null}
+              {exportState.bibliographyFailed ? <p role="alert">未能加载引用排版组件。请保存修改，刷新页面后重试。</p> : null}
             </div>
           </details>
           <button className="qx-tool-control" type="button" onClick={() => void confirmDocument()} disabled={!document || loadState !== 'ready' || document.status === 'confirmed' || cannotUseSavedActions}>{document?.status === 'confirmed' ? '已确认' : '确认版本'}</button>
