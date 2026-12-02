@@ -1,7 +1,9 @@
-import { StrictMode } from 'react'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { StrictMode, type ReactNode } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AccountProvider, useAccount } from '../../modules/account'
 import { parseMultipartRequest } from '../../test/multipart'
 
 import { NewResearchWorkspacePage } from './NewResearchWorkspacePage'
@@ -174,12 +176,18 @@ function pausableStream() {
   return { cancel, close: () => { if (!cancel.mock.calls.length) close() }, response }
 }
 
-function renderPage(path = '/research/new', strict = false, userId = 'user-a') {
+function renderPage(path = '/research/new', strict = false, userId = 'user-a', withAccountFixture = false) {
   function LocationProbe() {
     const location = useLocation()
     return <output aria-label="当前测试路径">{location.pathname}{location.search}</output>
   }
-  const page = <MemoryRouter initialEntries={[path]}><NewResearchWorkspacePage userId={userId} /><LocationProbe /></MemoryRouter>
+  function SessionReady({ children }: { children: ReactNode }) {
+    return useAccount().sessionState.status === 'authenticated' ? children : null
+  }
+  const router = <MemoryRouter initialEntries={[path]}><NewResearchWorkspacePage userId={userId} /><LocationProbe /></MemoryRouter>
+  const page = withAccountFixture
+    ? <QueryClientProvider client={new QueryClient()}><AccountProvider><SessionReady>{router}</SessionReady></AccountProvider></QueryClientProvider>
+    : router
   return render(strict ? <StrictMode>{page}</StrictMode> : page)
 }
 
@@ -291,6 +299,121 @@ describe('NewResearchWorkspacePage', () => {
       expect(creationRequests).toHaveLength(2)
       expect(new Set(creationRequests.map((request) => request.headers.get('Idempotency-Key'))).size).toBe(2)
     })
+  })
+
+  it.each(['known rejection', 'committed response lost', 'uncaptured session'])('fences recovery after %s', async (failure) => {
+    const taskId = 'intake-retry-task'
+    const noCapturedSession = failure === 'uncaptured session'
+    const sessionReads: string[] = []
+    const createKeys: string[] = []
+    const uploadCalls: { key: string; text: string }[] = []
+    const stored = new Map<string, string>()
+    let releaseRetry: (() => void) | undefined
+    let retryArrived = false
+    let failNext = true
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/api/session' && request.method === 'GET') {
+        sessionReads.push(request.cache)
+        return json({ session_id: 'live-local-user-a', user: { user_id: 'user-a', email: 'fixture@example.com', display_name: null }, expires_at: '2027-01-01T00:00:00Z' })
+      }
+      if (request.method === 'POST' && path === '/api/research-tasks') {
+        createKeys.push(request.headers.get('Idempotency-Key')!)
+        return json({ task_id: taskId, entry_type: 'material_input', entry_mode: 'from_scratch', status: 'draft', version: 1, allowed_actions: [], created_at: '2026-08-31T00:00:00Z', updated_at: '2026-08-31T00:00:00Z' }, 201)
+      }
+      if (request.method === 'POST' && path === `/api/research-tasks/${taskId}/materials`) {
+        const file = (await parseMultipartRequest(request)).get('file') as File
+        const text = await file.text()
+        const key = request.headers.get('Idempotency-Key')!
+        uploadCalls.push({ key, text })
+        if (text === 'second' && failNext) {
+          failNext = false
+          if (failure === 'committed response lost') stored.set(key, 'original-second')
+          return json({ error: { code: 'fixture_unavailable', message: '原始失败消息' } }, 503)
+        }
+        if (text === 'second') {
+          retryArrived = true
+          await new Promise<void>(resolve => { releaseRetry = resolve })
+        }
+        if (!stored.has(key)) stored.set(key, text)
+        return json({ material_id: stored.get(key), task_id: taskId, filename: file.name, media_type: 'text/plain', material_kind: 'other', size_bytes: file.size, status: 'ready', version: 1, parse_version: 1, segment_count: 1, created_at: '2026-08-31T00:00:00Z', updated_at: '2026-08-31T00:00:00Z' }, 201)
+      }
+      return json({ items: [] })
+    })
+    vi.stubGlobal('fetch', fetch)
+    renderPage('/research/new', false, 'user-a', !noCapturedSession)
+    const input = await screen.findByLabelText('从材料开始研究')
+    fireEvent.change(input, { target: { files: [
+      new File(['first'], 'same.txt', { type: 'text/plain' }),
+      new File(['second'], 'same.txt', { type: 'text/plain' }),
+    ] } })
+
+    const error = await screen.findByRole('alert', { name: '' })
+    expect(error).toHaveTextContent('原始失败消息')
+    await waitFor(() => expect(screen.getByLabelText('当前测试路径')).toHaveTextContent(`/research/new?task_id=${taskId}`))
+    expect(screen.queryByLabelText('从材料开始研究')).not.toBeInTheDocument()
+    const retry = screen.getByRole('button', { name: '重试导入材料' })
+    expect(sessionReads).toEqual(noCapturedSession ? [] : ['default'])
+    fireEvent.click(retry)
+    if (noCapturedSession) {
+      expect(await screen.findByText('登录会话已变更，请在当前账户中重新选择材料。')).toBeVisible()
+      expect(screen.queryByRole('status', { name: '材料来源' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: '重试导入材料' })).not.toBeInTheDocument()
+      expect(createKeys).toHaveLength(1)
+      expect(uploadCalls.map(call => call.text)).toEqual(['first', 'second'])
+      expect(sessionReads).toEqual([])
+      return
+    }
+    await waitFor(() => expect(retryArrived).toBe(true))
+    expect(retry).toBeDisabled()
+    fireEvent.click(retry)
+    releaseRetry?.()
+    await waitFor(() => expect(screen.getByRole('status', { name: '材料来源' })).toHaveTextContent('已添加'))
+    expect(screen.queryByRole('button', { name: '重试导入材料' })).not.toBeInTheDocument()
+    expect(createKeys).toHaveLength(1)
+    expect(uploadCalls.map(call => call.text)).toEqual(['first', 'second', 'second'])
+    expect(uploadCalls[0].key).not.toBe(uploadCalls[1].key)
+    expect(uploadCalls[1].key).toBe(uploadCalls[2].key)
+    expect(stored.size).toBe(2)
+    if (failure === 'committed response lost') expect(stored.get(uploadCalls[1].key)).toBe('original-second')
+    expect(sessionReads).toEqual(['default', 'no-store'])
+  })
+
+  it('does not start a later file or reveal an old error after leaving the active intake route', async () => {
+    const taskId = 'intake-abandoned-task'
+    const postedNames: string[] = []
+    let pending: Request | undefined
+    let finish: ((response: Response) => void) | undefined
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (request.method === 'POST' && path === '/api/research-tasks') {
+        return json({ task_id: taskId, entry_type: 'material_input', entry_mode: 'from_scratch', status: 'draft', version: 1, allowed_actions: [], created_at: '2026-08-31T00:00:00Z', updated_at: '2026-08-31T00:00:00Z' }, 201)
+      }
+      if (request.method === 'POST' && path === `/api/research-tasks/${taskId}/materials`) {
+        const file = (await parseMultipartRequest(request)).get('file') as File
+        postedNames.push(file.name)
+        pending = request
+        return new Promise<Response>(resolve => { finish = resolve })
+      }
+      return json({ items: [] })
+    }))
+    renderPage()
+    fireEvent.change(await screen.findByLabelText('从材料开始研究'), { target: { files: [
+      new File(['first'], 'a.txt', { type: 'text/plain' }),
+      new File(['second'], 'b.txt', { type: 'text/plain' }),
+    ] } })
+    await waitFor(() => expect(pending).toBeDefined())
+    await waitFor(() => expect(screen.getByLabelText('当前测试路径')).toHaveTextContent(`/research/new?task_id=${taskId}`))
+    const nav = screen.getByRole('navigation', { name: '桌面主导航' })
+    fireEvent.click(within(nav).getByRole('link', { name: '新建研究' }))
+    await screen.findByLabelText('从材料开始研究')
+    expect(pending?.signal.aborted).toBe(true)
+    await act(async () => { finish?.(json({ material_id: 'acknowledged-too-late', filename: 'a.txt' }, 201)) })
+    await waitFor(() => expect(screen.queryByRole('status', { name: '材料来源' })).not.toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: '重试导入材料' })).not.toBeInTheDocument()
+    expect(postedNames).toEqual(['a.txt'])
   })
 
   it('shows saved Agent conversations in the left rail', async () => {

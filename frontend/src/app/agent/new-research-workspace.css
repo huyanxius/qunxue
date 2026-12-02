@@ -46,6 +46,22 @@
 .new-research__material-input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
 .new-research__entry-actions > small { display: flex; align-items: flex-start; gap: 5px; color: light-dark(#824a3d, #bf9f97); font-size: var(--text-locator); line-height: var(--text-locator--line-height); }
 
+.new-research--material-recovery { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.new-research__material-recovery {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--research-rule);
+  background: var(--research-panel);
+  font-size: var(--text-meta);
+}
+.new-research__material-recovery p { display: flex; align-items: center; gap: 6px; margin: 0; overflow-wrap: anywhere; }
+.new-research__material-recovery p[role='alert'] { color: var(--research-accent); }
+.new-research__material-recovery p svg { flex: none; }
+.new-research__material-recovery button { min-height: 36px; }
+
 .new-research__resize-handle {
   position: absolute;
   z-index: 20;
@@ -812,6 +828,7 @@
 
 @media (max-width: 760px) {
   .new-research { height: calc(100dvh - 122px); overflow: auto; }
+  .app-frame .new-research.new-research--material-recovery:has(> .mobile-pane-tabs) { grid-template-rows: 44px auto minmax(0, 1fr); }
   .new-research__workspace { display: grid; grid-template-columns: 1fr; grid-template-rows: minmax(0, calc(100dvh - 122px)) 360px; height: auto; }
   .new-research__map-column { order: 2; min-height: 360px; }
   .new-research__agent-panel { order: 1; height: calc(100dvh - 122px); min-height: 0; border-top: 0; border-left: 0; }

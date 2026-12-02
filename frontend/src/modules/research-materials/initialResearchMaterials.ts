@@ -29,10 +29,13 @@ export async function continueInitialResearchMaterials(
   taskId: string,
   selections: readonly InitialResearchMaterialSelection[],
   acknowledged: Set<string>,
+  signal?: AbortSignal,
 ): Promise<void> {
   for (const { file, requestKey } of selections) {
+    signal?.throwIfAborted()
     if (acknowledged.has(requestKey)) continue
-    await uploadResearchMaterial(taskId, file, 'other', undefined, requestKey)
+    await uploadResearchMaterial(taskId, file, 'other', signal, requestKey)
+    signal?.throwIfAborted()
     acknowledged.add(requestKey)
   }
 }
