@@ -23,6 +23,25 @@ function renderReveal() {
   )
 }
 
+function installMotionPreference(initiallyReduced = false) {
+  let reduced = initiallyReduced
+  const media = new EventTarget()
+  Object.defineProperty(media, 'matches', { get: () => reduced })
+  const subscribe = vi.spyOn(media, 'addEventListener')
+  const unsubscribe = vi.spyOn(media, 'removeEventListener')
+  vi.stubGlobal('matchMedia', (query: string) => (
+    query === '(prefers-reduced-motion: reduce)' ? media : { matches: false }
+  ))
+  return {
+    subscribe,
+    unsubscribe,
+    setReduced(value: boolean) {
+      reduced = value
+      act(() => media.dispatchEvent(new Event('change')))
+    },
+  }
+}
+
 describe('FoundationAgentReveal', () => {
   it('cycles complete research questions with character-level motion', () => {
     vi.useFakeTimers()
@@ -76,5 +95,72 @@ describe('FoundationAgentReveal', () => {
 
     act(() => vi.advanceTimersByTime(8_400))
     expect(question).toHaveTextContent('宿舍里为什么总有人沉默？')
+  })
+
+  it('cancels a pending question swap on preference change and resumes from the same question', () => {
+    vi.useFakeTimers()
+    const preference = installMotionPreference()
+    const { container } = renderReveal()
+    const question = container.querySelector<HTMLElement>('[data-research-question]')
+
+    act(() => vi.advanceTimersByTime(4_199))
+    expect(question?.dataset.copyPhase).toBe('exiting')
+    preference.setReduced(true)
+    expect(question?.dataset.copyPhase).toBe('resting')
+    act(() => vi.advanceTimersByTime(8_400))
+    expect(question).toHaveTextContent('为什么同一课堂里有人总是沉默？')
+
+    preference.setReduced(false)
+    act(() => vi.advanceTimersByTime(4_199))
+    expect(question).toHaveTextContent('为什么同一课堂里有人总是沉默？')
+    act(() => vi.advanceTimersByTime(1))
+    expect(question).toHaveTextContent('为什么短视频越刷越难停下来？')
+  })
+
+  it('keeps typed content and focus through both settings and restarts only after clearing it', () => {
+    vi.useFakeTimers()
+    const preference = installMotionPreference(true)
+    const { container } = renderReveal()
+    const input = screen.getByRole('textbox', { name: '输入你的研究困惑' })
+    const question = container.querySelector<HTMLElement>('[data-research-question]')
+
+    act(() => { input.focus() })
+    fireEvent.change(input, { target: { value: '研究问题不应被轮播覆盖' } })
+    expect(question?.dataset.copyPhase).toBe('resting')
+    preference.setReduced(false)
+    expect(question?.dataset.copyPhase).toBe('resting')
+    act(() => vi.advanceTimersByTime(8_400))
+    expect(input).toHaveValue('研究问题不应被轮播覆盖')
+    expect(input).toHaveFocus()
+    expect(question).toHaveTextContent('研究问题不应被轮播覆盖')
+
+    preference.setReduced(true)
+    fireEvent.change(input, { target: { value: '' } })
+    act(() => vi.advanceTimersByTime(4_201))
+    expect(question).toHaveTextContent('为什么同一课堂里有人总是沉默？')
+    preference.setReduced(false)
+    act(() => vi.advanceTimersByTime(4_200))
+    expect(question).toHaveTextContent('为什么短视频越刷越难停下来？')
+    expect(input).toHaveFocus()
+  })
+
+  it('meters one shared preference listener and cleans it up when leaving and re-entering', () => {
+    vi.useFakeTimers()
+    const preference = installMotionPreference(true)
+    const first = renderReveal()
+    expect(preference.subscribe).toHaveBeenCalledTimes(1)
+    first.unmount()
+    expect(preference.unsubscribe).toHaveBeenCalledTimes(1)
+
+    preference.setReduced(false)
+    const next = renderReveal()
+    expect(preference.subscribe).toHaveBeenCalledTimes(2)
+    const question = next.container.querySelector<HTMLElement>('[data-research-question]')
+    expect(question).toHaveTextContent('为什么同一课堂里有人总是沉默？')
+    act(() => vi.advanceTimersByTime(4_200))
+    expect(question).toHaveTextContent('为什么短视频越刷越难停下来？')
+    next.unmount()
+    expect(preference.unsubscribe).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
