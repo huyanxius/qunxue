@@ -2,12 +2,14 @@ import type {
   M5ExportFormat,
   M5ResearchDeliveryState,
 } from '../../api/m5ResearchDelivery'
+import { useAppLocale } from '../../i18n/appLocale'
 import { M5CompletionGate } from './M5CompletionGate'
 import { M5ExportPanel } from './M5ExportPanel'
 import { type M5GenerationAttempt, M5GenerationState } from './M5GenerationState'
 import { type M5Proposal, M5ProposalReview } from './M5ProposalReview'
 import { M5ResearchAnalysisBasis } from './M5ResearchAnalysisBasis'
 import { M5VersionHistory } from './M5VersionHistory'
+import { getM5VersionHistoryCopy } from './m5VersionHistoryCopy'
 
 import './m5-research-delivery.css'
 
@@ -70,11 +72,12 @@ export function M5ResearchDeliveryPanel({
   onConfirm,
   onExport,
 }: Props) {
+  const { actor } = getM5VersionHistoryCopy(useAppLocale().locale)
   const pendingProposal = state.proposals.some((proposal) => proposal.status === 'pending')
   const versions = state.versions.map((version) => ({
     version: version.version,
     createdAt: version.createdAt,
-    actorLabel: version.actor === 'user' ? '你' : 'Agent 建议（已接受）',
+    actorLabel: version.actor === 'user' ? actor.you : actor.agent,
     summary: version.changeSummary,
     status: version.status,
     restoredFromVersion: version.restoredFromVersion,
