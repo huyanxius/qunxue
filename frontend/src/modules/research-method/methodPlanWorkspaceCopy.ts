@@ -1,0 +1,218 @@
+import type { AppLocale } from '../../i18n/appLocale'
+
+import { defaultMethodClientErrors } from './methodClientError'
+import type { MethodKind, MethodPlan } from './researchMethodApi'
+
+const zh = {
+  region: '研究方法计划',
+  loading: '正在恢复方法计划…',
+  reload: '重新加载',
+  introTag: '研究设计',
+  title: '方法设计',
+  intro: '在已确认的研究框架与理论方案基础上，选择质性、定量、混合，或暂缓决定。',
+  newSelect: '先选一个路径',
+  create: '建立方法计划草案',
+  labels: {
+    undecided: '暂缓决定',
+    qualitative: '质性研究',
+    quantitative: '定量研究',
+    mixed: '混合研究',
+  } satisfies Record<MethodKind, string>,
+  descriptions: {
+    undecided: '保留路径比较与下一次决定所需信息，暂不把方法选择写成既定事实。',
+    qualitative: '围绕材料、编码、备忘、跨案例比较与理论检验建立解释性设计。',
+    quantitative: '把理论概念落实为变量、测量、样本与可检验的统计分析计划。',
+    mixed: '说明两类证据为何结合、如何排序整合，以及冲突时共同结论的边界。',
+  } satisfies Record<MethodKind, string>,
+  version: (version: number) => `版本 v${version}`,
+  status: {
+    draft: '草案',
+    under_review: '审校中',
+    confirmed: '已确认',
+    stale: '依据已变化',
+  } satisfies Record<MethodPlan['status'], string>,
+  source: {
+    user: '用户决定',
+    system: '系统建议',
+  },
+  stale: {
+    title: '这份计划所依据的框架或理论已经变化。',
+    description: '旧版本仍可在历史中查看，但不能继续确认或编辑。',
+    rebuild: '根据当前依据重新建立计划',
+  },
+  choice: {
+    eyebrow: '01 · 路径决定',
+    title: '研究路径',
+    select: '选择研究路径',
+    rationale: '方法理由',
+  },
+  sections: {
+    eyebrow: '02 · 研究设计',
+    title: '计划章节',
+    progress: (done: number, total: number) => `${done}/${total} 已由用户决定`,
+    hint: '系统建议只作为草案提示；每个章节都需要用户编辑并留下“用户决定”标记，才能进入确认。',
+    legend: '方法计划章节',
+    save: '保存新版本',
+    confirm: '确认计划',
+  },
+  context: {
+    eyebrow: '03 · 共同依据',
+    title: '理论、证据与约束',
+    theorySummary: '理论摘要',
+    theoryConcepts: '理论概念',
+    evidence: '证据引用',
+    materials: '材料约束',
+    ethics: '伦理约束',
+    release: '知识发布版本',
+    notListed: '当前框架未列出',
+    notRecorded: '未记录',
+    pinned: '已固定的上游依据',
+    evidenceLocation: (references: string) => `证据定位：${references}`,
+  },
+  readiness: {
+    eyebrow: 'CHECK · 确认门槛',
+    title: '确认前检查',
+    decisionsComplete: '所有章节已由用户决定',
+    missingDecisions: (count: number) => `还有 ${count} 个章节保留为系统建议`,
+    noBlockingReviews: '没有未处理的阻断审校',
+    pendingBlockingReviews: (count: number) => `有 ${count} 条阻断审校待处理`,
+    stale: '依据版本已变化，请重新建立计划',
+    pinned: '理论与材料依据已固定',
+  },
+  reviews: {
+    eyebrow: 'REVIEW · 审校',
+    title: '审校记录',
+    note: '审校意见',
+    blocking: '阻断确认',
+    submit: '提交审校',
+    empty: '尚无审校意见。',
+    blockingReview: '阻断审校',
+    suggestion: '建议',
+    resolved: '已处理',
+    resolve: '标记已处理',
+  },
+  history: {
+    eyebrow: 'HISTORY · 版本',
+    title: '历史版本',
+    system: '系统记录',
+    restore: '恢复',
+  },
+  errors: defaultMethodClientErrors,
+}
+
+const copyByLocale = {
+  'zh-CN': zh,
+  'en-US': {
+    region: 'Research method plan',
+    loading: 'Loading the method plan…',
+    reload: 'Reload',
+    introTag: 'Research design',
+    title: 'Method design',
+    intro: 'Use the confirmed framework and theory plan to choose a qualitative, quantitative, or mixed approach, or defer the decision.',
+    newSelect: 'Choose a starting approach',
+    create: 'Create a draft method plan',
+    labels: {
+      undecided: 'Defer the decision',
+      qualitative: 'Qualitative research',
+      quantitative: 'Quantitative research',
+      mixed: 'Mixed methods',
+    },
+    descriptions: {
+      undecided: 'Keep the comparison and what you need for a later decision, without treating a method as settled.',
+      qualitative: 'Build an interpretive design around materials, coding, memos, cross-case comparison, and theory testing.',
+      quantitative: 'Translate theoretical concepts into variables, measures, samples, and a testable statistical analysis plan.',
+      mixed: 'Explain why both kinds of evidence are needed, how they will be combined, and what can be concluded if they disagree.',
+    },
+    version: (version: number) => `Version v${version}`,
+    status: {
+      draft: 'Draft',
+      under_review: 'In review',
+      confirmed: 'Confirmed',
+      stale: 'Basis changed',
+    },
+    source: {
+      user: 'User decision',
+      system: 'System suggestion',
+    },
+    stale: {
+      title: 'The framework or theory behind this plan has changed.',
+      description: 'You can view the old version in history, but it can no longer be edited or confirmed.',
+      rebuild: 'Rebuild from the current basis',
+    },
+    choice: {
+      eyebrow: '01 · Approach decision',
+      title: 'Research approach',
+      select: 'Choose a research approach',
+      rationale: 'Method rationale',
+    },
+    sections: {
+      eyebrow: '02 · Research design',
+      title: 'Plan sections',
+      progress: (done: number, total: number) => `${done}/${total} decided by you`,
+      hint: 'System suggestions are draft guidance. Edit each section and mark it as a user decision before confirming.',
+      legend: 'Method plan sections',
+      save: 'Save a new version',
+      confirm: 'Confirm plan',
+    },
+    context: {
+      eyebrow: '03 · Shared basis',
+      title: 'Theory, evidence, and constraints',
+      theorySummary: 'Theory summary',
+      theoryConcepts: 'Theory concepts',
+      evidence: 'Evidence references',
+      materials: 'Material constraints',
+      ethics: 'Ethical constraints',
+      release: 'Knowledge release',
+      notListed: 'Not listed in the current framework',
+      notRecorded: 'Not recorded',
+      pinned: 'Pinned upstream basis',
+      evidenceLocation: (references: string) => `Evidence reference: ${references}`,
+    },
+    readiness: {
+      eyebrow: 'CHECK · Requirements',
+      title: 'Before you confirm',
+      decisionsComplete: 'All sections are user decisions',
+      missingDecisions: (count: number) => count === 1
+        ? '1 section is still a system suggestion' : `${count} sections are still system suggestions`,
+      noBlockingReviews: 'No unresolved blocking reviews',
+      pendingBlockingReviews: (count: number) => count === 1
+        ? '1 blocking review is unresolved' : `${count} blocking reviews are unresolved`,
+      stale: 'The source versions have changed. Rebuild the plan.',
+      pinned: 'Theory and material sources are pinned',
+    },
+    reviews: {
+      eyebrow: 'REVIEW · Review',
+      title: 'Review history',
+      note: 'Review note',
+      blocking: 'Blocks confirmation',
+      submit: 'Submit review',
+      empty: 'No review notes yet.',
+      blockingReview: 'Blocking review',
+      suggestion: 'Suggestion',
+      resolved: 'Resolved',
+      resolve: 'Mark resolved',
+    },
+    history: {
+      eyebrow: 'HISTORY · Versions',
+      title: 'Version history',
+      system: 'System record',
+      restore: 'Restore',
+    },
+    errors: {
+      prerequisites: 'Confirm the research framework and theory plan first.',
+      requestFailed: 'The method plan request failed.',
+      emptyResult: 'The method plan request returned no result.',
+      invalidVersions: 'No method plan version history was returned.',
+      loadFailed: 'Could not load the method plan.',
+      createFailed: 'Could not create the method plan.',
+      saveFailed: 'Could not save the method plan.',
+      actionFailed: 'Could not complete the method plan action.',
+    },
+  },
+} satisfies Record<AppLocale, typeof zh>
+
+export const methodPlanChoices = Object.keys(zh.labels) as readonly MethodKind[]
+
+export function getMethodPlanWorkspaceCopy(locale: AppLocale) {
+  return copyByLocale[locale]
+}
