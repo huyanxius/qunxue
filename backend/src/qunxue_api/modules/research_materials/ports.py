@@ -1,5 +1,6 @@
 """Persistence ports for research materials."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol, runtime_checkable
@@ -45,6 +46,30 @@ class MaterialListBoundary:
 
     created_at: datetime
     material_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class MaterialAudioRange:
+    """A bounded window from an original audio BLOB; None bounds mean unsatisfiable."""
+
+    media_type: str
+    total_bytes: int
+    bounds: tuple[int, int] | None
+    content: bytes
+
+
+@runtime_checkable
+class ResearchMaterialAudioRangeReader(Protocol):
+    """Optional narrow read capability, not a replacement for original-file downloads."""
+
+    def read_original_audio_range(
+        self,
+        material_id: UUID,
+        *,
+        user_id: UUID,
+        task_id: UUID,
+        resolve_range: Callable[[int], tuple[int, int] | None],
+    ) -> MaterialAudioRange | None: ...
 
 
 @runtime_checkable
