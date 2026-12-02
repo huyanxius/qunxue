@@ -144,6 +144,11 @@ def _label(value: str) -> str:
     return " ".join(normalize("NFKC", value).split()).casefold()
 
 
+_KNOWN_TOPIC_TAGS = frozenset(
+    _label(alias) for _, _, aliases in _TOPIC_DICTIONARY for alias in aliases
+)
+
+
 def _tags(record: dict) -> set[str]:
     topics = record.get("topics", ())
     if not isinstance(topics, (list, tuple)):
@@ -277,6 +282,45 @@ def _summary(studies: list[dict], title: str, matched_tags: list[str]) -> str:
     return text + "仅反映所收录线索，不代表一致结论、因果验证或领域总体变化。"
 
 
+def _topic_members(
+    studies: list[dict], stream: str, topic_key: str, topic_tags: set[str]
+) -> list[dict]:
+    return [
+        study
+        for study in studies
+        if study["stream"] == stream
+        and (
+            not study["tags"] & _KNOWN_TOPIC_TAGS
+            if topic_key == "uncategorized"
+            else bool(study["tags"] & topic_tags)
+        )
+    ]
+
+
+def _topic_record_ids(members: list[dict]) -> list[str]:
+    return sorted({record["id"] for study in members for record in study["records"]})
+
+
+def research_topic_memberships(records: Sequence[dict], as_of: date) -> list[dict]:
+    """Overview needs research memberships, not topic reports or evidence summaries."""
+    if type(as_of) is not date:
+        raise TypeError("as_of must be a calendar date")
+    studies = _studies(records, as_of)
+    results = []
+    for topic_key, title, aliases in _TOPIC_DICTIONARY:
+        topic_tags = {_label(alias) for alias in aliases}
+        if members := _topic_members(studies, "research", topic_key, topic_tags):
+            results.append(
+                {
+                    "topic_key": topic_key,
+                    "stream": "research",
+                    "title": title,
+                    "record_ids": _topic_record_ids(members),
+                }
+            )
+    return results
+
+
 def aggregate_topics(
     records: Sequence[dict],
     as_of: date,
@@ -308,17 +352,7 @@ def aggregate_topics(
     for topic_key, title, aliases in _TOPIC_DICTIONARY:
         topic_tags = {_label(alias) for alias in aliases}
         for stream in ("research", "practice"):
-            known_tags = {_label(alias) for _, _, values in _TOPIC_DICTIONARY for alias in values}
-            members = [
-                study
-                for study in studies
-                if study["stream"] == stream
-                and (
-                    not study["tags"] & known_tags
-                    if topic_key == "uncategorized"
-                    else bool(study["tags"] & topic_tags)
-                )
-            ]
+            members = _topic_members(studies, stream, topic_key, topic_tags)
             if not members:
                 continue
             recent_30 = _window(members, 0, 30)
@@ -406,9 +440,7 @@ def aggregate_topics(
                     "topic_key": topic_key,
                     "title": title,
                     "stream": stream,
-                    "record_ids": sorted(
-                        {row["id"] for study in members for row in study["records"]}
-                    ),
+                    "record_ids": _topic_record_ids(members),
                     "source_ids": sorted(source_distribution),
                     "source_distribution": dict(sorted(source_distribution.items())),
                     "summary": _summary(members, title, matched_tags),
