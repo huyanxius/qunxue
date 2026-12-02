@@ -27,6 +27,11 @@ const zh = {
     current: '当前版本',
     restore: '恢复',
   },
+  theoryConfirmation: {
+    confirmEmbedded: '确认理论方案',
+    confirmStandalone: '确认理论方案，进入 M5',
+    continueInWriting: '确认后，在工具栏选择「文稿」继续。',
+  },
 }
 
 const copyByLocale = {
@@ -57,6 +62,11 @@ const copyByLocale = {
       unavailable: 'Could not load version history.',
       current: 'Current version',
       restore: 'Restore',
+    },
+    theoryConfirmation: {
+      confirmEmbedded: 'Confirm theory plan',
+      confirmStandalone: 'Confirm theory plan and continue to M5',
+      continueInWriting: 'After confirming, choose Writing in the toolbar to continue.',
     },
   },
 } satisfies Record<AppLocale, typeof zh>
