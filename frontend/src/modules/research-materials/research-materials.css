@@ -1432,3 +1432,109 @@ audio.media-transcript__player { min-height: 54px; background: var(--qx-color-su
 .qx-reader__panel-content .research-analysis__header { flex-direction: column; }
 .coding-workspace__gaps { padding: 10px 0; border-bottom: 1px solid var(--qx-color-rule); color: var(--qx-color-muted); font-size: var(--qx-text-meta); }
 .coding-workspace__gaps summary { cursor: pointer; }
+
+/* Narrow project text reader: mobile tools stay in DOM order and wrap on screen. */
+@media screen and (max-width: 680px) {
+  .coding-workspace > .qx-materials__shell.is-workspace > .qx-materials:has(> .qx-materials__workbench > .qx-reader:not(.qx-reader--media)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) {
+    overflow-y: auto;
+  }
+
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) > :is(.qx-reader__bar, .qx-reader__coding-toolbar, .qx-reader__search, .qx-reader__code-filter) {
+    flex: none;
+    min-inline-size: 0;
+  }
+
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) .coding-workspace__navigation {
+    flex-basis: 100%;
+  }
+
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) .qx-reader__tools {
+    position: relative;
+    flex: 0 0 100%;
+    flex-wrap: wrap;
+    min-inline-size: 0;
+    margin-inline-start: 0;
+  }
+
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) .qx-reader__tool-rule {
+    display: none;
+  }
+
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) :is(.qx-reader__view-switch, .qx-reader__coding-actions) {
+    flex-wrap: wrap;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) :is(.qx-reader__tool-button, .qx-reader__view-switch button, .qx-reader__coding-action, .qx-reader__export-menu button) {
+    height: auto;
+    max-inline-size: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) .qx-reader__document-path {
+    max-inline-size: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) .qx-reader__document-path svg {
+    flex: none;
+  }
+
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) .qx-reader__coding-toolbar {
+    position: relative;
+  }
+
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) .qx-reader__coding-actions {
+    overflow: visible;
+  }
+
+  /* Released from the wrapping button's cell, menus use their full row's width. */
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) :is(.qx-reader__export-wrap, .qx-reader__color-wrap) {
+    position: static;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) .qx-reader__export-menu {
+    inset-inline: 0;
+  }
+
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) .qx-reader__color-menu {
+    flex-wrap: wrap;
+    inset-inline: var(--qx-space-2);
+  }
+
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) .qx-reader__search {
+    flex-wrap: wrap;
+    padding-inline: var(--qx-space-3);
+  }
+
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) .qx-reader__search-field {
+    flex: 1 1 12rem;
+    min-inline-size: 0;
+  }
+
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) .qx-reader__search-count {
+    flex: 0 1 auto;
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  /* Keep the existing 120px source and 260px inspector track minima reachable
+     after controls wrap. Only the outer reader scrolls to reveal that body. */
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) > .qx-reader__body {
+    flex: 1 0 380px;
+  }
+
+  /* Coded rows already have a left rail, so do not reserve a second rail. */
+  :where(.coding-workspace > .qx-materials__shell.is-workspace > .qx-materials > .qx-materials__workbench) > .qx-reader:not(.qx-reader--media) .qx-segment.is-coded {
+    padding-inline-end: 0;
+  }
+}
