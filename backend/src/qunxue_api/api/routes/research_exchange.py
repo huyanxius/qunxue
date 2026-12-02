@@ -19,6 +19,7 @@ from qunxue_api.api.dependencies import (
     OwnedResearchTaskDependency,
     ResearchProjectExchangeApplicationDependency,
 )
+from qunxue_api.api.request_id import request_id_for
 from qunxue_api.api.routes.stubs import IdempotencyKey
 from qunxue_api.application import (
     ResearchExchangeIdempotencyConflict,
@@ -38,8 +39,12 @@ router = APIRouter(
 MAX_QDPX_PREVIEW_BYTES = 100 * 1024 * 1024
 
 
-def _error(status_code: int, code: ErrorCode, message: str) -> JSONResponse:
-    body = ErrorResponse(error=ErrorDetail(code=code, message=message, trace_id=str(uuid4())))
+def _error(
+    status_code: int, code: ErrorCode, message: str, *, trace_id: str | None = None
+) -> JSONResponse:
+    body = ErrorResponse(
+        error=ErrorDetail(code=code, message=message, trace_id=trace_id or str(uuid4()))
+    )
     return JSONResponse(status_code=status_code, content=body.model_dump(mode="json"))
 
 
@@ -126,6 +131,7 @@ async def preview_research_project_qdpx_import(
     idempotency_key: IdempotencyKey,
     file: Annotated[UploadFile, File()],
 ) -> QdpxImportPreviewResponse | JSONResponse:
+    trace_id = request_id_for(request)
     state = request.app.state
     if not hasattr(state, "qdpx_preview_lock"):
         state.qdpx_preview_lock = asyncio.Lock()
@@ -138,9 +144,11 @@ async def preview_research_project_qdpx_import(
         finally:
             await file.close()
         if not payload:
-            return _error(422, ErrorCode.VALIDATION_ERROR, "QDPX 文件为空。")
+            return _error(422, ErrorCode.VALIDATION_ERROR, "QDPX 文件为空。", trace_id=trace_id)
         if len(payload) > MAX_QDPX_PREVIEW_BYTES:
-            return _error(413, ErrorCode.VALIDATION_ERROR, "QDPX 预览文件不能超过 100 MB。")
+            return _error(
+                413, ErrorCode.VALIDATION_ERROR, "QDPX 预览文件不能超过 100 MB。", trace_id=trace_id
+            )
         scope = state.research_project_exchange_application_scope
         user_id = current.user.user_id
 
@@ -165,9 +173,18 @@ async def preview_research_project_qdpx_import(
         try:
             preview = await asyncio.shield(worker)
         except ResearchExchangeIdempotencyConflict as error:
-            return _error(status.HTTP_409_CONFLICT, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
+            return _error(
+                status.HTTP_409_CONFLICT,
+                ErrorCode.IDEMPOTENCY_CONFLICT,
+                str(error),
+                trace_id=trace_id,
+            )
         except ValueError as error:
-            return _error(422, ErrorCode.VALIDATION_ERROR, str(error))
+            message = str(error)
+            if message == "invalid QDPX ZIP archive":
+                # This public parse failure is shown directly in the import panel.
+                message = "这份 QDPX 文件无法读取。请重新导出完整的 .qdpx 文件后再上传。"
+            return _error(422, ErrorCode.VALIDATION_ERROR, message, trace_id=trace_id)
     finally:
         if worker is None:
             lock.release()
