@@ -1,6 +1,9 @@
 
 """SQLite adapter registry used by migrations and the composition root."""
 
+from qunxue_api.adapters.sqlite import (
+    agent_theory_plan_confirmation_receipt_model as agent_theory_plan_confirmation_receipt_model,
+)
 from qunxue_api.adapters.sqlite import frontier_models as frontier_models
 from qunxue_api.adapters.sqlite.account_management_model import (
     AccountAuditEventRow,
