@@ -84,6 +84,32 @@ def _parse_byte_range(value: str, *, total: int) -> tuple[int, int]:
     return start, min(end, total - 1)
 
 
+def _resolve_byte_range(value: str, total: int) -> tuple[int, int] | None:
+    try:
+        return _parse_byte_range(value, total=total)
+    except (TypeError, ValueError):
+        return None
+
+
+def _material_range_response(
+    *,
+    headers: dict[str, str],
+    media_type: str,
+    total: int,
+    bounds: tuple[int, int] | None,
+    content: bytes,
+) -> Response:
+    if bounds is None:
+        return Response(status_code=416, headers={**headers, "Content-Range": f"bytes */{total}"})
+    start, end = bounds
+    return Response(
+        content=content,
+        status_code=206,
+        media_type=media_type,
+        headers={**headers, "Content-Range": f"bytes {start}-{end}/{total}"},
+    )
+
+
 _PARSE_ERROR_CODE_MAP: dict[str, ErrorCode] = {
     "unsupported_format": ErrorCode.UNSUPPORTED_MATERIAL_FORMAT,
     "format_mismatch": ErrorCode.UNSUPPORTED_MATERIAL_FORMAT,
@@ -365,7 +391,26 @@ def get_research_material_content(
     application: ResearchMaterialApplicationDependency,
     range_header: Annotated[str | None, Header(alias="Range")] = None,
 ) -> Response | JSONResponse:
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Disposition": f'inline; filename="{material_id}"',
+    }
     try:
+        if range_header is not None:
+            audio_range = application.try_read_original_audio_range(
+                user_id=current.user.user_id,
+                task_id=task_id,
+                material_id=material_id,
+                resolve_range=lambda total: _resolve_byte_range(range_header, total),
+            )
+            if audio_range is not None:
+                return _material_range_response(
+                    headers=headers,
+                    media_type=audio_range.media_type,
+                    total=audio_range.total_bytes,
+                    bounds=audio_range.bounds,
+                    content=audio_range.content,
+                )
         material, content = application.get_original(
             user_id=current.user.user_id,
             task_id=task_id,
@@ -373,24 +418,15 @@ def get_research_material_content(
         )
     except MaterialNotFound:
         return _error(404, "research_material_not_found", "研究材料不存在或无权访问。")
-    headers = {
-        "Accept-Ranges": "bytes",
-        "Content-Disposition": f'inline; filename="{material.material_id}"',
-    }
     if range_header is None:
         return Response(content=content, media_type=material.media_type, headers=headers)
-    try:
-        start, end = _parse_byte_range(range_header, total=len(content))
-    except (TypeError, ValueError):
-        return Response(
-            status_code=416,
-            headers={**headers, "Content-Range": f"bytes */{len(content)}"},
-        )
-    return Response(
-        content=content[start : end + 1],
-        status_code=206,
+    bounds = _resolve_byte_range(range_header, len(content))
+    return _material_range_response(
+        headers=headers,
         media_type=material.media_type,
-        headers={**headers, "Content-Range": f"bytes {start}-{end}/{len(content)}"},
+        total=len(content),
+        bounds=bounds,
+        content=content[bounds[0] : bounds[1] + 1] if bounds is not None else b"",
     )
 
 
