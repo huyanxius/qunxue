@@ -13,17 +13,21 @@ import {
   registerSession,
   sendRegistrationCode,
   requestAccountPasswordReset,
+  updateAccountPreferences,
+  updateAccountProfile,
   type CreditSummaryResponse,
   type AccountSessionResponse,
   type SessionResponse,
 } from '../../api/generated'
 import type { AccountSession, MyResearchItem } from './types'
 import type {
+  AccountManagementApi,
+  AccountPreferences,
   AccountProfile,
   AccountSession as AccountDeviceSession,
   CreditSummary,
 } from './accountManagementModels'
-import { accountJson, toAccount } from './accountManagementCompat'
+import { accountJson, toAccount, toPreferences } from './accountManagementCompat'
 
 export function watchSessionRejection(listener: () => void) {
   return subscribeToSessionRejected(listener)
@@ -50,6 +54,34 @@ export async function getAccountProfileViaApi(signal?: AbortSignal): Promise<Acc
     client: apiClient,
     headers: { Accept: 'application/json' },
     signal,
+  })))
+}
+
+export async function updateAccountProfileViaApi(
+  input: Parameters<AccountManagementApi['updateProfile']>[0],
+): Promise<AccountProfile> {
+  return toAccount(accountJson(await updateAccountProfile({
+    client: apiClient,
+    headers: { Accept: 'application/json', 'Idempotency-Key': input.idempotencyKey },
+    body: {
+      display_name: input.displayName,
+      expected_version: input.expectedVersion,
+    },
+  })))
+}
+
+export async function updateAccountPreferencesViaApi(
+  input: Parameters<AccountManagementApi['updatePreferences']>[0],
+): Promise<AccountPreferences> {
+  return toPreferences(accountJson(await updateAccountPreferences({
+    client: apiClient,
+    headers: { Accept: 'application/json', 'Idempotency-Key': input.idempotencyKey },
+    body: {
+      locale: input.locale,
+      timezone: input.timezone,
+      research_updates_enabled: input.researchUpdatesEnabled,
+      expected_version: input.expectedVersion,
+    },
   })))
 }
 

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { watchSessionRejection } from './accountApi'
 import { accountManagementApi, getAccountSystemHealth } from './accountManagementApi'
 import { AccountManagementRequestError } from './accountManagementModels'
 
@@ -162,26 +163,120 @@ describe('account management API adapter', () => {
     expect(new URL((fetchMock.mock.calls[0][0] as Request).url).pathname).toBe('/api/health')
   })
 
-  it('forwards the caller-owned mutation key with cookie credentials', async () => {
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL) => new Response(JSON.stringify(rawAccount), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }))
+  it.each([rawAccount.display_name, null, undefined])(
+    'uses the exact profile write request and preserves display name %s',
+    async (displayName) => {
+      const fetchMock = vi.fn(async (_input: Request) => Response.json({
+        ...rawAccount, display_name: displayName,
+      }))
+      vi.stubGlobal('fetch', fetchMock)
+
+      await expect(accountManagementApi.updateProfile({
+        displayName: ' 林研究员 ',
+        expectedVersion: 1,
+        idempotencyKey: 'profile-intent-1',
+      })).resolves.toStrictEqual({
+        userId: rawAccount.user_id,
+        email: rawAccount.email,
+        displayName,
+        role: 'member',
+        status: 'active',
+        version: 2,
+        createdAt: rawAccount.created_at,
+        isProtectedAdmin: false,
+        preferences: {
+          locale: 'zh-CN',
+          timezone: 'Asia/Shanghai',
+          researchUpdatesEnabled: true,
+          modelImprovementAllowed: false,
+          consentPolicyVersion: rawAccount.preferences.consent_policy_version,
+          consentUpdatedAt: null,
+          version: 1,
+        },
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      const [request] = fetchMock.mock.calls[0]
+      expect(request.method).toBe('PATCH')
+      expect(new URL(request.url).pathname).toBe('/api/account/profile')
+      expect(new URL(request.url).search).toBe('')
+      expect(request.credentials).toBe('include')
+      expect(request.headers.get('Accept')).toBe('application/json')
+      expect(request.headers.get('Content-Type')).toBe('application/json')
+      expect(request.headers.get('Idempotency-Key')).toBe('profile-intent-1')
+      await expect(request.text()).resolves.toBe('{"display_name":" 林研究员 ","expected_version":1}')
+    },
+  )
+
+  it.each([null, undefined])(
+    'uses the exact preference write request and preserves consent timestamp %s',
+    async (consentUpdatedAt) => {
+      const fetchMock = vi.fn(async (_input: Request) => Response.json({
+        ...rawAccount.preferences,
+        locale: 'en-US',
+        timezone: 'Etc/UTC',
+        research_updates_enabled: false,
+        consent_updated_at: consentUpdatedAt,
+        version: 8,
+      }))
+      vi.stubGlobal('fetch', fetchMock)
+
+      await expect(accountManagementApi.updatePreferences({
+        locale: 'en-US',
+        timezone: 'Etc/UTC',
+        researchUpdatesEnabled: false,
+        expectedVersion: 7,
+        idempotencyKey: 'preferences-intent-1',
+      })).resolves.toStrictEqual({
+        locale: 'en-US',
+        timezone: 'Etc/UTC',
+        researchUpdatesEnabled: false,
+        modelImprovementAllowed: false,
+        consentPolicyVersion: rawAccount.preferences.consent_policy_version,
+        consentUpdatedAt,
+        version: 8,
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      const [request] = fetchMock.mock.calls[0]
+      expect(request.method).toBe('PATCH')
+      expect(new URL(request.url).pathname).toBe('/api/account/preferences')
+      expect(new URL(request.url).search).toBe('')
+      expect(request.credentials).toBe('include')
+      expect(request.headers.get('Accept')).toBe('application/json')
+      expect(request.headers.get('Content-Type')).toBe('application/json')
+      expect(request.headers.get('Idempotency-Key')).toBe('preferences-intent-1')
+      await expect(request.text()).resolves.toBe(
+        '{"locale":"en-US","timezone":"Etc/UTC","research_updates_enabled":false,"expected_version":7}',
+      )
+    },
+  )
+
+  it.each([
+    [401, 'unauthenticated', '请先登录。'],
+    [409, 'conflict', '该信息已变更，请刷新后重试。'],
+    [422, 'validation_error', '请输入有效的 IANA 时区。'],
+  ] as const)('preserves preferences failure %s and the session rejection signal', async (status, code, message) => {
+    const fetchMock = vi.fn(async (_input: Request) => Response.json({
+      error: { code, message, trace_id: 'synthetic-mutation-trace' },
+    }, { status }))
     vi.stubGlobal('fetch', fetchMock)
+    const onRejected = vi.fn()
+    const stop = watchSessionRejection(onRejected)
+    try {
+      const failure = await accountManagementApi.updatePreferences({
+        locale: 'en-US',
+        timezone: 'Etc/UTC',
+        researchUpdatesEnabled: false,
+        expectedVersion: 7,
+        idempotencyKey: 'preferences-intent-1',
+      }).catch((error: unknown) => error)
 
-    await accountManagementApi.updateProfile({
-      displayName: '林研究员',
-      expectedVersion: 1,
-      idempotencyKey: 'profile-intent-1',
-    })
-
-    const request = fetchMock.mock.calls[0][0] as Request
-    expect(request.credentials).toBe('include')
-    expect(request.headers.get('Idempotency-Key')).toBe('profile-intent-1')
-    await expect(request.clone().json()).resolves.toEqual({
-      display_name: '林研究员',
-      expected_version: 1,
-    })
+      expect(failure).toBeInstanceOf(AccountManagementRequestError)
+      expect(failure).toMatchObject({ status, code, message })
+      expect(onRejected).toHaveBeenCalledTimes(status === 401 ? 1 : 0)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    } finally {
+      stop()
+    }
   })
 
   it('preserves the stable server error code for conflict recovery', async () => {

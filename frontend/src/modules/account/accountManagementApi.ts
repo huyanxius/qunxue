@@ -1,12 +1,16 @@
 import { apiClient } from '../../api/client'
 import { getSystemHealth as requestSystemHealth } from '../../api/system'
-import { getAccountCreditSummaryViaApi, getAccountProfileViaApi, listAccountDeviceSessionsViaApi } from './accountApi'
+import {
+  getAccountCreditSummaryViaApi,
+  getAccountProfileViaApi,
+  listAccountDeviceSessionsViaApi,
+  updateAccountPreferencesViaApi,
+  updateAccountProfileViaApi,
+} from './accountApi'
 import {
   accountJson,
-  toAccount,
   toPreferences,
   type ErrorEnvelope,
-  type RawAccount,
   type RawPreferences,
 } from './accountManagementCompat'
 import type {
@@ -117,29 +121,9 @@ export const accountManagementApi: AccountManagementApi = {
     }
   },
 
-  async updateProfile(input) {
-    const result = await requestJson<RawAccount>('PATCH', '/api/account/profile', {
-      idempotencyKey: input.idempotencyKey,
-      body: {
-        display_name: input.displayName,
-        expected_version: input.expectedVersion,
-      },
-    })
-    return toAccount(result)
-  },
+  updateProfile: updateAccountProfileViaApi,
 
-  async updatePreferences(input) {
-    const result = await requestJson<RawPreferences>('PATCH', '/api/account/preferences', {
-      idempotencyKey: input.idempotencyKey,
-      body: {
-        locale: input.locale,
-        timezone: input.timezone,
-        research_updates_enabled: input.researchUpdatesEnabled,
-        expected_version: input.expectedVersion,
-      },
-    })
-    return toPreferences(result)
-  },
+  updatePreferences: updateAccountPreferencesViaApi,
 
   async updateModelDataAuthorization(input) {
     const result = await requestJson<RawPreferences>(
