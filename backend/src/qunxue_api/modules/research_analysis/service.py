@@ -176,6 +176,25 @@ class _MemoryRepository:
         self.matrix_cells[value.cell_id] = value
         return value
 
+    def get_matrix_cell_by_position(
+        self,
+        *,
+        user_id: UUID,
+        task_id: UUID,
+        case_profile_id: UUID,
+        subject_kind: MatrixSubjectKind,
+        subject_id: UUID,
+    ) -> CaseThemeMatrixCell | None:
+        return next(
+            (
+                item for item in self.list_matrix_cells(user_id=user_id, task_id=task_id)
+                if item.case_profile_id == case_profile_id
+                and item.subject_kind is subject_kind
+                and item.subject_id == subject_id
+            ),
+            None,
+        )
+
     def list_matrix_cells(self, *, user_id, task_id):
         return _list_owned(self.matrix_cells.values(), user_id, task_id)
 
@@ -798,18 +817,12 @@ class ResearchAnalysisService:
             )
             if theme is None or theme.status is not AnalysisRecordStatus.CONFIRMED:
                 raise ValueError("matrix theme must be user-confirmed")
-        existing = next(
-            (
-                item
-                for item in self._repository.list_matrix_cells(
-                    user_id=user_id,
-                    task_id=task_id,
-                )
-                if item.case_profile_id == case_profile_id
-                and item.subject_kind is subject_kind
-                and item.subject_id == subject_id
-            ),
-            None,
+        existing = self._repository.get_matrix_cell_by_position(
+            user_id=user_id,
+            task_id=task_id,
+            case_profile_id=case_profile_id,
+            subject_kind=subject_kind,
+            subject_id=subject_id,
         )
         if existing is None:
             if expected_version is not None:
