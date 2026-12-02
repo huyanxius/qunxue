@@ -397,19 +397,19 @@ def get_research_material_content(
     }
     try:
         if range_header is not None:
-            audio_range = application.try_read_original_audio_range(
+            media_range = application.try_read_original_media_range(
                 user_id=current.user.user_id,
                 task_id=task_id,
                 material_id=material_id,
                 resolve_range=lambda total: _resolve_byte_range(range_header, total),
             )
-            if audio_range is not None:
+            if media_range is not None:
                 return _material_range_response(
                     headers=headers,
-                    media_type=audio_range.media_type,
-                    total=audio_range.total_bytes,
-                    bounds=audio_range.bounds,
-                    content=audio_range.content,
+                    media_type=media_range.media_type,
+                    total=media_range.total_bytes,
+                    bounds=media_range.bounds,
+                    content=media_range.content,
                 )
         material, content = application.get_original(
             user_id=current.user.user_id,
