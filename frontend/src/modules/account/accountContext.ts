@@ -9,6 +9,7 @@ export type AccountContextValue = {
   sendRegistrationCode(email: string): Promise<{ resendAfterSeconds: number }>
   logout(onSucceeded?: () => void): Promise<void>
   retrySession(): void
+  verifyCurrentSession(signal?: AbortSignal): Promise<AccountSession | null>
 }
 
 const anonymousAccount: AccountContextValue = {
@@ -24,6 +25,7 @@ const anonymousAccount: AccountContextValue = {
   },
   logout: async (_onSucceeded) => undefined,
   retrySession: () => undefined,
+  verifyCurrentSession: async () => null,
 }
 
 export const AccountContext = createContext<AccountContextValue>(anonymousAccount)
