@@ -95,14 +95,17 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
     showActive(next)
   }, [])
   const canManage = course.access === 'owner'
-  const reload = useCallback(async (showAsOverviewError = false) => {
+  const reload = useCallback(async (showAsOverviewError = false, signal?: AbortSignal) => {
     const version = ++overviewReadVersion.current
     try {
-      const [nextItems, nextSummary] = await Promise.all([listTeachingActivities(course.id), getLearningSummary(course.id)])
-      if (overviewReadVersion.current !== version) return
+      const [nextItems, nextSummary] = await Promise.all([
+        listTeachingActivities(course.id, signal),
+        getLearningSummary(course.id, signal),
+      ])
+      if (signal?.aborted || overviewReadVersion.current !== version) return
       setItems(nextItems); setSummary(nextSummary); setOverviewError('')
     } catch (reason) {
-      if (overviewReadVersion.current !== version) return
+      if (signal?.aborted || overviewReadVersion.current !== version) return
       if (!showAsOverviewError) throw reason
       setOverviewError(message(reason))
     }
@@ -112,14 +115,18 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
     const work = record.current
     const current = ++generation.current
     setLoading(true); setError(''); setActive(null); setForm(false); setDirty(false)
-    const readSettings = getTeachingSettings(course.id)
-      .then((nextSettings) => { if (generation.current === current) setSettings(nextSettings) })
-      .catch((reason) => { if (generation.current === current) setSettingsError(message(reason)) })
-    void Promise.all([readSettings, reload(true)])
-      .finally(() => { if (generation.current === current) setLoading(false) })
+    const overview = new AbortController()
+    const { signal } = overview
+    const isCurrent = () => generation.current === current && !signal.aborted
+    const readSettings = getTeachingSettings(course.id, signal)
+      .then((nextSettings) => { if (isCurrent()) setSettings(nextSettings) })
+      .catch((reason) => { if (isCurrent()) setSettingsError(message(reason)) })
+    void Promise.all([readSettings, reload(true, signal)])
+      .finally(() => { if (isCurrent()) setLoading(false) })
     return () => {
       generation.current = current + 1
       invalidateOverviewRead()
+      overview.abort()
       work.opening?.controller.abort()
       work.opening = null
     }

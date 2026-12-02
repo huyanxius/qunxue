@@ -24,8 +24,11 @@ function unwrap<T>(result: { data?: T; error?: unknown }): T {
   return result.data
 }
 const headers = (key?: string) => ({ 'Idempotency-Key': key ?? crypto.randomUUID() })
-export async function getTeachingSettings(courseId: string) {
-  return unwrap(await api.getTeachingSettings({ client: apiClient, path: { kb_id: courseId } }))
+export async function getTeachingSettings(courseId: string, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  const result = await api.getTeachingSettings({ client: apiClient, path: { kb_id: courseId }, signal })
+  signal?.throwIfAborted()
+  return unwrap(result)
 }
 export async function updateTeachingSettings(courseId: string, body: api.UpdateTeachingSettings, key?: string) {
   return unwrap(await api.updateTeachingSettings({ client: apiClient, path: { kb_id: courseId }, body, headers: headers(key) }))
@@ -67,6 +70,9 @@ export async function runTeachingActivity(id: string, body: api.TeachingVersion,
 export async function publishTeachingActivity(id: string, body: api.TeachingVersion, key?: string) {
   return unwrap(await api.publishTeachingActivity({ client: apiClient, path: { activity_id: id }, body, headers: headers(key) }))
 }
-export async function getLearningSummary(courseId: string) {
-  return unwrap(await api.getLearningSummary({ client: apiClient, path: { kb_id: courseId } }))
+export async function getLearningSummary(courseId: string, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  const result = await api.getLearningSummary({ client: apiClient, path: { kb_id: courseId }, signal })
+  signal?.throwIfAborted()
+  return unwrap(result)
 }

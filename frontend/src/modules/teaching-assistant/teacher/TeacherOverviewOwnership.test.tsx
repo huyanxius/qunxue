@@ -82,6 +82,60 @@ test('reads teaching data on entry, but private materials only on first use in t
   expect(api.getLearningSummary).toHaveBeenCalledTimes(1)
 })
 
+
+test.each([
+  ['switching course', { ...course, id: 'course-b' }, session, true],
+  ['signing into a new session', course, { ...session, sessionId: 'session-b' }, true],
+  ['changing account', course, { sessionId: 'session-b', user: { userId: 'teacher-b' } }, true],
+  ['losing owner access', { ...course, access: 'reader' }, session, false],
+] as const)('%s cancels all three abandoned overview requests without showing their late data', async (_, nextCourse, nextSession, stillOwner) => {
+  const oldSettings = deferred<api.TeachingSettings>()
+  const oldItems = deferred<api.TeachingActivity[]>()
+  const oldSummary = deferred<api.LearningSummary>()
+  const late = lesson('late-overview', '上一课堂迟到的教案')
+  const historyMarker = lesson('current-overview', '新教学工作区教案')
+  vi.mocked(api.getTeachingSettings).mockReturnValueOnce(oldSettings.promise)
+    .mockResolvedValue({ course_id: nextCourse.id, version: 2, objectives: '新教学工作区目标', rubric: [] })
+  vi.mocked(api.listTeachingActivities).mockReturnValueOnce(oldItems.promise).mockResolvedValue([historyMarker])
+  vi.mocked(api.getLearningSummary).mockReturnValueOnce(oldSummary.promise).mockResolvedValue(summary(7))
+
+  const mounted = render(panel())
+  const overviewSignals = () => [api.getTeachingSettings, api.listTeachingActivities, api.getLearningSummary]
+    .map((request) => vi.mocked(request).mock.lastCall?.[1])
+  const oldSignals = overviewSignals()
+  const activeSignal = oldSignals[0]
+  expect(activeSignal).toBeInstanceOf(AbortSignal)
+  expect(activeSignal?.aborted).toBe(false)
+  expect(oldSignals).toEqual([activeSignal, activeSignal, activeSignal])
+
+  mounted.rerender(panel(nextCourse, nextSession))
+  expect(activeSignal?.aborted).toBe(true)
+  if (stillOwner) {
+    expect(await history().findByRole('button', { name: /新教学工作区教案/ })).toBeVisible()
+    const currentSignals = overviewSignals()
+    expect(currentSignals[0]).toBeInstanceOf(AbortSignal)
+    expect(currentSignals[0]).not.toBe(activeSignal)
+    expect(currentSignals[0]?.aborted).toBe(false)
+    expect(currentSignals).toEqual([currentSignals[0], currentSignals[0], currentSignals[0]])
+    expect(screen.getByText(/当前样本 7 份/)).toBeVisible()
+  } else {
+    expect(screen.queryByRole('region', { name: '教师教学工作区' })).not.toBeInTheDocument()
+    expect(api.getTeachingSettings).toHaveBeenCalledOnce()
+    expect(api.listTeachingActivities).toHaveBeenCalledOnce()
+    expect(api.getLearningSummary).toHaveBeenCalledOnce()
+  }
+  // A transport may resolve even if cancellation was requested; keep the stale-state fence.
+  await act(async () => {
+    oldSettings.resolve({ course_id: course.id, version: 1, objectives: '上一课堂迟到的目标', rubric: [] })
+    oldItems.resolve([late])
+    oldSummary.resolve(summary(4))
+  })
+  expect(screen.queryByText('上一课堂迟到的目标')).not.toBeInTheDocument()
+  expect(screen.queryByText('上一课堂迟到的教案')).not.toBeInTheDocument()
+  expect(screen.queryByText(/当前样本 4 份/)).not.toBeInTheDocument()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
 test('a personal failure is local to the open form, and retry keeps the typed draft and teaching data', async () => {
   vi.mocked(listAgentMaterials).mockRejectedValueOnce(new Error(failure))
   render(panel())
