@@ -353,6 +353,21 @@ class SqlitePhenomenonRepository(PhenomenonRepository):
             confirmed_at=_as_utc(row.confirmed_at),
         )
 
+    def current_candidate_ids(self, task_ids: tuple[UUID, ...]) -> dict[UUID, UUID]:
+        if not task_ids:
+            return {}
+        rows = self._session.execute(
+            select(PhenomenonStateRow.task_id, PhenomenonStateRow.candidate_id).where(
+                PhenomenonStateRow.task_id.in_(tuple(map(str, task_ids))),
+                PhenomenonStateRow.candidate_id.is_not(None),
+            )
+        )
+        return {
+            UUID(task_id): UUID(candidate_id)
+            for task_id, candidate_id in rows
+            if candidate_id is not None
+        }
+
     def _to_material_run(self, row: MaterialIntakeRunRow) -> MaterialIntakeRun:
         candidates = tuple(
             candidate
