@@ -10,9 +10,14 @@ import { PrivateQuerySessionContext } from '../../query/privateQueryKey'
 import { ResearchDocumentDraftProvider } from './ResearchDocumentDraftProvider'
 import { ResearchDocumentWorkbench } from './ResearchDocumentWorkbench'
 import { ResearchProjectWorkspacePage } from './ResearchProjectWorkspacePage'
+import type { M5ConfirmationReceipt } from './useM5DeliveryReads'
 
 vi.mock('../agent/ResearchAgentConversationPage', () => ({ ResearchAgentConversationPage: () => null }))
-vi.mock('./M5ResearchDeliveryController', () => ({ M5ResearchDeliveryController: () => null }))
+vi.mock('./M5ResearchDeliveryController', () => ({
+  M5ResearchDeliveryController: ({ receipt, scope }: { receipt: M5ConfirmationReceipt | null; scope: M5ConfirmationReceipt['scope'] }) => (
+    receipt?.scope === scope ? <output aria-label="交付确认凭据">{receipt.document.documentId}:{receipt.document.version}</output> : null
+  ),
+}))
 vi.mock('./ResearchMapCanvas', () => ({
   ResearchMapCanvas: ({ expandedNodeContent }: { expandedNodeContent: Record<string, ReactNode> }) => (
     <>{Object.entries(expandedNodeContent).map(([id, child]) => <Fragment key={id}>{child}</Fragment>)}</>
@@ -46,7 +51,8 @@ function document(id: string, plan: string) {
   }
 }
 
-function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitialProposals = false, withDraftRecovery = false) {
+function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitialProposals = false, withDraftRecovery = false,
+  confirmAs?: 'matching' | 'wrong-theory' | 'wrong-version') {
   const a = document('draft-a', 'theory-a')
   const b = document('draft-b', 'theory-b')
   const task = {
@@ -54,7 +60,7 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
     lifecycle_status: 'active', project_title: '合成项目', status: 'framework_draft', version: 1, allowed_actions: [],
   }
   const nav = {
-    ...task, allowed_actions: [], current_match_run_id: null, current_theory_plan_id: b.theory_plan_id,
+    ...task, allowed_actions: [], current_match_run_id: null, current_theory_plan_id: confirmAs ? a.theory_plan_id : b.theory_plan_id,
     current_framework_id: a.document_id, knowledge_release_id: a.knowledge_release_id, resume_path: '/research/' + taskId + '/framework',
   }
   const items = { items: [a, b] }
@@ -62,6 +68,7 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
   let held = 0
   let gate: Promise<void> | null = null
   const mutations: string[] = []
+  const confirmationVersions: number[] = []
   const sessionReads: RequestCache[] = []
   let authenticatedSessionId = 'fixture-session'
   let heldProposalRead = false
@@ -72,6 +79,14 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
     const path = new URL(request.url).pathname
     if (request.method !== 'GET') {
       mutations.push(request.method + ' ' + path)
+      if (confirmAs && request.method === 'POST' && path === '/api/research-documents/draft-a/confirm') {
+        confirmationVersions.push((await request.json()).expected_version)
+        return Response.json({
+          ...a, status: 'confirmed', revision_id: 'draft-a-4',
+          theory_plan_id: confirmAs === 'wrong-theory' ? b.theory_plan_id : a.theory_plan_id,
+          version: confirmAs === 'wrong-version' ? 5 : 4,
+        })
+      }
       return Response.json({ error: { code: 'fixture_read_only' } }, { status: 405 })
     }
     if (path === '/api/session') {
@@ -128,7 +143,7 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
   return {
     address, routeDoc, hold, awaitReady, rotateSession: () => view.rerender(app('fixture-new-session')),
     sessionReads: () => sessionReads.length, sessionRequestModes: () => sessionReads, rotateCookie: () => { authenticatedSessionId = 'fixture-replacement-session' },
-    reads: () => reads, held: () => held, mutations, heldProposalRead: () => heldProposalRead, releaseProposals,
+    reads: () => reads, held: () => held, mutations, confirmationVersions, heldProposalRead: () => heldProposalRead, releaseProposals,
   }
 }
 
@@ -244,6 +259,21 @@ it('ignores the initial proposal response after another document route has settl
   expect(f.mutations).toEqual([])
 })
 
+it.each(['matching', 'wrong-theory', 'wrong-version'] as const)('publishes only the top confirmation response matching the saved revision and theory (%s)', async (result) => {
+  const f = setup('writing', true, false, false, result)
+  await f.awaitReady()
+  expect(screen.queryByLabelText('交付确认凭据')).not.toBeInTheDocument()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '确认版本' })) })
+  expect(f.mutations).toEqual(['POST /api/research-documents/draft-a/confirm'])
+  expect(f.confirmationVersions).toEqual([3])
+  if (result === 'matching') {
+    expect(await screen.findByRole('link', { name: '制定研究方法' })).toBeVisible()
+    expect(screen.getByLabelText('交付确认凭据')).toHaveTextContent('draft-a:4')
+  } else {
+    expect(screen.queryByRole('link', { name: '制定研究方法' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('交付确认凭据')).not.toBeInTheDocument()
+  }
+})
 
 it.each([false, true])('does not submit an explicitly restored draft; changed cookie=%s', async (changedCookie) => {
   // jsdom does not provide the layout APIs ProseMirror uses after moving

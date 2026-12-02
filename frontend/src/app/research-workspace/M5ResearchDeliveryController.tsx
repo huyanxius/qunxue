@@ -1,24 +1,25 @@
-import { BrandLoading } from '../../ui/BrandLoading'
-import { useCallback, useEffect, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 
 import {
   acceptM5Proposal,
   confirmM5ResearchDocument,
   exportM5ResearchDocument,
-  loadM5ResearchDelivery,
   rejectM5Proposal,
   restoreM5ResearchDocument,
   serializeM5ResearchExport,
   type M5ExportFormat,
-  type M5ResearchDeliveryState,
+  type M5ResearchDocument,
 } from '../../api/m5ResearchDelivery'
 import { streamAgentTurn, type AgentEvent } from '../../modules/research-agent'
-import { M5ResearchDeliveryPanel } from './M5ResearchDeliveryPanel'
+import { BrandLoading } from '../../ui/BrandLoading'
 import type { M5GenerationAttempt } from './M5GenerationState'
+import { M5ResearchDeliveryPanel } from './M5ResearchDeliveryPanel'
+import { useM5DeliveryReads, type M5ConfirmationReceipt, type M5DeliveryScope } from './useM5DeliveryReads'
 
 type Props = {
-  taskId: string
-  theoryPlanId: string
+  scope: M5DeliveryScope
+  displayed: Pick<M5ResearchDocument, 'revisionId' | 'version'> | null
+  receipt: M5ConfirmationReceipt | null
   conversationId: string | null
   saveState: 'saved' | 'saving' | 'unsaved'
   onChanged(): void
@@ -38,32 +39,39 @@ function download(filename: string, mediaType: string, content: string) {
 }
 
 export function M5ResearchDeliveryController({
-  taskId,
-  theoryPlanId,
+  scope,
+  displayed,
+  receipt,
   conversationId,
   saveState,
   onChanged,
 }: Props) {
-  const [state, setState] = useState<M5ResearchDeliveryState | null>(null)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  const { taskId, theoryPlanId } = scope
+  const { state, verification, historyPending, failure, refresh, retry } = useM5DeliveryReads(scope, displayed, receipt)
+  const documentId = state?.document?.documentId
+  const revisionId = state?.document?.revisionId
+  const version = state?.document?.version
+  const gate = state?.completion
+  const exportable = saveState === 'saved' && verification === null
+    && gate?.ready && gate.completed && gate.documentId === documentId && gate.version === version
+  const exportTarget = useMemo(() => exportable && documentId && revisionId && version !== undefined
+    ? { scope, documentId, revisionId, version } : null, [scope, exportable, documentId, revisionId, version])
+  const activeExport = useRef<typeof exportTarget>(null)
+  const exporting = useRef<AbortController | null>(null)
 
-  const refresh = useCallback(async () => {
-    const next = await loadM5ResearchDelivery({
-      taskId,
-      confirmedTheoryPlanId: theoryPlanId,
-    })
-    setState(next)
-    setLoadError(null)
-    return next
-  }, [taskId, theoryPlanId])
+  useLayoutEffect(() => {
+    activeExport.current = exportTarget
+    return () => {
+      activeExport.current = null
+      exporting.current?.abort()
+      exporting.current = null
+    }
+  }, [exportTarget])
 
-  useEffect(() => {
-    let active = true
-    void refresh().catch((failure: unknown) => {
-      if (active) setLoadError(failure instanceof Error ? failure.message : '研究交付状态暂时无法加载。')
-    })
-    return () => { active = false }
-  }, [refresh])
+  function requireDocument() {
+    if (!state?.document) throw new Error('当前没有正式文档。')
+    return state.document
+  }
 
   async function generate(attempt: M5GenerationAttempt) {
     let failed: string | null = null
@@ -79,6 +87,7 @@ export function M5ResearchDeliveryController({
     })
     if (failed) throw new Error(failed)
     const next = await refresh()
+    if (!next) return
     if (!next.proposals.some((proposal) => proposal.status === 'pending') && !next.document) {
       throw new Error('Agent 本轮没有生成可审批草稿，请重试原请求。')
     }
@@ -91,53 +100,65 @@ export function M5ResearchDeliveryController({
       expectedDocumentVersion: state?.document?.version ?? null,
       idempotencyKey: requestKey(),
     })
-    await refresh()
-    onChanged()
+    if (await refresh()) onChanged()
   }
 
   async function rejectProposal(proposalId: string, reason: string) {
     await rejectM5Proposal({ proposalId, reason, idempotencyKey: requestKey() })
-    await refresh()
-    onChanged()
+    if (await refresh()) onChanged()
   }
 
   async function restoreVersion(version: number) {
-    if (!state?.document) throw new Error('当前没有可恢复的正式文档。')
+    const document = requireDocument()
     await restoreM5ResearchDocument({
-      documentId: state.document.documentId,
-      expectedVersion: state.document.version,
+      documentId: document.documentId,
+      expectedVersion: document.version,
       sourceVersion: version,
       reason: `用户从交付面板恢复第 ${version} 版`,
       idempotencyKey: requestKey(),
     })
-    await refresh()
-    onChanged()
+    if (await refresh()) onChanged()
   }
 
   async function confirm() {
-    if (!state?.document) throw new Error('当前没有可确认的正式文档。')
+    if (verification !== null) throw new Error('请先检查当前文稿的交付状态。')
+    const document = requireDocument()
     await confirmM5ResearchDocument({
-      documentId: state.document.documentId,
-      expectedVersion: state.document.version,
+      documentId: document.documentId,
+      expectedVersion: document.version,
       idempotencyKey: requestKey(),
     })
-    await refresh()
-    onChanged()
+    if (await refresh()) onChanged()
   }
 
   async function exportPackage(format: M5ExportFormat) {
-    if (!state?.document) throw new Error('当前没有可导出的正式文档。')
-    const result = await exportM5ResearchDocument({ documentId: state.document.documentId })
-    const serialized = serializeM5ResearchExport(result, format)
-    download(serialized.filename, serialized.mediaType, serialized.content)
+    if (!exportTarget || activeExport.current !== exportTarget) throw new DOMException('Export selection changed', 'AbortError')
+    const controller = new AbortController()
+    exporting.current = controller
+    try {
+      const result = await exportM5ResearchDocument({
+        documentId: exportTarget.documentId,
+        version: exportTarget.version,
+        signal: controller.signal,
+      })
+      if (activeExport.current !== exportTarget || controller.signal.aborted) throw new DOMException('Export selection changed', 'AbortError')
+      if (result.documentId !== exportTarget.documentId || result.version !== exportTarget.version
+        || result.taskId !== taskId || result.theoryPlanId !== theoryPlanId) {
+        throw new Error('成果包与已核对的文稿版本不一致。')
+      }
+      const serialized = serializeM5ResearchExport(result, format)
+      download(serialized.filename, serialized.mediaType, serialized.content)
+    } finally {
+      if (exporting.current === controller) exporting.current = null
+    }
   }
 
-  if (loadError) {
+  if (failure && verification === null) {
     return (
       <section className="m5-delivery-stack" role="alert">
         <strong>研究交付状态暂时无法加载</strong>
-        <p>{loadError}</p>
-        <button type="button" className="m5-secondary-button" onClick={() => void refresh()}>重新加载</button>
+        <p>{failure}</p>
+        <button type="button" className="m5-secondary-button" onClick={retry}>重新加载</button>
       </section>
     )
   }
@@ -148,7 +169,12 @@ export function M5ResearchDeliveryController({
       state={state}
       theoryPlanLabel={`已确认方案 · ${theoryPlanId}`}
       saveState={saveState}
+      verification={verification}
+      historyPending={historyPending}
+      exportScope={exportTarget}
+      onRetryHistory={() => { void refresh().catch(() => undefined) }}
       createIdempotencyKey={requestKey}
+      onRetryVerification={retry}
       onGenerate={generate}
       onAcceptProposal={acceptProposal}
       onRejectProposal={rejectProposal}

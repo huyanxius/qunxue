@@ -25,25 +25,30 @@ type Props = {
   error?: string | null
   version?: number | null
   completed?: boolean
+  verification?: 'checking' | 'failed' | 'outdated' | null
+  onRetryVerification?: () => void
   onConfirm: () => Promise<void> | void
 }
 
-export function M5CompletionGate({ gate, saveState, busy = false, error, version, completed = false, onConfirm }: Props) {
+export function M5CompletionGate({ gate, saveState, busy = false, error, version, completed = false, verification, onRetryVerification, onConfirm }: Props) {
   const copy = getM5CompletionGateCopy(useAppLocale().locale)
   const [localBusy, setLocalBusy] = useState(false)
-  const [localError, setLocalError] = useState<{ detail: string | null } | null>(null)
+  const [localError, setLocalError] = useState<{ detail: string | null; version: Props['version'] } | null>(null)
   const [locallyCompleted, setLocallyCompleted] = useState(completed)
   const lockRef = useRef(false)
-  const isBusy = busy || localBusy
+  const isBusy = busy || localBusy || verification === 'checking'
   const isCompleted = completed || locallyCompleted
-  const canConfirm = gate.ready && saveState === 'saved' && !isBusy && !isCompleted
+  const canConfirm = gate.ready && saveState === 'saved' && !isBusy && !isCompleted && !verification
   const saveMessage = saveState === 'saved'
     ? null
     : saveState === 'saving'
       ? copy.saving
       : copy.unsaved
-  const failureMessage = localError ? localError.detail ?? copy.failed : null
-  const feedback = saveMessage ?? failureMessage ?? error ?? null
+  const failureMessage = localError && localError.version === version ? localError.detail ?? copy.failed : null
+  const verificationMessage = verification === 'checking' ? copy.checking
+    : verification === 'failed' ? copy.verificationFailed
+      : verification === 'outdated' ? copy.verificationOutdated : null
+  const feedback = verificationMessage ?? saveMessage ?? failureMessage ?? error ?? null
   const awaitingGate = isBusy || (!completed && locallyCompleted) || (completed && version == null)
   const canAnnounceExport = completed && gate.ready && saveState === 'saved' && !awaitingGate && feedback === null
   const completionStatus = awaitingGate
@@ -64,7 +69,7 @@ export function M5CompletionGate({ gate, saveState, busy = false, error, version
       await onConfirm()
       setLocallyCompleted(true)
     } catch (reason: unknown) {
-      setLocalError({ detail: reason instanceof Error ? reason.message : null })
+      setLocalError({ detail: reason instanceof Error ? reason.message : null, version })
     } finally {
       lockRef.current = false
       setLocalBusy(false)
@@ -79,7 +84,7 @@ export function M5CompletionGate({ gate, saveState, busy = false, error, version
           <h3 id="m5-completion-heading">{copy.heading}</h3>
         </div>
         <span className={`m5-status-chip ${gate.ready ? 'is-ready' : ''}`}>
-          {gate.ready ? copy.ready : copy.checksRemaining(gate.checks.filter((check) => !check.passed).length)}
+          {verification ? copy.waitingForChecks : gate.ready ? copy.ready : copy.checksRemaining(gate.checks.filter((check) => !check.passed).length)}
         </span>
       </div>
 
@@ -105,6 +110,9 @@ export function M5CompletionGate({ gate, saveState, busy = false, error, version
           {isBusy && <CircleNotchIcon className="m5-spin" aria-hidden="true" />}
           {isCompleted ? completedLabel : copy.confirm}
         </button>
+        {(verification === 'failed' || verification === 'outdated') && onRetryVerification ? (
+          <button type="button" className="m5-secondary-button" onClick={onRetryVerification}>{copy.recheck}</button>
+        ) : null}
       </div>
       <p className="m5-live-message" role="status" aria-live="polite">
         {feedback ?? completionStatus}
