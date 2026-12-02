@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from '../../styles/appearanceSubscriptions'
 import { BrandLoading } from '../../ui/BrandLoading'
 import {
   ArrowUpRightIcon,
@@ -367,7 +368,7 @@ export function ResearchMapCanvas({
                     <section key={kind}>
                       <h3>{kindLabels[kind]}<span>{counts[kind]}</span></h3>
                       {projection.nodes.filter((node) => node.kind === kind).map((node) => (
-                        <button type="button" key={node.id} className={node.id === selectedNodeId ? 'is-selected' : ''} onClick={() => { selectNode(node); setListOpen(false); void flowRef.current?.fitView({ nodes: [{ id: node.id }], padding: .4, maxZoom: .95, duration: 250 }) }}><i className={`is-${kind}`} /><span>{node.title}</span></button>
+                        <button type="button" key={node.id} className={node.id === selectedNodeId ? 'is-selected' : ''} onClick={() => { selectNode(node); setListOpen(false); void flowRef.current?.fitView({ nodes: [{ id: node.id }], padding: .4, maxZoom: .95, duration: prefersReducedMotion() ? 0 : 250 }) }}><i className={`is-${kind}`} /><span>{node.title}</span></button>
                       ))}
                     </section>
                   ) : null)}

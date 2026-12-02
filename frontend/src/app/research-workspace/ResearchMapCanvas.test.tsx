@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ResearchMapCanvas } from './ResearchMapCanvas'
 import type { ResearchCanvasProjection } from '../../modules/research-workspace'
 
+const fitView = vi.hoisted(() => vi.fn())
+
 vi.mock('elkjs/lib/elk.bundled.js', () => ({
   default: class {
     async layout(graph: { children?: Array<Record<string, unknown>>; edges?: Array<Record<string, unknown>> }) {
@@ -33,13 +35,17 @@ vi.mock('@xyflow/react', () => ({
     onInit?: (instance: { fitView: () => void }) => void
     'aria-label'?: string
   }) => {
-    onInit?.({ fitView: () => undefined })
+    onInit?.({ fitView })
     const ArgumentNode = nodeTypes?.argument
     return <div data-testid="react-flow" aria-label={ariaLabel}>{nodes.map((node) => <div key={node.id}><button type="button" onClick={() => onNodeClick?.({}, node)}>{node.data.node.title}</button>{ArgumentNode ? <ArgumentNode data={node.data as never} selected={false} /> : null}</div>)}{children}</div>
   },
 }))
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  fitView.mockClear()
+  vi.unstubAllGlobals()
+})
 
 const projection: ResearchCanvasProjection = {
   status: 'ready',
@@ -139,3 +145,38 @@ it('keeps evidence inspection available when a manuscript card shares the canvas
   fireEvent.click(screen.getByRole('button', { name: '依据 1' }))
   expect(onOpenCitation).toHaveBeenCalledWith('knowledge:time')
 })
+
+it('uses the current reduced-motion setting only when locating the same directory node', async () => {
+  let reducedMotion = false
+  const motion = new EventTarget()
+  Object.defineProperty(motion, 'matches', { get: () => reducedMotion })
+  vi.stubGlobal('matchMedia', (query: string) => query === '(prefers-reduced-motion: reduce)'
+    ? motion : Object.assign(new EventTarget(), { matches: false }))
+  const onSelectNode = vi.fn()
+  render(<ResearchMapCanvas projection={projection} onSelectNode={onSelectNode} />)
+  await waitFor(() => expect(fitView).toHaveBeenCalledWith({ padding: 0.15, maxZoom: 0.9, duration: 300 }))
+  fitView.mockClear()
+  const target = { nodes: [{ id: 'claim' }], padding: 0.4, maxZoom: 0.95 }
+  function locateClaim() {
+    fireEvent.click(screen.getByRole('button', { name: '打开节点目录' }))
+    const directory = screen.getByRole('region', { name: '研究节点目录' })
+    fireEvent.click(within(directory).getByRole('button', { name: '时间贫困压缩关系维护' }))
+    expect(screen.queryByRole('region', { name: '研究节点目录' })).not.toBeInTheDocument()
+  }
+
+  locateClaim()
+  expect(fitView).toHaveBeenLastCalledWith({ ...target, duration: 250 })
+  expect(onSelectNode).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'claim' }))
+
+  for (const [preference, duration, count] of [[true, 0, 2], [false, 250, 3]] as const) {
+    reducedMotion = preference
+    motion.dispatchEvent(new Event('change'))
+    expect(fitView).toHaveBeenCalledTimes(count - 1)
+    locateClaim()
+    expect(fitView).toHaveBeenCalledTimes(count)
+    expect(fitView).toHaveBeenLastCalledWith({ ...target, duration })
+    expect(onSelectNode).toHaveBeenCalledTimes(count)
+    expect(onSelectNode).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'claim' }))
+  }
+})
+
