@@ -9,13 +9,16 @@ import {
   readCurrentKnowledgeRelease,
   readKnowledgeDirectory,
 } from './knowledgeApi'
-import { readKnowledgeListScroll } from './listContext'
 import type { KnowledgeEntrySummary } from './types'
 import { useKnowledgeEntries } from './useKnowledgeEntries'
+import { useListScroll } from './useListScroll'
 import {
+  clearKnowledgeFilters,
   knowledgeQueryKey,
   MAX_LOADED_PAGES,
   normalizeKnowledgeQuery,
+  withKnowledgeCategory,
+  withKnowledgeDimension,
   withKnowledgeLoadedPages,
   withKnowledgeQuery,
   type KnowledgeUrlState,
@@ -32,11 +35,16 @@ interface DirectoryState {
 
 export interface KnowledgeExplorerPageProps {
   state: KnowledgeUrlState
-  onStateChange: (state: KnowledgeUrlState) => void
+  onStateChange: (
+    state: KnowledgeUrlState,
+    options?: { replace?: boolean },
+  ) => void
   onReleaseResolved: (releaseId: string) => void
   onOpenEntry: (knowledgeId: string) => void
   onLocateEntry?: (entry: KnowledgeEntrySummary) => void
   onOpenGraph?: () => void
+  locationKey?: string
+  shouldRestoreScroll?: boolean
 }
 
 function errorMessage(error: unknown) {
@@ -50,6 +58,8 @@ export function KnowledgeExplorerPage({
   onOpenEntry,
   onLocateEntry,
   onOpenGraph,
+  locationKey,
+  shouldRestoreScroll,
 }: KnowledgeExplorerPageProps) {
   const [queryInput, setQueryInput] = useState(state.query ?? '')
   const [directoryState, setDirectoryState] = useState<DirectoryState>({
@@ -60,11 +70,12 @@ export function KnowledgeExplorerPage({
   })
   const [directoryRetryKey, setDirectoryRetryKey] = useState(0)
   const [retryKey, setRetryKey] = useState(0)
-  const [restoredContext, setRestoredContext] = useState(false)
 
   const latestStateRef = useRef(state)
   const onStateChangeRef = useRef(onStateChange)
   const onReleaseResolvedRef = useRef(onReleaseResolved)
+  const isComposingRef = useRef(false)
+
   latestStateRef.current = state
   onStateChangeRef.current = onStateChange
   onReleaseResolvedRef.current = onReleaseResolved
@@ -82,19 +93,24 @@ export function KnowledgeExplorerPage({
     ? directoryState.releaseId
     : undefined
 
+  const targetPages = withKnowledgeLoadedPages(
+    state,
+    state.loadedPages ?? 1,
+  ).loadedPages ?? 1
+  const showEntries = Boolean(
+    normalizeKnowledgeQuery(state.query) || state.categoryId,
+  )
+
   const entries = useKnowledgeEntries({
     releaseId: loadedReleaseId,
     query: state.query,
     dimensionId: state.dimensionId,
     categoryId: state.categoryId,
-    targetPages: Math.min(
-      state.loadedPages ?? 1,
-      MAX_LOADED_PAGES,
-    ),
+    targetPages: Math.min(targetPages, MAX_LOADED_PAGES),
     enabled: Boolean(
       loadedReleaseId &&
       releaseState === 'ready' &&
-      (normalizeKnowledgeQuery(state.query) || state.categoryId),
+      showEntries,
     ),
     retryKey,
     onLoadedPagesChange(loadedPages, expectedQueryKey) {
@@ -103,6 +119,7 @@ export function KnowledgeExplorerPage({
 
       onStateChangeRef.current(
         withKnowledgeLoadedPages(latestState, loadedPages),
+        { replace: true },
       )
     },
   })
@@ -111,7 +128,27 @@ export function KnowledgeExplorerPage({
     ? 'ready'
     : entries.status
 
+  const readyToRestore = releaseState === 'ready' && (
+    !showEntries ||
+    (
+      entries.status === 'ready' &&
+      (
+        entries.loadedPages >= targetPages ||
+        !entries.nextCursor ||
+        Boolean(entries.loadMoreError)
+      )
+    )
+  )
+
+  const { flushScroll } = useListScroll({
+    state,
+    locationKey,
+    shouldRestore: shouldRestoreScroll,
+    readyToRestore,
+  })
+
   useEffect(() => {
+    if (isComposingRef.current) return
     setQueryInput(state.query ?? '')
   }, [state.query])
 
@@ -182,25 +219,6 @@ export function KnowledgeExplorerPage({
     return () => controller.abort()
   }, [directoryRetryKey, state.releaseId])
 
-  useEffect(() => {
-    if (
-      resultState !== 'ready' ||
-      restoredContext ||
-      typeof window.scrollTo !== 'function'
-    ) {
-      return
-    }
-
-    const scrollY = readKnowledgeListScroll(state)
-    if (scrollY === undefined) return
-
-    setRestoredContext(true)
-    const frame = requestAnimationFrame(() => {
-      window.scrollTo({ top: scrollY, behavior: 'auto' })
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [restoredContext, resultState, state])
-
   const selectedDimension = useMemo(
     () => directory.find((item) => item.nodeId === state.dimensionId),
     [directory, state.dimensionId],
@@ -239,6 +257,61 @@ export function KnowledgeExplorerPage({
     [directory],
   )
 
+  function selectDimension(dimensionId: string | undefined) {
+    onStateChangeRef.current(
+      withKnowledgeDimension(latestStateRef.current, dimensionId),
+    )
+  }
+
+  function selectCategory(
+    dimensionId: string,
+    categoryId: string | undefined,
+  ) {
+    onStateChangeRef.current(
+      withKnowledgeCategory(
+        latestStateRef.current,
+        dimensionId,
+        categoryId,
+      ),
+    )
+  }
+
+  function clearQuery() {
+    onStateChangeRef.current(
+      withKnowledgeQuery(latestStateRef.current, undefined),
+    )
+  }
+
+  function clearCategory() {
+    const latestState = latestStateRef.current
+
+    onStateChangeRef.current(
+      latestState.dimensionId
+        ? withKnowledgeCategory(
+            latestState,
+            latestState.dimensionId,
+            undefined,
+          )
+        : withKnowledgeDimension(latestState, undefined),
+    )
+  }
+
+  function backToDimension(dimensionId: string) {
+    onStateChangeRef.current(
+      withKnowledgeCategory(
+        withKnowledgeQuery(latestStateRef.current, undefined),
+        dimensionId,
+        undefined,
+      ),
+    )
+  }
+
+  function clearFilters() {
+    onStateChangeRef.current(
+      clearKnowledgeFilters(latestStateRef.current),
+    )
+  }
+
   return (
     <KnowledgeLibraryView
       state={state}
@@ -257,13 +330,42 @@ export function KnowledgeExplorerPage({
       hasNextPage={Boolean(entries.nextCursor)}
       loadingMore={entries.loadingMore}
       onQueryInputChange={setQueryInput}
-      onSearch={() => onStateChange(
-        withKnowledgeQuery(latestStateRef.current, queryInput),
-      )}
-      onStateChange={onStateChange}
-      onOpenEntry={onOpenEntry}
-      onLocateEntry={onLocateEntry}
-      onOpenGraph={onOpenGraph}
+      onQueryCompositionStart={() => {
+        isComposingRef.current = true
+      }}
+      onQueryCompositionEnd={(value) => {
+        isComposingRef.current = false
+        setQueryInput(value)
+      }}
+      onSearch={() => {
+        if (isComposingRef.current) return
+
+        onStateChangeRef.current(
+          withKnowledgeQuery(latestStateRef.current, queryInput),
+        )
+      }}
+      onSelectDimension={selectDimension}
+      onSelectCategory={selectCategory}
+      onClearQuery={clearQuery}
+      onClearCategory={clearCategory}
+      onBackToDimension={backToDimension}
+      onClearFilters={clearFilters}
+      onOpenEntry={(knowledgeId) => {
+        flushScroll()
+        onOpenEntry(knowledgeId)
+      }}
+      onLocateEntry={onLocateEntry
+        ? (entry) => {
+            flushScroll()
+            onLocateEntry(entry)
+          }
+        : undefined}
+      onOpenGraph={onOpenGraph
+        ? () => {
+            flushScroll()
+            onOpenGraph()
+          }
+        : undefined}
       onLoadMore={() => void entries.loadMore()}
       onRetry={() => {
         if (releaseState === 'ready') {

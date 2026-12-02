@@ -14,11 +14,7 @@ import { KnowledgeLibraryShader } from './KnowledgeLibraryShader'
 import type { KnowledgeDirectoryDimension } from './directoryTree'
 import type { KnowledgeEntrySummary } from './types'
 import {
-  clearKnowledgeFilters,
   normalizeKnowledgeQuery,
-  withKnowledgeCategory,
-  withKnowledgeDimension,
-  withKnowledgeQuery,
   type KnowledgeUrlState,
 } from './urlState'
 import {
@@ -56,8 +52,18 @@ interface KnowledgeLibraryViewProps {
   hasNextPage: boolean
   loadingMore: boolean
   onQueryInputChange: (value: string) => void
+  onQueryCompositionStart?: () => void
+  onQueryCompositionEnd?: (value: string) => void
   onSearch: () => void
-  onStateChange: (state: KnowledgeUrlState) => void
+  onSelectDimension: (dimensionId: string | undefined) => void
+  onSelectCategory: (
+    dimensionId: string,
+    categoryId: string | undefined,
+  ) => void
+  onClearQuery: () => void
+  onClearCategory: () => void
+  onBackToDimension: (dimensionId: string) => void
+  onClearFilters: () => void
   onOpenEntry: (knowledgeId: string) => void
   onLocateEntry?: (entry: KnowledgeEntrySummary) => void
   onOpenGraph?: () => void
@@ -149,8 +155,15 @@ export function KnowledgeLibraryView({
   hasNextPage,
   loadingMore,
   onQueryInputChange,
+  onQueryCompositionStart,
+  onQueryCompositionEnd,
   onSearch,
-  onStateChange,
+  onSelectDimension,
+  onSelectCategory,
+  onClearQuery,
+  onClearCategory,
+  onBackToDimension,
+  onClearFilters,
   onOpenEntry,
   onLocateEntry,
   onOpenGraph,
@@ -165,15 +178,14 @@ export function KnowledgeLibraryView({
   )
   const activeDimension = selectedDimension ?? directory[0]
 
-  function updateState(nextState: KnowledgeUrlState) {
+  function closeCatalogAndRun(callback: () => void) {
     setMobileCatalogOpen(false)
-    onStateChange(nextState)
+    callback()
   }
 
   function submitSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setMobileCatalogOpen(false)
-    onSearch()
+    closeCatalogAndRun(onSearch)
   }
 
   return (
@@ -227,6 +239,10 @@ export function KnowledgeLibraryView({
             type="search"
             value={queryInput}
             onChange={(event) => onQueryInputChange(event.target.value)}
+            onCompositionStart={onQueryCompositionStart}
+            onCompositionEnd={(event) => {
+              onQueryCompositionEnd?.(event.currentTarget.value)
+            }}
             placeholder="搜索知识库"
           />
           <button
@@ -247,11 +263,11 @@ export function KnowledgeLibraryView({
             directory={directory}
             selectedDimension={selectedDimension}
             selectedCategoryId={state.categoryId}
-            onSelectDimension={(dimensionId) => updateState(
-              withKnowledgeDimension(state, dimensionId),
+            onSelectDimension={(dimensionId) => closeCatalogAndRun(
+              () => onSelectDimension(dimensionId),
             )}
-            onSelectCategory={(dimensionId, categoryId) => updateState(
-              withKnowledgeCategory(state, dimensionId, categoryId),
+            onSelectCategory={(dimensionId, categoryId) => closeCatalogAndRun(
+              () => onSelectCategory(dimensionId, categoryId),
             )}
           />
         ) : null}
@@ -298,9 +314,7 @@ export function KnowledgeLibraryView({
                   type="button"
                   data-filter-role="query"
                   aria-label={`移除关键词 ${state.query}`}
-                  onClick={() => updateState(
-                    withKnowledgeQuery(state, undefined),
-                  )}
+                  onClick={() => closeCatalogAndRun(onClearQuery)}
                 >
                   关键词 · {state.query}<b aria-hidden="true">×</b>
                 </button>
@@ -313,8 +327,8 @@ export function KnowledgeLibraryView({
                   aria-label={`移除维度 ${
                     selectedDimension?.title ?? state.dimensionId
                   }`}
-                  onClick={() => updateState(
-                    withKnowledgeDimension(state, undefined),
+                  onClick={() => closeCatalogAndRun(
+                    () => onSelectDimension(undefined),
                   )}
                 >
                   维度 · {selectedDimension?.title ?? state.dimensionId}
@@ -329,19 +343,7 @@ export function KnowledgeLibraryView({
                   aria-label={`移除分类 ${
                     selectedCategoryTitle ?? state.categoryId
                   }`}
-                  onClick={() => updateState(
-                    state.dimensionId
-                      ? withKnowledgeCategory(
-                          state,
-                          state.dimensionId,
-                          undefined,
-                        )
-                      : {
-                          ...state,
-                          categoryId: undefined,
-                          loadedPages: undefined,
-                        },
-                  )}
+                  onClick={() => closeCatalogAndRun(onClearCategory)}
                 >
                   分类 · {selectedCategoryTitle ?? state.categoryId}
                   <b aria-hidden="true">×</b>
@@ -352,7 +354,7 @@ export function KnowledgeLibraryView({
                 className="knowledge-library__clear"
                 type="button"
                 aria-label="清除全部条件"
-                onClick={() => updateState(clearKnowledgeFilters(state))}
+                onClick={() => closeCatalogAndRun(onClearFilters)}
               >
                 清除全部
               </button>
@@ -376,9 +378,8 @@ export function KnowledgeLibraryView({
           {releaseState === 'ready' && !showEntries && activeDimension ? (
             <DimensionOverview
               dimension={activeDimension}
-              onSelectCategory={(categoryId) => updateState(
-                withKnowledgeCategory(
-                  state,
+              onSelectCategory={(categoryId) => closeCatalogAndRun(
+                () => onSelectCategory(
                   activeDimension.nodeId,
                   categoryId,
                 ),
@@ -396,12 +397,8 @@ export function KnowledgeLibraryView({
                   className="knowledge-library__results-back"
                   type="button"
                   aria-label={`返回 ${selectedDimension.title} 目录`}
-                  onClick={() => updateState(
-                    withKnowledgeCategory(
-                      withKnowledgeQuery(state, undefined),
-                      selectedDimension.nodeId,
-                      undefined,
-                    ),
+                  onClick={() => closeCatalogAndRun(
+                    () => onBackToDimension(selectedDimension.nodeId),
                   )}
                 >
                   <ArrowLeftIcon

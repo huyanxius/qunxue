@@ -1179,4 +1179,103 @@ describe('knowledge pages', () => {
     ).toBeNull()
   })
 
+  it('中文 IME 组合输入期间不被外部 query 变化覆盖，结束后恢复同步', async () => {
+    const fetch = vi.fn(async (input: RequestInfo | URL) => knowledgeFetch(input))
+    vi.stubGlobal('fetch', fetch)
+    const onStateChange = vi.fn()
+
+    const { rerender } = render(
+      <KnowledgeExplorerPage
+        state={{ releaseId: 'release-a', query: '原查询' }}
+        onOpenEntry={vi.fn()}
+        onReleaseResolved={vi.fn()}
+        onStateChange={onStateChange}
+        shouldRestoreScroll={false}
+      />,
+    )
+
+    await screen.findByRole('heading', { name: '条目' })
+
+    const queryInput = screen.getByRole('searchbox', {
+      name: '搜索理论、概念或方法',
+    })
+
+    fireEvent.compositionStart(queryInput)
+    fireEvent.change(queryInput, { target: { value: '正在输入中文' } })
+
+    rerender(
+      <KnowledgeExplorerPage
+        state={{ releaseId: 'release-a', query: '外部查询' }}
+        onOpenEntry={vi.fn()}
+        onReleaseResolved={vi.fn()}
+        onStateChange={onStateChange}
+        shouldRestoreScroll={false}
+      />,
+    )
+
+    expect(queryInput).toHaveValue('正在输入中文')
+
+    fireEvent.submit(screen.getByRole('form', { name: '搜索知识库' }))
+    expect(onStateChange).not.toHaveBeenCalled()
+
+    fireEvent.compositionEnd(queryInput, { target: { value: '中文草稿' } })
+    expect(queryInput).toHaveValue('中文草稿')
+
+    fireEvent.submit(screen.getByRole('form', { name: '搜索知识库' }))
+    expect(onStateChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        releaseId: 'release-a',
+        query: '中文草稿',
+      }),
+    )
+
+    rerender(
+      <KnowledgeExplorerPage
+        state={{ releaseId: 'release-a', query: '再次外部同步' }}
+        onOpenEntry={vi.fn()}
+        onReleaseResolved={vi.fn()}
+        onStateChange={onStateChange}
+        shouldRestoreScroll={false}
+      />,
+    )
+
+    expect(queryInput).toHaveValue('再次外部同步')
+  })
+
+  it('手动加载更多更新 loadedPages 时传递 replace: true', async () => {
+    const first = entriesFor('第一页')
+    const second = entriesFor('第二页', 20)
+    installFetch((url) =>
+      url.searchParams.get('cursor') === 'cursor-20'
+        ? Promise.resolve(json(resultPage(second, null, 40)))
+        : Promise.resolve(json(resultPage(first, 'cursor-20', 40))),
+    )
+    const onStateChange = vi.fn()
+
+    render(
+      <KnowledgeExplorerPage
+        state={{ releaseId: 'release-a', query: '概念' }}
+        onOpenEntry={vi.fn()}
+        onReleaseResolved={vi.fn()}
+        onStateChange={onStateChange}
+        shouldRestoreScroll={false}
+      />,
+    )
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: '继续加载 20 条未显示' }),
+    )
+
+    await waitFor(() => {
+      expect(onStateChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          releaseId: 'release-a',
+          query: '概念',
+          loadedPages: 2,
+        }),
+        { replace: true },
+      )
+    })
+  })
+
 })
