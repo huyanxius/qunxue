@@ -2,11 +2,24 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import String, and_, column, delete, func, or_, select, update, values
+from sqlalchemy import (
+    String,
+    and_,
+    column,
+    delete,
+    func,
+    literal_column,
+    or_,
+    select,
+    update,
+    values,
+)
 from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql import Subquery
@@ -25,6 +38,7 @@ from qunxue_api.adapters.sqlite.research_material_model import (
 from qunxue_api.modules.research_materials import (
     MaterialAnchorKey,
     MaterialAnchorSource,
+    MaterialAudioRange,
     MaterialBlock,
     MaterialDeleted,
     MaterialFormat,
@@ -390,6 +404,67 @@ class SqliteResearchMaterialRepository:
             )
         )
         return bytes(row.content) if row is not None else None
+
+    def read_original_audio_range(
+        self,
+        material_id: UUID,
+        *,
+        user_id: UUID,
+        task_id: UUID,
+        resolve_range: Callable[[int], tuple[int, int] | None],
+    ) -> MaterialAudioRange | None:
+        bind = self._session.get_bind()
+        if not isinstance(bind, Engine) or bind.dialect.name != "sqlite":
+            return None
+
+        # A second lease is not independently owned for a memory SQLite pool.
+        database = bind.url.database or ""
+        if (
+            not database
+            or database == ":memory:"
+            or database.startswith("file::memory:")
+            or bind.url.query.get("mode") == "memory"
+        ):
+            return None
+
+        # Close this read connection before returning any bytes to HTTP. A
+        # deferred SQLite transaction pins row ownership and rowid together.
+        with bind.connect() as connection:
+            connection.exec_driver_sql("BEGIN")
+            row = connection.execute(
+                select(
+                    literal_column("research_material_blobs.rowid"),
+                    ResearchMaterialRow.media_type,
+                )
+                .select_from(ResearchMaterialBlobRow)
+                .join(
+                    ResearchMaterialRow,
+                    ResearchMaterialRow.material_id == ResearchMaterialBlobRow.material_id,
+                )
+                .join(ResearchTaskRow, ResearchTaskRow.task_id == ResearchMaterialRow.task_id)
+                .where(
+                    ResearchMaterialRow.material_id == str(material_id),
+                    ResearchMaterialRow.user_id == str(user_id),
+                    ResearchMaterialRow.task_id == str(task_id),
+                    ResearchTaskRow.user_id == str(user_id),
+                    ResearchMaterialRow.status != MaterialStatus.DELETED.value,
+                    func.substr(ResearchMaterialRow.media_type, 1, 6) == "audio/",
+                )
+            ).one_or_none()
+            if row is None:
+                return None
+            rowid, media_type = row
+            driver = connection.connection.driver_connection
+            with driver.blobopen(
+                ResearchMaterialBlobRow.__tablename__, "content", rowid, readonly=True
+            ) as blob:
+                total = len(blob)
+                bounds = resolve_range(total)
+                if bounds is None:
+                    return MaterialAudioRange(media_type, total, None, b"")
+                start, end = bounds
+                blob.seek(start)
+                return MaterialAudioRange(media_type, total, bounds, blob.read(end - start + 1))
 
     def get_parse(
         self,
