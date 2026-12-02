@@ -5,7 +5,7 @@ import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
 import { CheckCircleIcon, CircleNotchIcon, DownloadSimpleIcon, WarningCircleIcon } from '@phosphor-icons/react'
-import { type CSSProperties, type ErrorInfo, type KeyboardEvent, type RefObject, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type ErrorInfo, type KeyboardEvent, type RefObject, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 
 import {
@@ -39,6 +39,7 @@ import type { AgentConversation } from '../../modules/research-agent'
 import { ErrorState } from '../../ui/FeedbackStates'
 import { RecoveryBoundary } from '../../ui/RecoveryBoundary'
 import { openPrintPreview } from '../../ui/printDocument'
+import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { PageContent, PageShell } from '../ui/PageShell'
 import { M5ResearchDeliveryController } from './M5ResearchDeliveryController'
 import {
@@ -184,6 +185,11 @@ function selectCurrentDocument(
 }
 
 type ResearchEditor = ReturnType<typeof useEditor>
+type DocumentEditorSession = {
+  editor: ResearchEditor
+  saveBase: ResearchDocumentResponse | null
+  saveInFlight: Promise<ResearchDocumentResponse | null> | null
+}
 
 function ResearchEditorSurface({ editor, restoreFocus }: { editor: ResearchEditor; restoreFocus: RefObject<boolean> }) {
   useEffect(() => {
@@ -237,6 +243,8 @@ export function ResearchDocumentWorkbench({
   const navigate = useNavigate()
   const stage = workspaceMode ?? stageParam ?? (location.pathname.endsWith('/framework') ? 'framework' : 'match')
   const mode = stage === 'framework' ? 'framework' : 'match'
+  const account = JSON.stringify(usePrivateQueryKey(userId))
+  const routeDocumentRequest = useMemo(() => ({ account, taskId, mode, documentId: initialDocumentId } as const), [account, initialDocumentId, mode, taskId])
   const [navigation, setNavigation] = useState<ResearchTaskNavigationResponse | null>(null)
   const [document, setDocument] = useState<ResearchDocumentResponse | null>(null)
   const [proposals, setProposals] = useState<ResearchDocumentProposalResponse[]>([])
@@ -254,7 +262,12 @@ export function ResearchDocumentWorkbench({
   const [docxExportFailed, setDocxExportFailed] = useState(false)
   const [bibliographyExportFailed, setBibliographyExportFailed] = useState(false)
   const [activeSectionId, setActiveSectionId] = useState<SectionKey>(mode === 'match' ? M4_SECTIONS[0][0] : M5_SECTIONS[0][0])
-  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
+  // A ready document from an earlier location must not canonicalize the new location before its own load.
+  const [settledDocumentLoad, setSettledDocumentLoad] = useState<{
+    request: typeof routeDocumentRequest
+    status: 'ready' | 'error'
+  } | null>(null)
+  const loadState = settledDocumentLoad?.request === routeDocumentRequest ? settledDocumentLoad.status : 'loading'
   const [error, setError] = useState<string | null>(null)
   const [matchRun, setMatchRun] = useState<MatchRunResponse | null>(null)
   const [matchingActionState, setMatchingActionState] = useState<'idle' | 'loading' | 'error'>('idle')
@@ -276,8 +289,6 @@ export function ResearchDocumentWorkbench({
   const [selectedMapNodeId, setSelectedMapNodeId] = useState<string | null>(null)
   const matchingAttemptKeyRef = useRef<string | null>(null)
   const matchingInFlightRef = useRef(false)
-  const saveInFlightRef = useRef<Promise<ResearchDocumentResponse | null> | null>(null)
-  const saveBaseRef = useRef<ResearchDocumentResponse | null>(null)
   const workspaceRef = useRef<HTMLDivElement | null>(null)
   const activeResizePointer = useRef<number | null>(null)
   const mouseResizeCleanup = useRef<(() => void) | null>(null)
@@ -288,7 +299,26 @@ export function ResearchDocumentWorkbench({
 
   const sections = useMemo(() => document?.sections.length ? document.sections : sectionFallback(mode), [document?.sections, mode])
   const activeSection = sections.find((section) => section.section_id === activeSectionId) ?? sections[0]
-  const activeContent = activeSection?.content ?? ''
+  const activeSectionKey = activeSection?.section_id
+  const editorContent = activeSection?.content || '在这里写下你的研究判断。每次用户编辑都会形成可恢复的文档版本。'
+  const editorTaskId = document?.task_id ?? taskId ?? null
+  const editorDocumentId = document?.document_id ?? null
+  // Scope only the editor and its pending writes, not the Workbench or its URL.
+  const editorSession = useMemo<DocumentEditorSession>(() => ({
+    editor: null,
+    saveBase: null,
+    saveInFlight: null,
+  }), [account, editorDocumentId, editorTaskId])
+  const activeEditorSession = useRef<DocumentEditorSession | null>(editorSession)
+  const activeRouteDocumentRequest = useRef<typeof routeDocumentRequest | null>(routeDocumentRequest)
+  useLayoutEffect(() => {
+    activeEditorSession.current = editorSession
+    activeRouteDocumentRequest.current = routeDocumentRequest
+    return () => {
+      activeEditorSession.current = null
+      activeRouteDocumentRequest.current = null
+    }
+  }, [editorSession, routeDocumentRequest])
   const selectedTheoryIds = Object.entries(pendingTheoryDecisions).filter(([, value]) => value.action === 'adopt' || value.action === 'combine').map(([candidateId]) => candidateId)
   const multiTheoryRelationReady = selectedTheoryIds.length < 2 || Object.values(relationDraft).every((value) => value.trim())
   const [editedConversation, setEditedConversation] = useState<AgentConversation | null>(null)
@@ -309,20 +339,28 @@ export function ResearchDocumentWorkbench({
     analysisSnapshot: mode === 'match' ? analysisSnapshot : null,
     researchCycle,
   }), manuscriptNodeId, document?.title ?? '研究方案文稿'), [analysisSnapshot, document?.title, mapConversation, matchRun, mode, navigation, pendingTheoryDecisions, researchCycle, sections, taskId, manuscriptNodeId, streamingTurn])
-  const editor = useEditor({
+  const editorInstance = useEditor({
     extensions: [StarterKit, Markdown],
-    content: activeContent || '在这里写下你的研究判断。每次用户编辑都会形成可恢复的文档版本。',
+    content: editorContent,
     contentType: 'markdown',
     immediatelyRender: false,
     editorProps: { attributes: { 'aria-labelledby': 'research-document-heading' } },
-    onUpdate: () => setSaveState('unsaved'),
-  })
+    onBeforeCreate: ({ editor }) => { editorSession.editor = editor },
+    onUpdate: ({ editor }) => {
+      if (activeEditorSession.current === editorSession && editorSession.editor === editor) setSaveState('unsaved')
+    },
+  }, [editorSession])
+  const editor = editorSession.editor === editorInstance ? editorInstance : null
 
   useEffect(() => {
-    if (!editor || !activeSection) return
-    editor.commands.setContent(activeSection.content || '在这里写下你的研究判断。每次用户编辑都会形成可恢复的文档版本。', { contentType: 'markdown' })
+    if (!editor || !activeSectionKey) return
+    // A server snapshot is not an undoable user edit. A same-revision refetch
+    // with the same content should not replace the working draft or selection.
+    if (editor.getMarkdown() !== editorContent) {
+      editor.chain().setMeta('addToHistory', false).setContent(editorContent, { contentType: 'markdown', emitUpdate: false }).run()
+    }
     setSaveState('saved')
-  }, [activeSection, activeSectionId, document?.revision_id, editor])
+  }, [activeSectionKey, document?.revision_id, editor, editorContent])
 
   useEffect(() => {
     if (document?.formatting) setFormattingDraft(document.formatting)
@@ -349,13 +387,13 @@ export function ResearchDocumentWorkbench({
   }, [activeSection?.section_id, document?.document_id, document?.theory_plan_id, document?.version, loadState, mode, navigation?.current_theory_plan_id, onWorkspaceContextChange])
 
   useEffect(() => {
+    const { taskId, mode, documentId } = routeDocumentRequest
     if (!taskId) {
-      setLoadState('error')
+      setSettledDocumentLoad({ request: routeDocumentRequest, status: 'error' })
       setError('研究任务地址无效。')
       return
     }
     let disposed = false
-    setLoadState('loading')
     Promise.all([
       Promise.resolve().then(() => getResearchTaskNavigation({ path: { task_id: taskId } })),
       Promise.resolve().then(() => listResearchDocuments({ path: { task_id: taskId } })),
@@ -364,7 +402,7 @@ export function ResearchDocumentWorkbench({
         : Promise.resolve(null),
       Promise.resolve().then(() => getResearchCycleSnapshot(taskId)).catch(() => null),
     ]).then(async ([nav, docs, analysis, cycle]) => {
-      if (disposed) return
+      if (disposed || activeRouteDocumentRequest.current !== routeDocumentRequest) return
       if (!nav.data || !docs.data) throw new Error('研究工作区暂时无法加载。')
       setNavigation(nav.data)
       setAnalysisSnapshot(analysis)
@@ -374,27 +412,30 @@ export function ResearchDocumentWorkbench({
       }
       if (mode === 'match' && nav.data.current_match_run_id) {
         const match = await getMatchRun({ path: { match_run_id: nav.data.current_match_run_id } })
+        if (disposed || activeRouteDocumentRequest.current !== routeDocumentRequest) return
         if (match.data) setMatchRun(match.data)
         const decisions = await listTheoryDecisions({ path: { match_run_id: nav.data.current_match_run_id } })
+        if (disposed || activeRouteDocumentRequest.current !== routeDocumentRequest) return
         if (decisions.data?.decision_sets.length) {
           const restoredDecisionSet = decisions.data.decision_sets[0]
           setDecisionSet(restoredDecisionSet)
           setPendingTheoryDecisions(Object.fromEntries(restoredDecisionSet.decisions.map((decision) => [decision.candidate_id, { candidate_version: decision.candidate_version, action: decision.action }])))
         }
       }
-      const current = selectCurrentDocument(docs.data.items, nav.data, mode, initialDocumentId)
+      const current = selectCurrentDocument(docs.data.items, nav.data, mode, documentId)
       setDocument(current)
-      setLoadState('ready')
+      setSettledDocumentLoad({ request: routeDocumentRequest, status: 'ready' })
       const taskProposals = await listResearchTaskDocumentProposals({ path: { task_id: taskId } })
+      if (disposed || activeRouteDocumentRequest.current !== routeDocumentRequest) return
       if (taskProposals.data) setProposals(taskProposals.data.items)
     }).catch(() => {
-      if (!disposed) {
-        setLoadState('error')
+      if (!disposed && activeRouteDocumentRequest.current === routeDocumentRequest) {
+        setSettledDocumentLoad({ request: routeDocumentRequest, status: 'error' })
         setError('当前 Agent 运行环境未连接；不会把静态示例当作真实研究结果。')
       }
     })
     return () => { disposed = true }
-  }, [initialDocumentId, mode, taskId])
+  }, [routeDocumentRequest])
 
   const availableAgentPanelWidth = useCallback(() => {
     const workspaceWidth = workspaceRef.current?.getBoundingClientRect().width || window.innerWidth
@@ -483,13 +524,15 @@ export function ResearchDocumentWorkbench({
   }
 
   const refreshDocumentState = useCallback(async () => {
-    if (!taskId) return
+    const request = activeRouteDocumentRequest.current
+    if (!taskId || !request || request.taskId !== taskId || request.mode !== mode || request.documentId !== initialDocumentId) return
     const [navigationResult, result, analysis, cycle] = await Promise.all([
       getResearchTaskNavigation({ path: { task_id: taskId } }),
       listResearchDocuments({ path: { task_id: taskId } }),
       mode === 'match' ? getAnalysisSnapshot(taskId).catch(() => null) : Promise.resolve(null),
       getResearchCycleSnapshot(taskId).catch(() => null),
     ])
+    if (activeRouteDocumentRequest.current !== request) return
     if (navigationResult.data) setNavigation(navigationResult.data)
     if (mode === 'match' && analysis) setAnalysisSnapshot(analysis)
     if (cycle) setResearchCycle(cycle)
@@ -499,6 +542,7 @@ export function ResearchDocumentWorkbench({
         getMatchRun({ path: { match_run_id: refreshedMatchRunId } }),
         listTheoryDecisions({ path: { match_run_id: refreshedMatchRunId } }),
       ])
+      if (activeRouteDocumentRequest.current !== request) return
       if (matchResult.data) setMatchRun(matchResult.data)
       if (decisionsResult.data?.decision_sets.length) {
         const restoredDecisionSet = decisionsResult.data.decision_sets[0]
@@ -525,6 +569,7 @@ export function ResearchDocumentWorkbench({
       : (initialDocumentId ? result.data.items.find((item) => item.document_id === initialDocumentId) : undefined) ?? result.data.items[0] ?? null
     setDocument(current)
     const taskProposals = await listResearchTaskDocumentProposals({ path: { task_id: taskId } })
+    if (activeRouteDocumentRequest.current !== request) return
     if (taskProposals.data) setProposals(taskProposals.data.items)
     if (current) setHistoryRefreshGeneration(generation => generation + 1)
   }, [initialDocumentId, mode, navigation, taskId])
@@ -539,17 +584,19 @@ export function ResearchDocumentWorkbench({
   const resumeFromServer = useCallback(async () => {
     if (!taskId) return
     const latest = await readResearchTaskNavigationViaApi(taskId)
+    if (activeRouteDocumentRequest.current !== routeDocumentRequest) return
     setNavigation(latest)
     if (!embedded && latest.resume_path !== location.pathname) {
       navigate(latest.resume_path, { replace: true })
     }
-  }, [embedded, location.pathname, navigate, taskId])
+  }, [embedded, location.pathname, navigate, routeDocumentRequest, taskId])
 
   const saveSection = useCallback((): Promise<ResearchDocumentResponse | null> => {
+    if (activeEditorSession.current !== editorSession) return Promise.resolve(null)
     if (!editor || !document || !activeSection) return Promise.resolve(document)
-    if (saveInFlightRef.current) return saveInFlightRef.current
-    const base = saveBaseRef.current?.document_id === document.document_id && saveBaseRef.current.version > document.version
-      ? saveBaseRef.current : document
+    if (editorSession.saveInFlight) return editorSession.saveInFlight
+    const base = editorSession.saveBase && editorSession.saveBase.version > document.version
+      ? editorSession.saveBase : document
     const content = editor.getMarkdown()
     if (content === base.sections.find(section => section.section_id === activeSection.section_id)?.content) {
       setSaveState('saved')
@@ -573,27 +620,39 @@ export function ResearchDocumentWorkbench({
             headers: { 'Idempotency-Key': key() },
             body: { expected_version: latest.version, sections: nextSections, change_summary: '用户直接编辑正文', source: 'user_edit' },
           })
+          // A sent write may finish for its original document; it may neither
+          // read from a replacement editor nor publish into that session.
+          if (activeEditorSession.current !== editorSession) return null
           if (!result.data) throw new Error('自动保存失败，请重试。')
           latest = result.data
-          saveBaseRef.current = latest
+          editorSession.saveBase = latest
           if (editor.getMarkdown() !== pendingContent) continue
           setDocument(latest)
           setSaveState('saved')
           return latest
         }
+      } catch (error) {
+        if (activeEditorSession.current !== editorSession) return null
+        throw error
       } finally {
-        if (saveInFlightRef.current === request) saveInFlightRef.current = null
+        if (editorSession.saveInFlight === request) editorSession.saveInFlight = null
       }
     })()
-    saveInFlightRef.current = request
+    editorSession.saveInFlight = request
     return request
-  }, [activeSection, document, editor])
+  }, [activeSection, document, editor, editorSession])
 
   useEffect(() => {
-    if (saveState !== 'unsaved') return
-    const timer = window.setTimeout(() => { void saveSection().catch((reason: unknown) => { setSaveState('unsaved'); setError(reason instanceof Error ? reason.message : '自动保存失败。') }) }, 900)
+    if (saveState !== 'unsaved' || !editor) return
+    const timer = window.setTimeout(() => {
+      void saveSection().catch((reason: unknown) => {
+        if (activeEditorSession.current !== editorSession) return
+        setSaveState('unsaved')
+        setError(reason instanceof Error ? reason.message : '自动保存失败。')
+      })
+    }, 900)
     return () => window.clearTimeout(timer)
-  }, [saveSection, saveState])
+  }, [editor, editorSession, saveSection, saveState])
 
   async function startMatching() {
     const phenomenon = navigation?.phenomenon_summary
@@ -664,7 +723,7 @@ export function ResearchDocumentWorkbench({
       headers: { 'Idempotency-Key': key() },
       body: { expected_document_version: proposal.kind === 'create' ? null : document!.version },
     })
-    if (result.data) {
+    if (result.data && activeEditorSession.current === editorSession) {
       setDocument(result.data.document)
       setProposals((current) => current.map((item) => item.proposal_id === proposal.proposal_id ? result.data!.proposal : item))
       await refreshDocumentState()
@@ -685,8 +744,9 @@ export function ResearchDocumentWorkbench({
   async function confirmDocument() {
     if (!document) return
     const latestDocument = await saveSection() ?? document
+    if (activeEditorSession.current !== editorSession) return
     const result = await confirmResearchDocument({ path: { document_id: latestDocument.document_id }, headers: { 'Idempotency-Key': key() }, body: { expected_version: latestDocument.version } })
-    if (result.data) {
+    if (result.data && activeEditorSession.current === editorSession) {
       setDocument(result.data)
       await resumeFromServer()
     }
@@ -699,7 +759,7 @@ export function ResearchDocumentWorkbench({
       headers: { 'Idempotency-Key': key() },
       body: { source_version: version, expected_version: document.version, reason: `恢复到第 ${version} 版` },
     })
-    if (result.data) {
+    if (result.data && activeEditorSession.current === editorSession) {
       setDocument(result.data)
       rememberVersion(result.data)
     }
@@ -708,6 +768,7 @@ export function ResearchDocumentWorkbench({
   async function applyFormatting() {
     if (!document) return
     const latestDocument = await saveSection() ?? document
+    if (activeEditorSession.current !== editorSession) return
     if (
       latestDocument.formatting.template_id === formattingDraft.template_id
       && latestDocument.formatting.csl_style_id === formattingDraft.csl_style_id
@@ -726,7 +787,7 @@ export function ResearchDocumentWorkbench({
         formatting: formattingDraft,
       },
     })
-    if (result.data) {
+    if (result.data && activeEditorSession.current === editorSession) {
       setDocument(result.data)
       rememberVersion(result.data)
     }
@@ -758,7 +819,7 @@ export function ResearchDocumentWorkbench({
     if (!document) return null
     // 导出跟随本次编辑保存后的版本，不能在自动保存期间退回旧正文。
     const latestDocument = saveState === 'saved' ? document : await saveSection()
-    if (!latestDocument) return null
+    if (!latestDocument || activeEditorSession.current !== editorSession) return null
     const result = await exportResearchDocument({ path: { document_id: latestDocument.document_id }, query: { version: latestDocument.version } })
     return result.data ?? null
   }
@@ -959,9 +1020,10 @@ export function ResearchDocumentWorkbench({
 
       <div className="research-document-node__body" onMouseUp={(event) => capturePassage(event.currentTarget)} onKeyUp={(event) => capturePassage(event.currentTarget)}>
         <nav className="research-manuscript-sections" aria-label="文稿章节">
-          <button className="qx-tool-control" type="button" aria-pressed={wholeDocument} onClick={async () => { if (saveState !== 'saved') { try { await saveSection() } catch { setError('请先保存当前修改。'); return } } setWholeDocument(true) }}>全文</button>
+          <button className="qx-tool-control" type="button" aria-pressed={wholeDocument} onClick={async () => { if (saveState !== 'saved') { try { await saveSection() } catch { setError('请先保存当前修改。'); return } } if (activeEditorSession.current === editorSession) setWholeDocument(true) }}>全文</button>
           {sections.map(section => <button className="qx-tool-control" type="button" key={section.section_id} aria-label={`研究章节：${section.title}`} aria-pressed={!wholeDocument && activeSectionId === section.section_id} onClick={async () => {
             if (saveState !== 'saved') { try { await saveSection() } catch { setError('请先保存当前修改。'); return } }
+            if (activeEditorSession.current !== editorSession) return
             setActiveSectionId(section.section_id); setSelectedPassage(null); setWholeDocument(false)
           }}>{section.title}</button>)}
         </nav>
