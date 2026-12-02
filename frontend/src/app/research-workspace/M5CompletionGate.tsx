@@ -43,6 +43,13 @@ export function M5CompletionGate({ gate, saveState, busy = false, error, version
       ? copy.saving
       : copy.unsaved
   const failureMessage = localError ? localError.detail ?? copy.failed : null
+  const feedback = saveMessage ?? failureMessage ?? error ?? null
+  const awaitingGate = isBusy || (!completed && locallyCompleted) || (completed && version == null)
+  const canAnnounceExport = completed && gate.ready && saveState === 'saved' && !awaitingGate && feedback === null
+  const completionStatus = awaitingGate
+    ? copy.checking
+    : completed ? canAnnounceExport ? copy.done : copy.confirmedBlocked : ''
+  const completedLabel = canAnnounceExport ? copy.completed : completed ? copy.versionConfirmed : copy.waitingForChecks
 
   useEffect(() => {
     setLocallyCompleted(completed)
@@ -96,11 +103,11 @@ export function M5CompletionGate({ gate, saveState, busy = false, error, version
       <div className="m5-panel-actions">
         <button type="button" className="m5-primary-button" disabled={!canConfirm} onClick={() => void confirm()}>
           {isBusy && <CircleNotchIcon className="m5-spin" aria-hidden="true" />}
-          {isCompleted ? copy.completed : copy.confirm}
+          {isCompleted ? completedLabel : copy.confirm}
         </button>
       </div>
       <p className="m5-live-message" role="status" aria-live="polite">
-        {isCompleted ? copy.done : saveMessage ?? failureMessage ?? error ?? ''}
+        {feedback ?? completionStatus}
       </p>
     </section>
   )
