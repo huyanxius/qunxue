@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { AppLocaleContext, type AppLocale } from '../../i18n/appLocale'
 import { M5CompletionGate } from './M5CompletionGate'
 import { M5ExportPanel } from './M5ExportPanel'
 import { M5GenerationState } from './M5GenerationState'
@@ -202,6 +203,51 @@ describe('M5 research delivery controls', () => {
     await waitFor(() => expect(screen.getByText('Markdown 成果包已下载。')).toBeVisible())
     fireEvent.click(screen.getByRole('button', { name: '下载 JSON' }))
     expect(await screen.findByText('导出服务暂时不可用')).toBeVisible()
+  })
+
+  it('renders the package state in the active interface language even if language switches during export', async () => {
+    const held = deferred<void>()
+    const onExport = vi.fn(() => held.promise)
+    const view = (locale: AppLocale, saveState: 'saved' | 'unsaved' = 'saved') => (
+      <AppLocaleContext.Provider value={{ locale, setLocale: () => {}, text: (zh, en) => locale === 'en-US' ? en : zh }}>
+        <M5ExportPanel confirmed gateReady saveState={saveState} onExport={onExport} />
+      </AppLocaleContext.Provider>
+    )
+    const { rerender } = render(view('en-US', 'unsaved'))
+    expect(screen.getByRole('region', { name: 'Export and delivery' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Download Markdown' })).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent('Complete the research and pass the required checks')
+    expect(onExport).not.toHaveBeenCalled()
+
+    rerender(view('en-US'))
+    expect(screen.getByRole('status')).toHaveTextContent('The export package is ready.')
+    fireEvent.click(screen.getByRole('button', { name: 'Download Markdown' }))
+    expect(onExport).toHaveBeenCalledWith('markdown')
+    expect(screen.getByRole('button', { name: 'Download JSON' })).toBeDisabled()
+
+    rerender(view('zh-CN'))
+    expect(screen.getByRole('button', { name: '下载 JSON' })).toBeDisabled()
+    held.resolve(undefined)
+    expect(await screen.findByText('Markdown 成果包已下载。')).toBeVisible()
+    rerender(view('en-US'))
+    expect(screen.getByRole('status')).toHaveTextContent('Markdown package downloaded.')
+    expect(onExport).toHaveBeenCalledTimes(1)
+  })
+
+  it('localizes the UI fallback but does not change a supplied export error', async () => {
+    const onExport = vi.fn()
+      .mockRejectedValueOnce(null)
+      .mockRejectedValueOnce(new Error('服务端资源不可用'))
+    render(
+      <AppLocaleContext.Provider value={{ locale: 'en-US', setLocale: () => {}, text: (_, en) => en }}>
+        <M5ExportPanel confirmed gateReady saveState="saved" onExport={onExport} />
+      </AppLocaleContext.Provider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Download JSON' }))
+    expect(await screen.findByText('Could not export the research package. Try again.')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Download JSON' }))
+    expect(await screen.findByText('服务端资源不可用')).toBeVisible()
+    expect(onExport.mock.calls).toEqual([['json'], ['json']])
   })
 
   it('projects persisted proposal and model provenance through the independent M5 panel', () => {
