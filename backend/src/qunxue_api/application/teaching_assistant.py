@@ -8,6 +8,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from qunxue_api.modules.shared_knowledge import SharedKnowledgeUnavailable
 from qunxue_api.modules.teaching_assistant import (
+    TeachingActivityVersionConflict,
     TeachingError,
     can_read,
     next_stage,
@@ -57,7 +58,12 @@ class TeachingAssistantApplication:
                 version=old + 1,
                 updated_at=now(),
             )
-            self.repository.save(activity, old)
+            try:
+                self.repository.save(activity, old)
+            except TeachingActivityVersionConflict:
+                # A real update can beat this opportunistic timeout write.
+                # Recheck access and show the stored version, without a second write.
+                activity, kb = self.read_raw(user_id, activity_id)
         return projection(activity, user_id, kb.owner_user_id)
 
     def list(self, user_id, course_id):

@@ -7,7 +7,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from qunxue_api.adapters.sqlite.base import Base
-from qunxue_api.modules.teaching_assistant import TeachingError
+from qunxue_api.modules.teaching_assistant import TeachingActivityVersionConflict, TeachingError
 
 
 class TeachingActivityRow(Base):
@@ -66,7 +66,7 @@ class SqliteTeachingRepository:
         ).rowcount
         if count != 1:
             self.session.rollback()
-            raise TeachingError("记录已更新，请刷新后重试。", 409)
+            raise TeachingActivityVersionConflict()
         self.session.commit()
         self.session.expire_all()
 
