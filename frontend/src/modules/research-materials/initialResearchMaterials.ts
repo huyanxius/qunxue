@@ -1,4 +1,5 @@
 import { uploadResearchMaterial } from './researchMaterialsApi'
+import type { ResearchMaterial } from './researchMaterialsModel'
 
 /**
  * Entry pages hand the first batch to the existing task-scoped material system.
@@ -7,8 +8,10 @@ import { uploadResearchMaterial } from './researchMaterialsApi'
 export async function uploadInitialResearchMaterials(
   taskId: string,
   files: readonly File[],
-): Promise<void> {
-  for (const file of files) await uploadResearchMaterial(taskId, file, 'other')
+): Promise<ResearchMaterial[]> {
+  const acknowledged: ResearchMaterial[] = []
+  for (const file of files) acknowledged.push(await uploadResearchMaterial(taskId, file, 'other'))
+  return acknowledged
 }
 
 export type InitialResearchMaterialSelection = Readonly<{

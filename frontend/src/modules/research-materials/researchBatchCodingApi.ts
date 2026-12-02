@@ -2,6 +2,14 @@ import { getResearchBatchCoding as getResearchBatchCodingRequest, retryResearchB
 import { apiClient } from '../../api/client'
 import type { ResearchBatchCodingRun } from './researchBatchCodingModel'
 
+const startFailureMessage = '批量编码启动失败。'
+
+class BatchCodingMaterialUnavailableError extends Error {}
+
+export function isBatchCodingMaterialUnavailable(error: unknown): boolean {
+  return error instanceof BatchCodingMaterialUnavailableError
+}
+
 function normalize(value: any): ResearchBatchCodingRun {
   return {
     runId: value.run_id, taskId: value.task_id, materialId: value.material_id,
@@ -19,7 +27,12 @@ function key(prefix: string) {
 
 export async function startResearchBatchCoding(taskId: string, materialId: string): Promise<ResearchBatchCodingRun> {
   const result = await startResearchBatchCodingRequest({ client: apiClient, path: { task_id: taskId }, query: { material_id: materialId }, headers: { 'Idempotency-Key': key('batch') } })
-  if (!result.data) throw new Error('批量编码启动失败。')
+  if (!result.data) {
+    if (result.response?.status === 404 && result.error?.error?.code === 'research_material_not_found') {
+      throw new BatchCodingMaterialUnavailableError(startFailureMessage)
+    }
+    throw new Error(startFailureMessage)
+  }
   return normalize(result.data)
 }
 

@@ -1,6 +1,6 @@
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
 
 from qunxue_api.api.contracts.common import ErrorCode, ErrorDetail, ErrorResponse
@@ -10,6 +10,7 @@ from qunxue_api.api.dependencies import (
     OwnedResearchTaskDependency,
     ResearchBatchCodingApplicationDependency,
 )
+from qunxue_api.api.request_id import request_id_for
 from qunxue_api.api.routes.stubs import IdempotencyKey
 
 router = APIRouter(
@@ -17,11 +18,11 @@ router = APIRouter(
 )
 
 
-def _error(code: ErrorCode, message: str, status_code: int) -> JSONResponse:
+def _error(request: Request, code: ErrorCode, message: str, status_code: int) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
         content=ErrorResponse(
-            error=ErrorDetail(code=code, message=message, trace_id=str(uuid4()))
+            error=ErrorDetail(code=code, message=message, trace_id=request_id_for(request))
         ).model_dump(mode="json"),
     )
 
@@ -38,6 +39,7 @@ def _error(code: ErrorCode, message: str, status_code: int) -> JSONResponse:
     },
 )
 def start_batch_coding(
+    request: Request,
     task_id: UUID,
     material_id: UUID,
     _task: OwnedResearchTaskDependency,
@@ -53,9 +55,11 @@ def start_batch_coding(
             idempotency_key=idempotency_key,
         )
     except LookupError:
-        return _error(ErrorCode.RESEARCH_MATERIAL_NOT_FOUND, "材料不存在或尚未完成解析。", 404)
+        return _error(
+            request, ErrorCode.RESEARCH_MATERIAL_NOT_FOUND, "材料不存在或尚未完成解析。", 404
+        )
     except ValueError as error:
-        return _error(ErrorCode.VALIDATION_ERROR, str(error), 422)
+        return _error(request, ErrorCode.VALIDATION_ERROR, str(error), 422)
     return BatchCodingRunResponse.from_domain(value)
 
 
@@ -70,6 +74,7 @@ def start_batch_coding(
     },
 )
 def get_batch_coding(
+    request: Request,
     task_id: UUID,
     run_id: UUID,
     _task: OwnedResearchTaskDependency,
@@ -79,7 +84,7 @@ def get_batch_coding(
     try:
         value = application.get(user_id=current.user.user_id, task_id=task_id, run_id=run_id)
     except LookupError:
-        return _error(ErrorCode.NOT_FOUND, "批量编码批次不存在。", 404)
+        return _error(request, ErrorCode.NOT_FOUND, "批量编码批次不存在。", 404)
     return BatchCodingRunResponse.from_domain(value)
 
 
@@ -94,6 +99,7 @@ def get_batch_coding(
     },
 )
 def retry_batch_coding(
+    request: Request,
     task_id: UUID,
     run_id: UUID,
     _task: OwnedResearchTaskDependency,
@@ -104,7 +110,7 @@ def retry_batch_coding(
     try:
         value = application.retry(user_id=current.user.user_id, task_id=task_id, run_id=run_id)
     except LookupError:
-        return _error(ErrorCode.NOT_FOUND, "批量编码批次不存在。", 404)
+        return _error(request, ErrorCode.NOT_FOUND, "批量编码批次不存在。", 404)
     except ValueError as error:
-        return _error(ErrorCode.VALIDATION_ERROR, str(error), 422)
+        return _error(request, ErrorCode.VALIDATION_ERROR, str(error), 422)
     return BatchCodingRunResponse.from_domain(value)

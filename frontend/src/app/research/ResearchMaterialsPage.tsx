@@ -15,6 +15,7 @@ import {
   RESEARCH_MATERIAL_ACCEPT,
   uploadInitialResearchMaterials,
   startResearchBatchCoding,
+  isBatchCodingMaterialUnavailable,
   type ResearchMaterial,
 } from '../../modules/research-materials'
 import { createMaterialFirstResearchProject } from '../../modules/socio-match-workspace'
@@ -45,6 +46,25 @@ function MaterialTypeIcon({ material }: { material: ResearchMaterial }) {
 }
 
 
+async function startBatchAfterUpload(
+  taskId: string,
+  material: ResearchMaterial,
+  acknowledged: readonly ResearchMaterial[],
+) {
+  try {
+    return await startResearchBatchCoding(taskId, material.materialId)
+  } catch (cause) {
+    const wasSavedWithoutParse = material.taskId === taskId && !!material.materialId
+      && material.parseVersion === null && acknowledged.some(upload =>
+        upload.taskId === taskId && upload.materialId === material.materialId && upload.parseVersion === null)
+    if (!wasSavedWithoutParse || !isBatchCodingMaterialUnavailable(cause)) throw cause
+    const media = material.mediaType.startsWith('audio/') || material.mediaType.startsWith('video/')
+    throw new Error(media
+      ? '文件已保存，本次批量编码未启动。请在研究材料中查看文件，先生成或导入文字稿。'
+      : '文件已保存，本次批量编码未启动。请在研究材料中查看处理状态。')
+  }
+}
+
 /**
  * 材料始终属于一个 ResearchTask；页面只负责让用户找到该研究的材料面板。
  * 不在这里复制上传、解析或分析逻辑，避免出现第二套材料系统。
@@ -52,6 +72,7 @@ function MaterialTypeIcon({ material }: { material: ResearchMaterial }) {
 export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: string | null }) {
   const navigate = useNavigate()
   const emptyUploadInputRef = useRef<HTMLInputElement>(null)
+  const firstBatchFileChosen = useRef(false)
   const uploadInputRef = useRef<HTMLInputElement>(null)
   const uploadPopoverRef = useRef<HTMLDivElement>(null)
   const projectHeadingRef = useRef<HTMLHeadingElement>(null)
@@ -150,8 +171,13 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
   }, [selectedTaskId])
 
   useEffect(() => {
-    if (batchCodingEntry && !loading && research.length === 0) emptyUploadInputRef.current?.click()
-    if (batchCodingEntry && !loading && research.length > 0 && !selectedTaskId) setUploadOpen(true)
+    if (!batchCodingEntry) {
+      firstBatchFileChosen.current = false
+      return
+    }
+    if (loading || firstBatchFileChosen.current) return
+    if (research.length === 0) emptyUploadInputRef.current?.click()
+    if (research.length > 0 && !selectedTaskId) setUploadOpen(true)
   }, [batchCodingEntry, loading, research.length, selectedTaskId])
 
   useEffect(() => {
@@ -244,18 +270,20 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
       setEmptyUploadError(`${unsupported.name} 不是可导入的研究材料。`)
       return
     }
+    // Creating the first project must not reopen a picker over this action's result.
+    if (batchCodingEntry) firstBatchFileChosen.current = true
     setEmptyUploading(true)
     setEmptyUploadError(null)
     try {
       const requestKey = `material-entry:${globalThis.crypto?.randomUUID?.() ?? Date.now()}`
       const { taskId } = await createMaterialFirstResearchProject(requestKey, files[0].name)
-      await uploadInitialResearchMaterials(taskId, files)
+      const acknowledged = await uploadInitialResearchMaterials(taskId, files)
       setResearch(await listMyResearchViaApi())
       setUploadTaskId(taskId)
       const imported = await listResearchLibraryMaterials(taskId)
       const material = imported.items[0]
       if (batchCodingEntry && material) {
-        const run = await startResearchBatchCoding(taskId, material.materialId)
+        const run = await startBatchAfterUpload(taskId, material, acknowledged)
         navigate(`/research/materials?task_id=${encodeURIComponent(taskId)}&material_id=${encodeURIComponent(material.materialId)}&batch_run_id=${encodeURIComponent(run.runId)}`, { replace: true })
       } else {
         navigate(`/research/materials?task_id=${encodeURIComponent(taskId)}`, { replace: true })
@@ -274,7 +302,7 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
     setUploadError(null)
     try {
       const material = await addResearchLibraryMaterial(targetTaskId, file)
-      const run = await startResearchBatchCoding(targetTaskId, material.materialId)
+      const run = await startBatchAfterUpload(targetTaskId, material, [material])
       navigate(`/research/materials?task_id=${encodeURIComponent(targetTaskId)}&material_id=${encodeURIComponent(material.materialId)}&batch_run_id=${encodeURIComponent(run.runId)}`, { replace: true })
     } catch (cause: unknown) {
       setUploadError(cause instanceof Error ? cause.message : '批量编码启动失败，请重试。')
