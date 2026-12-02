@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Export offline CycloneDX 1.6 from pinned wheel, JavaScript and vendor evidence."""
+from argparse import ArgumentParser
+import base64
+import hashlib
+import json
+from pathlib import Path
+import re
+import tarfile
+from urllib.parse import quote
+
+from packaging import __version__ as packaging_version
+from packaging.licenses import InvalidLicenseExpression, canonicalize_license_expression
+from packaging.utils import canonicalize_name
+
+SHA256 = re.compile(r'[0-9a-f]{64}')
+GIT_SHA = re.compile(r'[0-9a-f]{40}')
+REPORT_LIMIT = 8 * 1024 ** 2
+NOTICE_LIMIT = 2 * 1024 ** 2
+ROOT_NOTICE = re.compile(r'package/(?i:(?:notice(?:s)?|third[_. -]?party[_. -]?notices?)(?:[_. -][A-Za-z0-9_. -]+)?)')
+SCHEMA = 'http://cyclonedx.org/schema/bom-1.6.schema.json'
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def canonical(value):
+    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(',', ':')).encode()
+
+
+def unique_object(pairs):
+    value = {}
+    for key, item in pairs:
+        require(key not in value, 'Duplicate JSON key in pinned evidence: ' + key)
+        value[key] = item
+    return value
+
+
+def inspect_json(path, pin, label):
+    require(SHA256.fullmatch(pin), 'Expected a trusted SHA-256 for ' + label)
+    with Path(path).open('rb') as stream:
+        data = stream.read(REPORT_LIMIT + 1)
+    require(len(data) <= REPORT_LIMIT and sha(data) == pin, label + ' SHA-256 mismatch or oversized evidence')
+    return json.loads(data, object_pairs_hook=unique_object)
+
+
+def verified_manifest(archive, pin):
+    require(isinstance(pin, str) and SHA256.fullmatch(pin), 'Invalid archive SHA-256 in receipt')
+    require(not archive.is_symlink() and archive.is_file() and archive.stat().st_size <= 1024 ** 3, 'Expected bounded local release archive')
+    with archive.open('rb') as stream:
+        require(hashlib.file_digest(stream, 'sha256').hexdigest() == pin, 'Actual compressed release SHA-256 mismatch')
+        stream.seek(0)
+        with tarfile.open(fileobj=stream, mode='r|gz') as tar:
+            for member in tar:
+                if member.name != 'release.json':
+                    continue
+                require(member.isfile() and not member.issparse() and 0 <= member.size <= REPORT_LIMIT,
+                        'Expected bounded regular release.json')
+                data = tar.extractfile(member).read()
+                return json.loads(data, object_pairs_hook=unique_object), sha(data)
+    raise ValueError('No release.json in local archive')
+
+
+def properties(values):
+    return [{'name': 'qunxue:' + key, 'value': str(value)} for key, value in sorted(values.items())
+            if value is not None]
+
+
+def digest_entry(value):
+    require(isinstance(value, str) and SHA256.fullmatch(value), 'Malformed component digest')
+    return {'alg': 'SHA-256', 'content': value}
+
+
+def component(ecosystem, row, vendor=None):
+    name, version = row['name'], row['version']
+    require(isinstance(name, str) and isinstance(version, str) and version, 'Malformed package identity')
+    if ecosystem == 'pypi':
+        require(name == canonicalize_name(name, validate=True), 'Expected canonical wheel identity')
+        group, short = None, name
+        declared = row['license_expression']
+        backing = {
+            'basis': 'verified release wheel bytes',
+            'wheel': row['wheel'],
+            'wheel_metadata_sha256': row['metadata_sha256'],
+            'license:legacy_raw': row['legacy_license'],
+            'license:classifiers': canonical(row['license_classifiers']).decode(),
+            'license:files': canonical(row['license_files']).decode(),
+            'license:missing_files': canonical(row['missing_declared_license_files']).decode(),
+        }
+    else:
+        require(re.fullmatch(r'(?:@[A-Za-z0-9_.~-]+/)?[A-Za-z0-9_.~-]+', name), 'Malformed npm package identity')
+        group, _, short = name.rpartition('/')
+        declared = row['license_identifier']
+        backing = {
+            'basis': 'emitted JavaScript lineage; hash is the verified locked npm source archive, not a chunk',
+            'vendor:root_notices': canonical(vendor['notices']).decode(),
+            'lock_paths': canonical(row['matching_lock_paths']).decode(),
+            'license:vite_text_sha256': sha(row['vite_license_text'].encode()) if row['vite_license_text'] else None,
+        }
+    purl = f'pkg:{ecosystem}/' + (quote(group, safe='') + '/' if group else '') + quote(short, safe='') + '@' + quote(version, safe='')
+    out = {'type': 'library', 'bom-ref': purl, 'name': short, 'version': version, 'purl': purl}
+    if group:
+        out['group'] = group
+    if ecosystem == 'pypi':
+        out['hashes'] = [digest_entry(row['wheel_sha256'])]
+    else:
+        out['hashes'] = [{'alg': 'SHA-512', 'content': vendor['archive_sha512']}]
+    if declared is not None:
+        backing['license:declared_raw'] = declared
+        try:
+            expression = canonicalize_license_expression(declared)
+        except InvalidLicenseExpression:
+            backing['license:structured_status'] = 'raw declaration only; not a validated SPDX expression'
+        else:
+            out['licenses'] = [{'expression': expression, 'acknowledgement': 'declared'}]
+    out['properties'] = properties(backing)
+    return out
+
+
+def verify_vendor(frontend, vendor, locked):
+    for key in ('manifest_sha256', 'frontend_revision', 'frontend_source_sha256', 'frontend_lock_sha256'):
+        require(vendor[key] == frontend[key], 'Vendor evidence differs from the verified JS context: ' + key)
+    javascript = {(row['name'], row['version']): row for row in frontend['packages']}
+    originals = {(row['name'], row['version']): row for row in vendor['packages']}
+    require(javascript and set(javascript) == set(originals) and len(javascript) == len(frontend['packages'])
+            and len(originals) == len(vendor['packages']), 'Vendor package coverage differs from emitted JavaScript')
+    exact = {}
+    for identity, row in originals.items():
+        origins = row['matching_lock_paths']
+        require(origins and origins == javascript[identity]['matching_lock_paths']
+                and len(origins) == len(set(origins)), 'Vendor evidence lock locations differ')
+        pin = row['npm_integrity']
+        require(pin.startswith('sha512-') and {locked[path]['integrity'] for path in origins} == {pin},
+                'Vendor evidence archive integrity differs from the npm lock')
+        expected = base64.b64decode(pin.removeprefix('sha512-'), validate=True)
+        require(len(expected) == 64 and 'sha512-' + base64.b64encode(expected).decode() == pin,
+                'Malformed npm lock integrity')
+        notices = {}
+        for notice in row['notices']:
+            require(set(notice) == {'path', 'content_base64', 'size', 'sha256'},
+                    'Unexpected root vendor notice fields')
+            path = notice['path']
+            require(ROOT_NOTICE.fullmatch(path) and path not in notices, 'Invalid or duplicate root vendor notice')
+            content = base64.b64decode(notice['content_base64'], validate=True)
+            require(0 <= len(content) <= NOTICE_LIMIT and type(notice['size']) is int and len(content) == notice['size']
+                    and sha(content) == notice['sha256']
+                    and base64.b64encode(content).decode() == notice['content_base64'],
+                    'Vendor notice content does not match its pinned size or SHA-256')
+            notices[path] = notice
+        exact[identity] = {'archive_sha512': expected.hex(), 'notices': [notices[key] for key in sorted(notices)]}
+    return exact
+
+
+def bind_reports(archive, receipt, backend, frontend, vendor, npm_lock_path):
+    manifest, recorded_manifest_sha = verified_manifest(archive, receipt['artifact_sha256'])
+    files = manifest['files']
+    revision = receipt['revision']
+    require(GIT_SHA.fullmatch(revision) and manifest['app'] == 'qunxue' and revision == manifest['revision'],
+            'Release identity mismatch')
+    require(recorded_manifest_sha == receipt['manifest_sha256'] == frontend['manifest_sha256'],
+            'Embedded release manifest mismatch')
+    require(receipt['artifact_format'] == manifest['version'] and receipt['resolved_entries'] == len(files)
+            and sha(canonical(files)) == receipt['resolved_payload_sha256'], 'Materialized payload proof differs')
+    payload = manifest.get('payload', files)
+    baselines = receipt['baseline_archives']
+    require(receipt['archive_payload_entries'] == len(payload)
+            and receipt['reused_entries'] == len(files) - len(payload), 'Materialized payload counts differ')
+    require((manifest['version'] == 1 and not baselines) or
+            (manifest['version'] == 2 and baselines and baselines[-1]['revision'] == manifest['base_revision']),
+            'Materialization receipt does not describe the archive baseline')
+    scopes = ((backend, 'backend-python-wheels'), (frontend, 'vite-js-chunk-license-evidence'),
+              (vendor, 'vite-js-conventional-package-root-vendor-notices'))
+    for report, scope in scopes:
+        require(report['schema_version'] == 1 and report['scope'] == scope, 'Unexpected evidence scope')
+        require(report['artifact_sha256'] == receipt['artifact_sha256'] and report['revision'] == revision,
+                'Evidence is for a different release archive or revision')
+        require(report['baseline_artifacts'] == receipt['baseline_archives'], 'Evidence has a different baseline resolution')
+    actual_wheels = {row['wheel']: row['wheel_sha256'] for row in backend['wheels']}
+    expected_wheels = {name: value for name, value in files.items() if name.startswith('wheelhouse/')}
+    require(actual_wheels and actual_wheels == expected_wheels and len(actual_wheels) == len(backend['wheels']),
+            'Wheel inventory differs from the verified release')
+    require(files['requirements.lock'] == backend['offline_lock_sha256']
+            and manifest['dependency_lock_sha256'] == backend['source_lock_sha256']
+            and manifest['platform'] == backend['platform'] and manifest['python'] == backend['python'],
+            'Backend lock or target mismatch')
+    manifest_frontend = {name.removeprefix('frontend/'): value for name, value in files.items()
+                         if name.startswith('frontend/')}
+    require(manifest_frontend and frontend['frontend_files'] == manifest_frontend
+            and frontend['frontend_source_sha256'] == manifest['frontend_source_sha256']
+            and frontend['frontend_revision'] == manifest.get('frontend_revision', revision),
+            'Frontend bytes, source fingerprint, or retained build revision differs')
+    lock = inspect_json(npm_lock_path, frontend['frontend_lock_sha256'], 'Frozen frontend lock')
+    tools = frontend['build_tools']
+    require(set(tools) == {'node', 'vite', 'rolldown'} and re.fullmatch(r'v22\.\d+\.\d+', tools['node'])
+            and all(lock['packages']['node_modules/' + name]['version'] == tools[name]
+                    for name in ('vite', 'rolldown')), 'Frontend compiler versions do not match the frozen lock')
+    require(frontend['packages'], 'Empty emitted npm package evidence')
+    for row in frontend['packages']:
+        for location in row['matching_lock_paths']:
+            entry = lock['packages'][location]
+            require((entry.get('name') or location.split('node_modules/')[-1], entry['version'], entry.get('license'))
+                    == (row['name'], row['version'], row['license_identifier']), 'Emitted npm package identity differs from the lock')
+        require(row['matching_lock_paths'], 'No exact lock match for emitted npm package')
+    return verify_vendor(frontend, vendor, lock['packages'])
+
+
+def build_bom(archive, receipt_path, receipt_pin, backend_path, backend_pin,
+              frontend_path, frontend_pin, vendor_path, vendor_pin, npm_lock):
+    receipt = inspect_json(receipt_path, receipt_pin, 'Release materialization receipt')
+    backend = inspect_json(backend_path, backend_pin, 'Backend wheel evidence')
+    frontend = inspect_json(frontend_path, frontend_pin, 'Frontend JS evidence')
+    vendor = inspect_json(vendor_path, vendor_pin, 'Frontend vendor evidence')
+    originals = bind_reports(archive, receipt, backend, frontend, vendor, npm_lock)
+    component_rows = sorted(
+        [component('pypi', row) for row in backend['wheels']]
+        + [component('npm', row, originals[(row['name'], row['version'])]) for row in frontend['packages']],
+        key=lambda row: row['bom-ref'],
+    )
+    require(len({row['bom-ref'] for row in component_rows}) == len(component_rows), 'Duplicate package identity')
+    root = 'qunxue-release-sha256:' + receipt['artifact_sha256']
+    return {
+        '$schema': SCHEMA, 'bomFormat': 'CycloneDX', 'specVersion': '1.6', 'version': 1,
+        'metadata': {
+            'component': {'type': 'application', 'name': 'Qunxue release archive', 'bom-ref': root,
+                          'version': receipt['revision'], 'hashes': [digest_entry(receipt['artifact_sha256'])]},
+            'properties': properties({
+                'materialization_receipt_sha256': receipt_pin, 'backend_evidence_sha256': backend_pin,
+                'frontend_evidence_sha256': frontend_pin, 'vendor_evidence_sha256': vendor_pin,
+                'release_manifest_sha256': receipt['manifest_sha256'],
+                'resolved_file_map_sha256': receipt['resolved_payload_sha256'],
+                'baseline_archives': canonical(receipt['baseline_archives']).decode(),
+                'backend_source_lock_sha256': backend['source_lock_sha256'],
+                'backend_offline_lock_sha256': backend['offline_lock_sha256'],
+                'backend_target': backend['python'] + '/' + backend['platform'],
+                'frontend_checkout_revision': frontend['checkout_revision'],
+                'frontend_build_revision': frontend['frontend_revision'],
+                'frontend_source_sha256': frontend['frontend_source_sha256'],
+                'frontend_lock_sha256': frontend['frontend_lock_sha256'],
+                'frontend_compilers': canonical(frontend['build_tools']).decode(),
+                'license_parser_packaging': packaging_version,
+                'scope:included': 'verified wheels; packages matched to emitted JavaScript; their conventional root notices',
+                'scope:excluded': 'CSS-only dependencies; copied assets; embedded code and nested notices; '
+                                  'other vendored code; external/system libraries; full dependency graph; licensing conclusions',
+            }),
+        },
+        'components': component_rows,
+        'compositions': [{'aggregate': 'incomplete', 'assemblies': [root]}],
+    }
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument('--archive', type=Path, required=True)
+    for key in ('receipt', 'backend', 'frontend', 'vendor'):
+        parser.add_argument('--' + key, nargs=2, required=True, metavar=('JSON', 'SHA256'))
+    parser.add_argument('--npm-lock', type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        bom = build_bom(args.archive, *args.receipt, *args.backend, *args.frontend, *args.vendor, args.npm_lock)
+    except (ValueError, KeyError, TypeError, OSError, EOFError, tarfile.TarError) as error:
+        parser.exit(1, 'Release BOM export: ' + str(error) + '\n')
+    print(json.dumps(bom, indent=2, sort_keys=True))
+
+
+if __name__ == '__main__':
+    main()
