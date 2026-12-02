@@ -105,6 +105,7 @@ import { conversationHistoryCopy } from './conversationHistoryCopy'
 import { agentComposerCopy } from './agentComposerCopy'
 import { getAgentAttachmentCopy } from './agentAttachmentCopy'
 import { agentOperationCopy } from './agentOperationCopy'
+import { agentEvidenceCopy } from './agentEvidenceCopy'
 import { ProjectConversationList } from './ProjectConversationList'
 import { deleteResearchProject, listResearchProjects, type ResearchProject } from '../../modules/research-projects'
 import { createMaterialFirstResearchProject } from '../../modules/socio-match-workspace'
@@ -2389,22 +2390,22 @@ export function ResearchAgentConversationPage({
 
   const basisContent = selectedActivity ? (
     <div className="new-research__basis">
-      <span>{text('当前活动', 'Current activity')} · {selectedActivity.status === 'running' ? text('进行中', 'In progress') : selectedActivity.status === 'failed' ? text('失败', 'Failed') : text('已完成', 'Completed')}</span>
+      <span>{text(...agentEvidenceCopy.currentActivity)} · {selectedActivity.status === 'running' ? text(...agentEvidenceCopy.activityRunning) : selectedActivity.status === 'failed' ? text(...agentEvidenceCopy.activityFailed) : text(...agentEvidenceCopy.activityCompleted)}</span>
       <strong>{localizedToolLabel(selectedActivity.tool, locale, selectedActivity.label)}</strong>
       {selectedActivity.input ? <p>{formatToolPayload(selectedActivity.input)}</p> : null}
-      {selectedActivity.detail ? <ToolDetailDisclosure detail={localizedToolDetail(selectedActivity.detail, locale)} /> : <p>{text('本步骤没有返回额外说明。', 'This step returned no additional details.')}</p>}
+      {selectedActivity.detail ? <ToolDetailDisclosure detail={localizedToolDetail(selectedActivity.detail, locale)} /> : <p>{text(...agentEvidenceCopy.noActivityDetail)}</p>}
       {resultItemsFromOutput(selectedActivity.output).map((item) => <p key={item.id}><b>{item.title}</b>{item.excerpt ? ` · ${item.excerpt}` : ''}</p>)}
     </div>
   ) : selectedCitation ? (
     <div className="new-research__basis">
-      <span>{text('当前证据', 'Current evidence')} · {citationKindLabel(selectedCitation.kind, locale)}</span>
+      <span>{text(...agentEvidenceCopy.currentEvidence)} · {citationKindLabel(selectedCitation.kind, locale)}</span>
       <strong>{selectedCitation.label}</strong>
       <p>{selectedCitation.deleted
-        ? text('这份研究材料已删除，原文不再可访问。', 'This research material was deleted and its source text is no longer available.')
-        : selectedCitation.excerpt || text('本轮 Agent 没有返回可展开的证据摘录。', 'The Agent returned no expandable evidence excerpt for this turn.')}</p>
+        ? text(...agentEvidenceCopy.materialDeleted)
+        : selectedCitation.excerpt || text(...agentEvidenceCopy.excerptUnavailable)}</p>
       {selectedCitation.source_kind === 'shared_material' && selectedCitation.knowledge_base_id && selectedCitation.material_id ? <Link
         className="qx-button"
-        to={`/courses?view=student&kb_id=${encodeURIComponent(selectedCitation.knowledge_base_id)}&document_id=${encodeURIComponent(selectedCitation.material_id)}&segment_id=${encodeURIComponent(selectedCitation.segment_id ?? '')}`}>打开课程原文</Link> : null}
+        to={`/courses?view=student&kb_id=${encodeURIComponent(selectedCitation.knowledge_base_id)}&document_id=${encodeURIComponent(selectedCitation.material_id)}&segment_id=${encodeURIComponent(selectedCitation.segment_id ?? '')}`}>{text(...agentEvidenceCopy.openCourseSource)}</Link> : null}
       {selectedMaterialCitation.locator
         ? <p className="new-research__basis-locator">{formatMaterialLocator(selectedMaterialCitation.locator)}</p>
         : null}
@@ -2423,23 +2424,23 @@ export function ResearchAgentConversationPage({
                 openMaterials()
               }}
             >
-              {text('打开原文位置', 'Open source location')} <ArrowUpIcon size={13} />
+              {text(...agentEvidenceCopy.openSourceLocation)} <ArrowUpIcon size={13} />
             </button>
           </div>
         : null}
       {selectedKnowledgeEntryHref
         ? <div className="research-agent-basis-actions">
-            <a href={selectedKnowledgeEntryHref}>{text('打开知识条目', 'Open knowledge entry')} <ArrowUpIcon size={13} /></a>
+            <a href={selectedKnowledgeEntryHref}>{text(...agentEvidenceCopy.openKnowledgeEntry)} <ArrowUpIcon size={13} /></a>
             {selectedKnowledgeGraphHref
-              ? <a className="is-graph" href={selectedKnowledgeGraphHref}>{text('在知识图谱中查看', 'View in knowledge graph')} <TreeStructureIcon size={13} /></a>
+              ? <a className="is-graph" href={selectedKnowledgeGraphHref}>{text(...agentEvidenceCopy.openKnowledgeGraph)} <TreeStructureIcon size={13} /></a>
               : null}
           </div>
         : selectedCitation.knowledge_id
-          ? <span className="new-research__basis-note">{text('当前回合的知识版本尚未确认，暂不提供跳转。', 'The knowledge release for this turn is not confirmed, so navigation is unavailable.')}</span>
+          ? <span className="new-research__basis-note">{text(...agentEvidenceCopy.knowledgeReleaseUnconfirmed)}</span>
           : null}
       {selectedWebSourceHref
         ? <div className="research-agent-basis-actions">
-            <a href={selectedWebSourceHref} target="_blank" rel="noreferrer">{text('打开网页', 'Open web page')} <ArrowUpIcon size={13} /></a>
+            <a href={selectedWebSourceHref} target="_blank" rel="noreferrer">{text(...agentEvidenceCopy.openWebPage)} <ArrowUpIcon size={13} /></a>
           </div>
         : null}
     </div>
