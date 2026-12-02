@@ -36,6 +36,7 @@ import {
 import type { AgentConversation } from '../../modules/research-agent'
 import { ErrorState } from '../../ui/FeedbackStates'
 import { RecoveryBoundary } from '../../ui/RecoveryBoundary'
+import { useAppLocale } from '../../i18n/appLocale'
 import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { PageContent, PageShell } from '../ui/PageShell'
 import { M5ResearchDeliveryController } from './M5ResearchDeliveryController'
@@ -46,6 +47,7 @@ import {
 } from '../../modules/research-document'
 import { confirmSavedResearchDocument } from './confirmSavedResearchDocument'
 import { type DocumentDraftScope, draftPrincipal, sameDraftRevision } from './documentDraftRuntime'
+import { getResearchDocumentWorkbenchCopy } from './researchDocumentWorkbenchCopy'
 import { documentDraftRevision, useResearchDocumentDraft } from './useResearchDocumentDraft'
 import { useResearchDocumentExport } from './useResearchDocumentExport'
 import { useResearchDocumentVersionHistory } from './useResearchDocumentVersionHistory'
@@ -246,6 +248,8 @@ export function ResearchDocumentWorkbench({
   onOpenCitation,
   onWorkspaceContextChange,
 }: ResearchDocumentWorkbenchProps) {
+  const { locale } = useAppLocale()
+  const { toolbar: toolbarCopy, history: historyCopy } = getResearchDocumentWorkbenchCopy(locale)
   const { task_id: taskId, stage: stageParam } = useParams<{ task_id: string; stage?: string }>()
   const location = useLocation()
   const navigate = useNavigate()
@@ -962,7 +966,7 @@ export function ResearchDocumentWorkbench({
   }
 
   const runtimeBoundary = loadState === 'error'
-  const statusText = autosavePaused ? '保存未完成，草稿仍在本标签页' : saveState === 'saving' ? '正在保存…' : saveState === 'unsaved' || dormantRecovery ? '有未保存更改' : null
+  const statusText = autosavePaused ? toolbarCopy.waitingOnDraft : saveState === 'saving' ? toolbarCopy.saving : saveState === 'unsaved' || dormantRecovery ? toolbarCopy.unsaved : null
   const cannotUseSavedActions = dormantRecovery || mustResolveDraft || autosavePaused
   const reviewSection = draft.review?.draft.scope.sectionId
   const comparedDraft = draft.review?.kind === 'compare' ? draft.drafts.find(item => item.scope.sectionId === reviewSection) : null
@@ -981,27 +985,27 @@ export function ResearchDocumentWorkbench({
   }
 
   const documentNodeContent = (
-    <section className="qx-surface research-document-node" aria-label="研究文档节点">
+    <section className="qx-surface research-document-node" aria-label={toolbarCopy.documentRegion}>
       <div className="research-document-node__topbar">
         <span className="research-document-node__chapter-status">
-          {activeSection?.status === 'confirmed' || activeSection?.status === 'reviewed' ? <><CheckCircleIcon /> 已审阅</> : null}
+          {activeSection?.status === 'confirmed' || activeSection?.status === 'reviewed' ? <><CheckCircleIcon /> {toolbarCopy.reviewed}</> : null}
         </span>
         <div className="research-document-node__actions">
           {statusText ? <span className={`document-save-status document-save-status--${saveState}`} role="status">{statusText}</span> : null}
           <details className="document-export-menu">
-            <summary className="qx-tool-control" aria-label="导出研究文档"><DownloadSimpleIcon /> 导出</summary>
+            <summary className="qx-tool-control" aria-label={toolbarCopy.exportLabel}><DownloadSimpleIcon /> {toolbarCopy.export}</summary>
             <div>
-              <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('markdown')}>下载 Markdown</button>
-              <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('docx')}>下载 DOCX</button>
-              <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('pdf')}>打印或另存 PDF</button>
-              <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('audit')}>下载审计 JSON</button>
-              {exportState.docxFailed ? <p role="alert">未能下载 DOCX。请保存修改，刷新页面后重试。</p> : null}
-              {exportState.bibliographyFailed ? <p role="alert">未能加载引用排版组件。请保存修改，刷新页面后重试。</p> : null}
+              <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('markdown')}>{toolbarCopy.markdown}</button>
+              <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('docx')}>{toolbarCopy.docx}</button>
+              <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('pdf')}>{toolbarCopy.pdf}</button>
+              <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('audit')}>{toolbarCopy.audit}</button>
+              {exportState.docxFailed ? <p role="alert">{toolbarCopy.docxFailed}</p> : null}
+              {exportState.bibliographyFailed ? <p role="alert">{toolbarCopy.bibliographyFailed}</p> : null}
             </div>
           </details>
-          <button className="qx-tool-control" type="button" onClick={() => void confirmDocument()} disabled={!document || loadState !== 'ready' || document.status === 'confirmed' || cannotUseSavedActions}>{document?.status === 'confirmed' ? '已确认' : '确认版本'}</button>
-          {mode === 'framework' && document?.status === 'confirmed' && taskId ? <a href={embedded ? `/research/${taskId}/workspace/method` : `/research/${taskId}/method`}>制定研究方法</a> : null}
-          <button type="button" className="qx-tool-control research-document-node__collapse" onClick={(event) => { event.stopPropagation(); setSelectedMapNodeId(null) }}>收起</button>
+          <button className="qx-tool-control" type="button" onClick={() => void confirmDocument()} disabled={!document || loadState !== 'ready' || document.status === 'confirmed' || cannotUseSavedActions}>{document?.status === 'confirmed' ? toolbarCopy.confirmed : toolbarCopy.confirm}</button>
+          {mode === 'framework' && document?.status === 'confirmed' && taskId ? <a href={embedded ? `/research/${taskId}/workspace/method` : `/research/${taskId}/method`}>{toolbarCopy.researchMethods}</a> : null}
+          <button type="button" className="qx-tool-control research-document-node__collapse" onClick={(event) => { event.stopPropagation(); setSelectedMapNodeId(null) }}>{toolbarCopy.collapse}</button>
         </div>
       </div>
 
@@ -1163,13 +1167,13 @@ export function ResearchDocumentWorkbench({
                 {activeSection?.evidence_refs?.length ? activeSection.evidence_refs.map((ref) => <code key={ref.evidence_ref_id}>{ref.source_id}</code>) : <em>本节尚未引用来源</em>}
               </div>
               <details className="document-versions">
-                <summary>{historyStatus === 'ready' ? `版本与恢复（${versions.length}）` : '版本与恢复'}</summary>
-                {historyStatus === 'pending' ? <p role="status">正在读取历史版本…</p> : null}
-                {historyStatus === 'unavailable' ? <p role="status">暂时无法读取历史版本。</p> : null}
+                <summary>{historyCopy.title(historyStatus === 'ready' ? versions.length : undefined)}</summary>
+                {historyStatus === 'pending' ? <p role="status">{historyCopy.loading}</p> : null}
+                {historyStatus === 'unavailable' ? <p role="status">{historyCopy.unavailable}</p> : null}
                 <ol>
                   {(versions.length ? versions : [document]).map((version) => <li key={version.version}>
                     <span>v{version.version} · {version.actor}</span>
-                    <button type="button" disabled={version.version === document.version} onClick={() => void restoreVersion(version.version)}>{version.version === document.version ? '当前版本' : '恢复'}</button>
+                    <button type="button" disabled={version.version === document.version} onClick={() => void restoreVersion(version.version)}>{version.version === document.version ? historyCopy.current : historyCopy.restore}</button>
                   </li>)}
                 </ol>
               </details>
