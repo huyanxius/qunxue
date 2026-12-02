@@ -69,6 +69,12 @@ python3 -m py_compile deploy/*.py
 
 最近离线验证还包括现有完整 migration tree 在全新临时 SQLite 中通过固定 DB-only driver 升级至 20261002_0462（113 张表，integrity ok），没有创建 API 进程或模型调用。此数字是空库合成验证，不是三份生产库 211 张原表的重测。
 
+### 用留存制品预检最后一步迁移
+
+`deploy/check_release_chain.py` 默认只验证制品与复用文件的摘要，输出不变。需要对最后一个差异包核对迁移时，另外传 `--check-migrations-from <已核验的前任完整SHA>`。按顺序提供 `--baseline <留存文件> <完整SHA> <SHA256>`；最后一个 baseline 必须是独立核实的实际前任，不是 Git 上一提交或任意历史下载。这个选项要求有前任的差异包，不用全量锚点推测它自己的前任。
+
+核对复用接收器同一迁移声明检查，成功则附 `migration_transition`（前任 revision、其制品摘要和新增迁移列表，`receiver_acceptance_verified: false`）。前任已有 0464 而新包无新增迁移时，声明必须为空；直接复用 0464 声明会报错。此检查不会改变声明、连接主机或打开数据库，不代表已核实生产仍在该前任，也不改变现网 legacy 接收器拒绝新迁移的规则或代替维护审批。
+
 ## 锁定 sdist 的离线 wheel 构建修复
 
 PyPI 的 bibtexparser 1.4.4 与 srt 3.5.3 只有 source distribution，`pip download --only-binary=:all:` 会阻止 main artifact 生成。CI现在先安装单独 SHA256 锁定的构建工具，再用 `pip wheel --require-hashes --no-deps --no-build-isolation` 从原始导出锁构建，不升级应用版本或重新解析依赖。
