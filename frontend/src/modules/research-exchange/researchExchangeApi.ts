@@ -1,5 +1,5 @@
 import { apiClient } from '../../api/client'
-import { createMultipartBody } from '../../api/multipart'
+import { createMultipartBody, supportsNativeMultipart } from '../../api/multipart'
 import {
   exportResearchProjectArchive,
   listResearchProjectAuditEvents,
@@ -120,16 +120,16 @@ export async function previewQdpxImport(
   taskId: string,
   file: File,
 ): Promise<QdpxImportPreview> {
-  const multipart = await createMultipartBody([{ name: 'file', file }])
+  const multipart = supportsNativeMultipart([file]) ? undefined : await createMultipartBody([{ name: 'file', file }])
   const result = await previewResearchProjectQdpxImport({
     client: apiClient,
     path: { task_id: taskId },
     headers: {
-      'Content-Type': multipart.contentType,
+      ...(multipart && { 'Content-Type': multipart.contentType }),
       'Idempotency-Key': exchangeKey(),
     },
     body: { file },
-    bodySerializer: () => multipart.body,
+    ...(multipart && { bodySerializer: () => multipart.body }),
   })
   return unwrap(result)
 }
