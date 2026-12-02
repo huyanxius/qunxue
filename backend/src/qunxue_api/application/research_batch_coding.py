@@ -13,9 +13,10 @@ from qunxue_api.modules.research_analysis import (
     BatchCodingRepository,
     BatchCodingRun,
     BatchCodingStatus,
+    ResearchAnalysisIdempotencyConflict,
     ResearchAnalysisService,
 )
-from qunxue_api.modules.research_materials import MaterialStatus, ResearchMaterial
+from qunxue_api.modules.research_materials import MaterialBlock, MaterialStatus, ResearchMaterial
 
 
 class BatchMaterialReader(Protocol):
@@ -139,7 +140,9 @@ class ResearchBatchCodingApplication:
     def analysis_snapshot(self, *, user_id: UUID, task_id: UUID):
         return self.analysis.snapshot(user_id=user_id, task_id=task_id)
 
-    def _process(self, run: BatchCodingRun, *, segments=None) -> BatchCodingRun:
+    def _process(
+        self, run: BatchCodingRun, *, segments: tuple[MaterialBlock, ...] | None = None
+    ) -> BatchCodingRun:
         try:
             run = self._batches.save(run.processing(now=self._clock()))
             if segments is None:
@@ -151,18 +154,37 @@ class ResearchBatchCodingApplication:
                 segments = self._segments(
                     material, user_id=run.user_id, task_id=run.task_id, parse_id=run.parse_id
                 )
+            if len(segments) != run.total_segments:
+                raise ValueError("batch parse no longer matches the saved segment count")
+            labels = tuple(_open_label(block.text) for block in segments)
+            final_position = {label: index for index, label in enumerate(labels)}
+            checkpoint = run.processed_segments
+            closed_labels = sum(position < checkpoint for position in final_position.values())
+            if len(run.code_ids) != closed_labels:
+                # An old partial run may already have put an incomplete candidate
+                # under this label's immutable write receipt. Retrying must not
+                # overwrite it or create a second candidate under a different key.
+                raise ResearchAnalysisIdempotencyConflict("batch has a partial legacy candidate")
+
             by_label: dict[str, list[UUID]] = {}
-            for block in segments[run.processed_segments :]:
+            for label, annotation_id in zip(labels[:checkpoint], run.annotation_ids, strict=True):
+                by_label.setdefault(label, []).append(annotation_id)
+
+            for index in range(checkpoint, len(segments)):
+                block, label = segments[index], labels[index]
                 low_confidence = len(block.text.strip()) < 24
                 annotation = self._create_annotation(run, block, low_confidence)
-                label = _open_label(block.text)
-                by_label.setdefault(label, []).append(annotation.annotation_id)
-                code = self._propose_code(run, label, by_label[label])
+                members = by_label.setdefault(label, [])
+                members.append(annotation.annotation_id)
+                # Only a complete group may claim the stable per-label write key.
+                code_id = None
+                if index == final_position[label]:
+                    code_id = self._propose_code(run, label, members).code_id
                 run = self._batches.save(
                     run.progress(
-                        processed_segments=run.processed_segments + 1,
+                        processed_segments=index + 1,
                         annotation_id=annotation.annotation_id,
-                        code_id=code.code_id,
+                        code_id=code_id,
                         low_confidence=low_confidence,
                         segment_id=block.segment_id,
                         now=self._clock(),
