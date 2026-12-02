@@ -116,15 +116,21 @@ it('restores a searched entry path and keeps pending evidence opt-in', async () 
     knowledgeId: 'D1:C001:E002',
   })
 
-  const latestOptions = cytoscapeMock.mock.calls.at(-1)?.[0]
-  expect(latestOptions.elements.find(
-    (element: { data: { id: string } }) => element.data.id === 'D1:C001:E001',
-  )?.data.displayLabel).toBe('社会资本')
-
-  const edgeTap = cores.at(-1)?.on.mock.calls.find(
-    ([event, selector]) => event === 'tap' && selector === 'edge',
-  )?.[2]
-  edgeTap?.({ target: { id: () => 'candidate:one' } })
+  const edgeTap = await waitFor(() => {
+    const latestOptions = cytoscapeMock.mock.calls.at(-1)?.[0]
+    expect(latestOptions?.elements.find(
+      (element: { data: { id: string } }) => element.data.id === 'D1:C001:E001',
+    )?.data.displayLabel).toBe('社会资本')
+    expect(latestOptions?.elements).toContainEqual(expect.objectContaining({
+      data: expect.objectContaining({ id: 'candidate:one' }),
+    }))
+    const registeredEdgeTap = cores.at(-1)?.on.mock.calls.find(
+      ([event, selector]) => event === 'tap' && selector === 'edge',
+    )?.[2]
+    expect(registeredEdgeTap).toEqual(expect.any(Function))
+    return registeredEdgeTap
+  })
+  edgeTap({ target: { id: () => 'candidate:one' } })
 
   const panel = await screen.findByLabelText('候选关系详情')
   expect(within(panel).getByText('社会资本（D1:C001:E001） → 关系资源（D1:C001:E002）')).toBeVisible()
