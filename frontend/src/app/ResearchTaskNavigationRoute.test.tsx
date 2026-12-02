@@ -62,20 +62,22 @@ function NavigationControls() {
   )
 }
 
-function renderNavigationRoute(path: string, initialEntries = [path]) {
+function renderNavigationRoute(path: string, initialEntries = [path], stageRequiresNavigation = true) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <MemoryRouter initialEntries={initialEntries} initialIndex={initialEntries.length - 1}>
       <QueryClientProvider client={queryClient}>
         <Routes>
           <Route path="/app" element={<h1>工作台</h1>} />
+          <Route path="/research/new" element={<h1>Agent 工作区</h1>} />
+          <Route path="/research/materials" element={<h1>材料工作区</h1>} />
           <Route
             path="/research/:task_id"
             element={<ResearchTaskNavigationRoute><StageProbe /></ResearchTaskNavigationRoute>}
           />
           <Route
             path="/research/:task_id/:stage"
-            element={<ResearchTaskNavigationRoute><StageProbe /></ResearchTaskNavigationRoute>}
+            element={stageRequiresNavigation ? <ResearchTaskNavigationRoute><StageProbe /></ResearchTaskNavigationRoute> : <StageProbe />}
           />
         </Routes>
         <LocationProbe />
@@ -86,6 +88,80 @@ function renderNavigationRoute(path: string, initialEntries = [path]) {
 }
 
 describe('ResearchTaskNavigationRoute', () => {
+
+  const taskId = 'aaaaaaaa-1000-4000-8000-000000000001'
+  const otherTask = 'aaaaaaaa-1000-4000-8000-000000000002'
+  const conversation = 'bbbbbbbb-9000-4000-8000-000000000001'
+  const otherConversation = 'bbbbbbbb-9000-4000-8000-000000000002'
+  const entry = `/research/${taskId}`
+  const agentPath = `/research/new?conversation_id=${conversation}`
+  const materialsPath = `/research/materials?task_id=${taskId}`
+
+  function mockResume(resumePath: string, identity: {
+    task_id?: string
+    conversation_id?: string | null
+    last_central_tool?: string
+  } = {}) {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) => new Response(
+      JSON.stringify({ ...navigation(resumePath), task_id: taskId, conversation_id: conversation, ...identity }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ))
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  function expectSingleNavigationRead(fetchMock: ReturnType<typeof mockResume>) {
+    expect(fetchMock).toHaveBeenCalledOnce()
+    const request = fetchMock.mock.calls[0][0]
+    expect(request).toBeInstanceOf(Request)
+    expect((request as Request).method).toBe('GET')
+    expect(new URL((request as Request).url).pathname).toBe(`/api/research-tasks/${taskId}/navigation`)
+  }
+
+  it.each([
+    { destination: `${entry}/phenomenon`, tool: 'phenomenon', heading: 'phenomenon' },
+    { destination: `${entry}/match`, tool: 'theory_matching', heading: 'match' },
+    { destination: `${entry}/framework`, tool: 'framework', heading: 'framework' },
+    { destination: `${entry}/method`, tool: 'method', heading: 'method' },
+    { destination: agentPath, tool: 'agent', heading: 'Agent 工作区' },
+    { destination: agentPath, tool: 'research_map', heading: 'Agent 工作区' },
+    { destination: materialsPath, tool: 'materials', heading: '材料工作区' },
+  ])('resumes $tool through its authorized destination', async ({ destination, tool, heading }) => {
+    const fetchMock = mockResume(destination, { last_central_tool: tool })
+    renderNavigationRoute(entry, [entry], false)
+
+    expect(await screen.findByRole('heading', { name: heading })).toBeVisible()
+    expect(screen.getByLabelText('当前地址').textContent).toBe(destination)
+    expectSingleNavigationRead(fetchMock)
+  })
+
+  it.each([
+    { label: 'external host', path: 'https://example.invalid/research/new', tool: 'agent' },
+    { label: 'network-path host', path: '//example.invalid/research/materials', tool: 'materials' },
+    { label: 'login path', path: '/login', tool: 'agent' },
+    { label: 'another task legacy route', path: `/research/${otherTask}/match`, tool: 'theory_matching' },
+    { label: 'another task materials', path: `/research/materials?task_id=${otherTask}`, tool: 'materials' },
+    { label: 'another conversation', path: `/research/new?conversation_id=${otherConversation}`, tool: 'agent' },
+    { label: 'mismatched response task', path: agentPath, task: otherTask, tool: 'agent' },
+    { label: 'no conversation context', path: agentPath, conversation: null, tool: 'agent' },
+    { label: 'wrong context tool', path: agentPath, tool: 'materials' },
+    { label: 'unexpected extra query', path: `${agentPath}&unexpected=1`, tool: 'agent' },
+    { label: 'duplicate query field', path: `${agentPath}&conversation_id=${conversation}`, tool: 'agent' },
+    { label: 'trailing fragment', path: `${materialsPath}#section`, tool: 'materials' },
+    { label: 'malformed conversation id', path: '/research/new?conversation_id=not-a-uuid', conversation: 'not-a-uuid', tool: 'agent' },
+  ])('preserves recovery for $label', async ({ path, task, conversation: supplied, tool }) => {
+    const fetchMock = mockResume(path, {
+      task_id: task ?? taskId,
+      conversation_id: supplied === undefined ? conversation : supplied,
+      last_central_tool: tool,
+    })
+    renderNavigationRoute(entry, [entry], false)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('研究进度暂时无法恢复')
+    expect(screen.getByLabelText('当前地址').textContent).toBe(entry)
+    expectSingleNavigationRead(fetchMock)
+  })
+
   it('loads server navigation before rendering a canonical stage route', async () => {
     let resolveNavigation!: (response: Response) => void
     const fetchMock = vi.fn(() => new Promise<Response>((resolve) => {
