@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { AppLocaleContext, type AppLocale } from '../../i18n/appLocale'
 import { ResearchArchivePanel } from './ResearchArchivePanel'
 
 const api = vi.hoisted(() => ({
@@ -78,4 +79,54 @@ describe('ResearchArchivePanel', () => {
     expect(await screen.findByRole('heading', { name: '外部田野项目' })).toBeVisible()
     expect(screen.getByText('只完成校验与预览，未写入当前研究。')).toBeVisible()
   })
+})
+
+function localizedPanel(locale: AppLocale) {
+  return (
+    <AppLocaleContext.Provider value={{
+      locale,
+      setLocale: () => undefined,
+      text: (zh, en) => locale === 'en-US' ? en : zh,
+    }}>
+      <ResearchArchivePanel taskId="task-1" />
+    </AppLocaleContext.Provider>
+  )
+}
+
+it('translates local fallback errors when switching language without fetching audit again', async () => {
+  api.listAudit.mockRejectedValueOnce('unavailable')
+  const view = render(localizedPanel('en-US'))
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Audit records could not be loaded.')
+  expect(screen.getByText('No exchanges recorded for this study yet.')).toBeVisible()
+  expect(screen.getByLabelText('Choose QDPX file')).toBeEnabled()
+
+  view.rerender(localizedPanel('zh-CN'))
+  expect(screen.getByRole('alert')).toHaveTextContent('审计记录暂时无法加载。')
+  expect(screen.getByLabelText('选择 QDPX 文件')).toBeEnabled()
+  expect(api.listAudit).toHaveBeenCalledTimes(1)
+})
+
+it('preserves server error text and an invalid audit timestamp across languages', async () => {
+  api.listAudit.mockResolvedValueOnce([{
+    event_id: 'event-1',
+    event_type: 'project.exported',
+    object_version: null,
+    occurred_at: 'invalid-timestamp',
+  }])
+  api.preview.mockRejectedValueOnce(new Error('服务器原始消息 113'))
+  const view = render(localizedPanel('en-US'))
+  expect(await screen.findByText('project.exported')).toBeVisible()
+  expect(screen.getByText('Object version —')).toBeVisible()
+  expect(screen.getByText('invalid-timestamp')).toHaveAttribute('datetime', 'invalid-timestamp')
+
+  const file = new File(['qdpx'], 'external.qdpx')
+  fireEvent.change(screen.getByLabelText('Choose QDPX file'), { target: { files: [file] } })
+  expect(await screen.findByRole('alert')).toHaveTextContent('服务器原始消息 113')
+
+  view.rerender(localizedPanel('zh-CN'))
+  expect(screen.getByRole('alert')).toHaveTextContent('服务器原始消息 113')
+  expect(screen.getByText('对象版本 —')).toBeVisible()
+  expect(api.listAudit).toHaveBeenCalledTimes(1)
+  expect(api.preview).toHaveBeenCalledExactlyOnceWith('task-1', file)
 })
