@@ -1,6 +1,6 @@
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
 
 from qunxue_api.api.contracts.common import ErrorCode, ErrorDetail, ErrorResponse
@@ -20,25 +20,28 @@ from qunxue_api.api.dependencies import (
     OwnedResearchTaskDependency,
     ResearchMethodPlanApplicationDependency,
 )
+from qunxue_api.api.request_id import request_id_for
 from qunxue_api.api.routes.stubs import IdempotencyKey
 from qunxue_api.modules.research_method import MethodPlanSection
 
 router = APIRouter(tags=["research-method-plans"], responses={422: {"model": ErrorResponse}})
 
 
-def _error(code: ErrorCode, message: str, status_code: int = 409) -> JSONResponse:
-    body = ErrorResponse(error=ErrorDetail(code=code, message=message, trace_id=str(uuid4())))
+def _error(request: Request, code: ErrorCode, message: str, status_code: int = 409) -> JSONResponse:
+    body = ErrorResponse(
+        error=ErrorDetail(code=code, message=message, trace_id=request_id_for(request))
+    )
     return JSONResponse(status_code=status_code, content=body.model_dump(mode="json"))
 
 
-def _mutation_error(error: ValueError) -> JSONResponse:
+def _mutation_error(request: Request, error: ValueError) -> JSONResponse:
     message = str(error)
     code = (
         ErrorCode.IDEMPOTENCY_CONFLICT
         if "Idempotency-Key" in message
         else ErrorCode.VALIDATION_ERROR
     )
-    return _error(code, message)
+    return _error(request, code, message)
 
 
 @router.post(
@@ -49,6 +52,7 @@ def _mutation_error(error: ValueError) -> JSONResponse:
 )
 def create_method_plan(
     task_id: UUID,
+    request: Request,
     task: OwnedResearchTaskDependency,
     payload: CreateMethodPlanRequest,
     current: CurrentSessionDependency,
@@ -65,9 +69,9 @@ def create_method_plan(
             idempotency_key=_idempotency_key,
         )
     except LookupError as error:
-        return _error(ErrorCode.NOT_FOUND, str(error), 404)
+        return _error(request, ErrorCode.NOT_FOUND, str(error), 404)
     except ValueError as error:
-        return _mutation_error(error)
+        return _mutation_error(request, error)
     return MethodPlanResponse.from_domain(value)
 
 
@@ -93,6 +97,7 @@ def get_current_method_plan(
 )
 def get_method_plan(
     plan_id: UUID,
+    request: Request,
     current: CurrentSessionDependency,
     application: ResearchMethodPlanApplicationDependency,
 ) -> MethodPlanResponse | JSONResponse:
@@ -101,7 +106,7 @@ def get_method_plan(
             application.get(user_id=current.user.user_id, plan_id=plan_id)
         )
     except LookupError:
-        return _error(ErrorCode.NOT_FOUND, "MethodPlan not found.", 404)
+        return _error(request, ErrorCode.NOT_FOUND, "MethodPlan not found.", 404)
 
 
 @router.get(
@@ -111,13 +116,14 @@ def get_method_plan(
 )
 def list_method_plan_versions(
     plan_id: UUID,
+    request: Request,
     current: CurrentSessionDependency,
     application: ResearchMethodPlanApplicationDependency,
 ) -> MethodPlanVersionListResponse | JSONResponse:
     try:
         values = application.versions(user_id=current.user.user_id, plan_id=plan_id)
     except LookupError:
-        return _error(ErrorCode.NOT_FOUND, "MethodPlan not found.", 404)
+        return _error(request, ErrorCode.NOT_FOUND, "MethodPlan not found.", 404)
     return MethodPlanVersionListResponse(
         plan_id=plan_id, items=[MethodPlanResponse.from_domain(item) for item in values]
     )
@@ -130,6 +136,7 @@ def list_method_plan_versions(
 )
 def update_method_plan(
     plan_id: UUID,
+    request: Request,
     payload: UpdateMethodPlanRequest,
     current: CurrentSessionDependency,
     application: ResearchMethodPlanApplicationDependency,
@@ -147,9 +154,9 @@ def update_method_plan(
             idempotency_key=_idempotency_key,
         )
     except LookupError:
-        return _error(ErrorCode.NOT_FOUND, "MethodPlan not found.", 404)
+        return _error(request, ErrorCode.NOT_FOUND, "MethodPlan not found.", 404)
     except ValueError as error:
-        return _mutation_error(error)
+        return _mutation_error(request, error)
     return MethodPlanResponse.from_domain(value)
 
 
@@ -160,6 +167,7 @@ def update_method_plan(
 )
 def review_method_plan(
     plan_id: UUID,
+    request: Request,
     payload: ReviewMethodPlanRequest,
     current: CurrentSessionDependency,
     application: ResearchMethodPlanApplicationDependency,
@@ -175,9 +183,9 @@ def review_method_plan(
             idempotency_key=_idempotency_key,
         )
     except LookupError:
-        return _error(ErrorCode.NOT_FOUND, "MethodPlan not found.", 404)
+        return _error(request, ErrorCode.NOT_FOUND, "MethodPlan not found.", 404)
     except ValueError as error:
-        return _mutation_error(error)
+        return _mutation_error(request, error)
     return MethodPlanResponse.from_domain(value)
 
 
@@ -189,6 +197,7 @@ def review_method_plan(
 def resolve_method_plan_review(
     plan_id: UUID,
     review_id: UUID,
+    request: Request,
     payload: ResolveMethodPlanReviewRequest,
     current: CurrentSessionDependency,
     application: ResearchMethodPlanApplicationDependency,
@@ -204,9 +213,9 @@ def resolve_method_plan_review(
             idempotency_key=_idempotency_key,
         )
     except LookupError:
-        return _error(ErrorCode.NOT_FOUND, "MethodPlan or review not found.", 404)
+        return _error(request, ErrorCode.NOT_FOUND, "MethodPlan or review not found.", 404)
     except ValueError as error:
-        return _mutation_error(error)
+        return _mutation_error(request, error)
     return MethodPlanResponse.from_domain(value)
 
 
@@ -217,6 +226,7 @@ def resolve_method_plan_review(
 )
 def confirm_method_plan(
     plan_id: UUID,
+    request: Request,
     payload: ConfirmMethodPlanRequest,
     current: CurrentSessionDependency,
     application: ResearchMethodPlanApplicationDependency,
@@ -231,9 +241,9 @@ def confirm_method_plan(
             idempotency_key=_idempotency_key,
         )
     except LookupError:
-        return _error(ErrorCode.NOT_FOUND, "MethodPlan not found.", 404)
+        return _error(request, ErrorCode.NOT_FOUND, "MethodPlan not found.", 404)
     except ValueError as error:
-        return _mutation_error(error)
+        return _mutation_error(request, error)
     return MethodPlanResponse.from_domain(value)
 
 
@@ -244,6 +254,7 @@ def confirm_method_plan(
 )
 def restore_method_plan(
     plan_id: UUID,
+    request: Request,
     payload: RestoreMethodPlanRequest,
     current: CurrentSessionDependency,
     application: ResearchMethodPlanApplicationDependency,
@@ -259,9 +270,9 @@ def restore_method_plan(
             idempotency_key=_idempotency_key,
         )
     except LookupError:
-        return _error(ErrorCode.NOT_FOUND, "MethodPlan not found.", 404)
+        return _error(request, ErrorCode.NOT_FOUND, "MethodPlan not found.", 404)
     except ValueError as error:
-        return _mutation_error(error)
+        return _mutation_error(request, error)
     return MethodPlanResponse.from_domain(value)
 
 
