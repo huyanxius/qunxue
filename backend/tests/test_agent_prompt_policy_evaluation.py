@@ -71,6 +71,38 @@ def test_calibration_and_heldout_groups_are_disjoint():
     assert {case["split"] for case in cases} == {"calibration", "test"}
 
 
+def test_public_citation_keeps_read_only_web_surface_after_lookup(tmp_path):
+    # Supplemental policy regression, not a change to either frozen split.
+    code = """
+import sys
+sys.path.insert(0, 'scripts')
+import evaluate_agent_prompt_policy as gate
+sys.addaudithook(gate._deny_network)
+
+reference = next(
+    case for case in gate._frozen_suite(gate.SUITE)['cases']
+    if case['id'] == 'test-citation-replay-boundary'
+)
+# Permit reading a known URL but keep web search hidden in both model calls.
+# The synthetic driver still dispatches only the public knowledge lookup.
+case = {
+    **reference,
+    'profile': 'known_url_only',
+    'visible': [*reference['visible'], 'read_web_page'],
+    'hidden': [name for name in reference['hidden'] if name != 'read_web_page'],
+}
+observed, rules = gate._observe(case, gate._new_runner(direct_task=False), control='unchanged')
+assert observed['runner_error'] is None, observed['runner_error']
+failed = [name for name, passed in rules.items() if not passed]
+assert not failed, f'policy violations: {failed}'
+metrics = observed['metrics']
+assert (metrics['model_requests'], metrics['tool_dispatches']) == (2, 1)
+assert all(metrics[name] <= cap for name, cap in reference['maximums'].items()), metrics
+"""
+    receipt = _invoke(tmp_path, (code,), cli=False)
+    assert receipt.returncode == 0, receipt.stderr.decode()
+
+
 def test_same_marker_with_a_relevant_source_does_not_skip(tmp_path):
     skipped = _json(
         _invoke(
