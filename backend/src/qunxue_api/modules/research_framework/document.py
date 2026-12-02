@@ -3,7 +3,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 from uuid import UUID, uuid4
 
 REQUIRED_FRAMEWORK_SECTION_KEYS = frozenset(
@@ -196,6 +196,37 @@ class ResearchDocumentSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class ResearchDocumentVersionAudit:
+    """History metadata needed to deliver an approved document, not edit it."""
+
+    version: int
+    revision_id: UUID
+    status: ResearchDocumentStatus
+    change_summary: str
+    actor: str
+    restored_from_version: int | None
+    created_at: datetime
+    confirmed_at: datetime | None
+    analysis_content_hash: object | None
+
+    @classmethod
+    def from_snapshot(cls, value: ResearchDocumentSnapshot) -> "ResearchDocumentVersionAudit":
+        return cls(
+            version=value.version,
+            revision_id=value.revision_id,
+            status=value.status,
+            change_summary=value.change_summary,
+            actor=value.actor,
+            restored_from_version=value.restored_from_version,
+            created_at=value.created_at,
+            confirmed_at=value.confirmed_at,
+            analysis_content_hash=(
+                value.analysis_handoff.get("content_hash") if value.analysis_handoff else None
+            ),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class ResearchDocumentMarkdownExport:
     document_id: UUID
     task_id: UUID
@@ -235,6 +266,13 @@ class ResearchDocumentRepository(Protocol):
     def list_versions(self, document_id: UUID) -> tuple[ResearchDocumentSnapshot, ...]: ...
 
     def list_for_task(self, task_id: UUID) -> tuple[ResearchDocumentSnapshot, ...]: ...
+
+
+@runtime_checkable
+class ResearchDocumentVersionAuditReader(Protocol):
+    """Optional metadata-only read; full version history stays a separate contract."""
+
+    def list_version_audit(self, document_id: UUID) -> tuple[ResearchDocumentVersionAudit, ...]: ...
 
 
 class ResearchDocumentService:
@@ -313,6 +351,18 @@ class ResearchDocumentService:
         if not versions:
             raise LookupError(document_id)
         return versions
+
+    def list_version_audit(self, document_id: UUID) -> tuple[ResearchDocumentVersionAudit, ...]:
+        repository = self._repository
+        if isinstance(repository, ResearchDocumentVersionAuditReader):
+            result = repository.list_version_audit(document_id)
+            if not result:
+                raise LookupError(document_id)
+            return result
+        return tuple(
+            ResearchDocumentVersionAudit.from_snapshot(item)
+            for item in self.list_versions(document_id)
+        )
 
     def list_for_task(self, task_id: UUID) -> tuple[ResearchDocumentSnapshot, ...]:
         return self._repository.list_for_task(task_id)

@@ -31,6 +31,7 @@ from qunxue_api.modules.research_framework import (
     ResearchDocumentSection,
     ResearchDocumentSectionStatus,
     ResearchDocumentService,
+    ResearchDocumentVersionAudit,
 )
 from qunxue_api.modules.research_intake import EntryType, ResearchTask, ResearchTaskStatus
 from qunxue_api.modules.research_materials import MaterialLocator
@@ -427,7 +428,7 @@ def test_export_redacts_deleted_personal_evidence_without_changing_public_eviden
         plan=plan,
         match_run=SimpleNamespace(model=None, candidates=()),
         proposals=(),
-        versions=(tombstoned,),
+        versions=(ResearchDocumentVersionAudit.from_snapshot(tombstoned),),
     )
 
     exported_evidence = {
@@ -573,7 +574,7 @@ def test_export_redacts_personal_evidence_when_handoff_keeps_only_unavailable_id
         plan=plan,
         match_run=SimpleNamespace(model=None, candidates=()),
         proposals=(),
-        versions=(filtered_document,),
+        versions=(ResearchDocumentVersionAudit.from_snapshot(filtered_document),),
     )
     exported = manifest["evidence"][0]
     assert exported["excerpt"] is None

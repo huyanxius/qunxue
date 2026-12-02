@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi.testclient import TestClient
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+from sqlalchemy import event, update
 from test_pre_reviewed_theory_release import _write_bundle
 
 import qunxue_api.adapters.research_agent as agent_adapters
@@ -12,6 +13,7 @@ from qunxue_api.adapters.research_agent.pydantic_runner import (
     PydanticAIKnowledgeRunner,
     _prepare_document_tool,
 )
+from qunxue_api.adapters.sqlite.research_document_model import ResearchDocumentVersionRow
 from qunxue_api.application.disciplinary_agent import DisciplinaryAgentApplication
 from qunxue_api.modules.agent_conversation import (
     AgentRunResult,
@@ -757,6 +759,81 @@ def test_agent_research_task_binding_survives_a_new_scope(client) -> None:
     assert confirmed_document.json()["status"] == "confirmed"
     assert confirmed_document.json()["version"] == draft["version"] + 1
     assert client.get(document_url).json() == confirmed_document.json()
+
+    # A finished M5 report needs older revision metadata, not older content.
+    # Exercise existing legacy digest/null/empty handoffs on the synthetic copy.
+    database = client.app.state.database
+    latest = confirmed_document.json()["version"]
+    document_id = confirmed_document.json()["document_id"]
+    with database.session() as session:
+        for version, handoff in (
+            (1, None),
+            (2, None),
+            (3, {
+                "schema_version": "research-analysis-v1",
+                "task_id": confirmed_document.json()["task_id"],
+                "content_hash": "historic-pinned-digest",
+                "annotations": [],
+                "codes": [],
+                "memos": [],
+                "comparisons": [],
+                "unavailable_annotation_ids": [],
+            }),
+        ):
+            session.execute(
+                update(ResearchDocumentVersionRow)
+                .where(
+                    ResearchDocumentVersionRow.document_id == document_id,
+                    ResearchDocumentVersionRow.version == version,
+                )
+                .values(analysis_handoff=handoff)
+            )
+
+    versions_loaded: list[int] = []
+
+    def on_load(row, _context):
+        versions_loaded.append(row.version)
+
+    event.listen(ResearchDocumentVersionRow, "load", on_load)
+    try:
+        gate = client.get(f"{document_url}/completion-gate")
+        assert gate.status_code == 200 and gate.json()["ready"]
+        assert versions_loaded and set(versions_loaded) == {latest}
+
+        versions_loaded.clear()
+        exported = client.get(f"{document_url}/export", params={"version": latest})
+        assert exported.status_code == 200, exported.text
+        assert versions_loaded and set(versions_loaded) == {latest}
+    finally:
+        event.remove(ResearchDocumentVersionRow, "load", on_load)
+
+    delivery = exported.json()
+    versions = delivery["manifest"]["document_versions"]
+    assert [item["version"] for item in versions] == list(range(latest, 0, -1))
+    assert [item["research_analysis_content_hash"] for item in versions[-3:]] == [
+        "historic-pinned-digest", None, None,
+    ]
+    assert delivery["manifest"]["formal_document"]["version"] == latest
+    pinned = client.get(f"{document_url}?version=1")
+    history = client.get(f"{document_url}/versions")
+    assert pinned.status_code == history.status_code == 200
+    assert history.json()["items"][-1] == pinned.json()
+    assert pinned.json()["sections"]
+
+    # A legacy hash-less handoff was accepted in delivery history even though
+    # it cannot be used as a complete interactive analysis snapshot.
+    with database.session() as session:
+        session.execute(
+            update(ResearchDocumentVersionRow)
+            .where(
+                ResearchDocumentVersionRow.document_id == document_id,
+                ResearchDocumentVersionRow.version == 1,
+            )
+            .values(analysis_handoff={})
+        )
+    legacy = client.get(f"{document_url}/export", params={"version": latest})
+    assert legacy.status_code == 200
+    assert legacy.content == exported.content
 
 
 def test_agent_research_turn_works_without_a_formal_release(plain_client) -> None:
