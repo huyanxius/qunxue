@@ -6,6 +6,7 @@ import { getM5ExportPanelCopy } from './m5ExportPanelCopy'
 import './m5-research-delivery.css'
 
 type ExportFormat = 'markdown' | 'json'
+type FeedbackScope = object | null | undefined
 type ExportNotice =
   | { kind: 'downloaded'; format: ExportFormat }
   | { kind: 'failed'; detail: string | null }
@@ -14,33 +15,41 @@ type Props = {
   confirmed: boolean
   gateReady: boolean
   saveState: 'saved' | 'saving' | 'unsaved'
+  feedbackScope?: FeedbackScope
   onExport: (format: ExportFormat) => Promise<void>
 }
 
-export function M5ExportPanel({ confirmed, gateReady, saveState, onExport }: Props) {
+export function M5ExportPanel({ confirmed, gateReady, saveState, feedbackScope, onExport }: Props) {
   const { locale } = useAppLocale()
   const copy = getM5ExportPanelCopy(locale)
-  const [busyFormat, setBusyFormat] = useState<ExportFormat | null>(null)
-  const [notice, setNotice] = useState<ExportNotice | null>(null)
-  const lockRef = useRef(false)
+  const [busy, setBusy] = useState<{ scope: FeedbackScope; format: ExportFormat } | null>(null)
+  const [feedback, setFeedback] = useState<{ scope: FeedbackScope; notice: ExportNotice } | null>(null)
+  const lockRef = useRef<typeof busy>(null)
+  const busyFormat = busy && busy.scope === feedbackScope ? busy.format : null
+  const notice = feedback && feedback.scope === feedbackScope ? feedback.notice : null
   const ready = confirmed && gateReady && saveState === 'saved'
   const message = notice?.kind === 'downloaded' ? copy.downloaded[notice.format]
     : notice?.kind === 'failed' ? notice.detail ?? copy.failed
       : ready ? copy.ready : copy.waiting
 
   async function exportAs(format: ExportFormat) {
-    if (!ready || lockRef.current) return
-    lockRef.current = true
-    setBusyFormat(format)
-    setNotice(null)
+    if (!ready || (lockRef.current && lockRef.current.scope === feedbackScope)) return
+    const request = { scope: feedbackScope, format }
+    lockRef.current = request
+    setBusy(request)
+    setFeedback(null)
     try {
       await onExport(format)
-      setNotice({ kind: 'downloaded', format })
+      if (lockRef.current === request) setFeedback({ scope: request.scope, notice: { kind: 'downloaded', format } })
     } catch (failure: unknown) {
-      setNotice({ kind: 'failed', detail: failure instanceof Error ? failure.message : null })
+      if (lockRef.current === request && !(failure instanceof DOMException && failure.name === 'AbortError')) {
+        setFeedback({ scope: request.scope, notice: { kind: 'failed', detail: failure instanceof Error ? failure.message : null } })
+      }
     } finally {
-      lockRef.current = false
-      setBusyFormat(null)
+      if (lockRef.current === request) {
+        lockRef.current = null
+        setBusy(null)
+      }
     }
   }
 

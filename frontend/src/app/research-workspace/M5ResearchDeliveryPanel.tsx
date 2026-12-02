@@ -20,12 +20,17 @@ type Props = {
   state: M5ResearchDeliveryState
   theoryPlanLabel: string
   saveState: SaveState
+  verification?: 'checking' | 'failed' | 'outdated' | null
+  historyPending?: 'loading' | 'unavailable' | null
+  exportScope?: object | null
   createIdempotencyKey: () => string
   onGenerate: (attempt: M5GenerationAttempt) => Promise<void>
   onAcceptProposal: (proposalId: string) => Promise<void>
   onRejectProposal: (proposalId: string, reason: string) => Promise<void>
   onRestoreVersion: (version: number) => Promise<void>
   onConfirm: () => Promise<void>
+  onRetryVerification?: () => void
+  onRetryHistory?: () => void
   onExport: (format: M5ExportFormat) => Promise<void>
 }
 
@@ -66,16 +71,21 @@ export function M5ResearchDeliveryPanel({
   state,
   theoryPlanLabel,
   saveState,
+  verification,
+  historyPending,
+  exportScope,
   createIdempotencyKey,
   onGenerate,
   onAcceptProposal,
   onRejectProposal,
   onRestoreVersion,
   onConfirm,
+  onRetryVerification,
+  onRetryHistory,
   onExport,
 }: Props) {
   const { locale } = useAppLocale()
-  const { actor } = getM5VersionHistoryCopy(locale)
+  const { actor, loading, unavailable, reload } = getM5VersionHistoryCopy(locale)
   const proposalCopy = getM5ProposalReviewCopy(locale)
   const pendingProposal = state.proposals.some((proposal) => proposal.status === 'pending')
   const versions = state.versions.map((version) => ({
@@ -114,6 +124,11 @@ export function M5ResearchDeliveryPanel({
             versions={versions}
             onRestore={onRestoreVersion}
           />
+          {historyPending === 'loading' && <p role="status">{loading}</p>}
+          {historyPending === 'unavailable' && <div>
+            <p role="status">{unavailable}</p>
+            {onRetryHistory && <button type="button" className="m5-secondary-button" onClick={onRetryHistory}>{reload}</button>}
+          </div>}
           <M5CompletionGate
             gate={{
               ready: state.completion.ready,
@@ -123,12 +138,15 @@ export function M5ResearchDeliveryPanel({
             version={state.completion.version}
             completed={state.completion.completed}
             saveState={saveState}
+            verification={verification}
+            onRetryVerification={onRetryVerification}
             onConfirm={onConfirm}
           />
           <M5ExportPanel
             confirmed={state.completion.completed}
-            gateReady={state.completion.ready}
+            gateReady={state.completion.ready && (exportScope === undefined || exportScope !== null)}
             saveState={saveState}
+            feedbackScope={exportScope}
             onExport={onExport}
           />
         </>

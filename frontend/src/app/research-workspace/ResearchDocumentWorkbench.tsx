@@ -24,6 +24,7 @@ import {
   readResearchTaskNavigationViaApi,
   updateResearchDocument,
 } from '../../api/researchWorkspace'
+import { mapM5ResearchDocument } from '../../api/m5ResearchDelivery'
 import { ResearchAgentConversationPage } from '../agent/ResearchAgentConversationPage'
 import { ResearchMapCanvas } from './ResearchMapCanvas'
 import { collapseDocumentNodes, projectFormalResearchCanvas, projectResearchCanvas, type ResearchCanvasProjection, type ResearchCanvasStreamingTurn, type ResearchDiscussion } from '../../modules/research-workspace'
@@ -51,6 +52,7 @@ import { getResearchDocumentWorkbenchCopy } from './researchDocumentWorkbenchCop
 import { documentDraftRevision, useResearchDocumentDraft } from './useResearchDocumentDraft'
 import { useResearchDocumentExport } from './useResearchDocumentExport'
 import { useResearchDocumentVersionHistory } from './useResearchDocumentVersionHistory'
+import type { M5ConfirmationReceipt, M5DeliveryScope } from './useM5DeliveryReads'
 import './research-document-workbench.css'
 
 const M4_SECTIONS = [
@@ -271,6 +273,7 @@ export function ResearchDocumentWorkbench({
   const routeDocumentRequest = useMemo(() => ({ account, taskId, mode, documentId: initialDocumentId } as const), [account, initialDocumentId, mode, taskId])
   const [navigation, setNavigation] = useState<ResearchTaskNavigationResponse | null>(null)
   const [document, setDocument] = useState<ResearchDocumentResponse | null>(null)
+  const [m5ConfirmationReceipt, setM5ConfirmationReceipt] = useState<M5ConfirmationReceipt | null>(null)
   const [proposals, setProposals] = useState<ResearchDocumentProposalResponse[]>([])
   const [historyRefreshGeneration, setHistoryRefreshGeneration] = useState(0)
   const [restoreNotice, setRestoreNotice] = useState<RestoreNotice | null>(null)
@@ -333,6 +336,21 @@ export function ResearchDocumentWorkbench({
     saveInFlight: null,
     draftLineage: Symbol(),
   }), [account, editorDocumentId, editorTaskId])
+  // The canonical URL for the same selected document does not start a new visit.
+  const m5DocumentId = initialDocumentId ?? editorDocumentId
+  const m5TheoryId = mode === 'framework' && navigation?.task_id === taskId ? navigation?.current_theory_plan_id : null
+  const m5Open = Boolean(selectedMapNodeId?.startsWith(sectionNodePrefix))
+  const m5Scope = useMemo<M5DeliveryScope | null>(() => m5Open && taskId && m5TheoryId
+    ? { account, taskId, theoryPlanId: m5TheoryId, documentId: m5DocumentId, lineage: editorSession.draftLineage }
+    : null, [account, editorSession.draftLineage, m5DocumentId, m5Open, m5TheoryId, taskId])
+  const activeM5Scope = useRef<M5DeliveryScope | null>(null)
+  useLayoutEffect(() => {
+    activeM5Scope.current = m5Scope
+    return () => { activeM5Scope.current = null }
+  }, [m5Scope])
+  const m5Displayed = document && m5Scope && document.document_id === m5Scope.documentId
+    && document.task_id === m5Scope.taskId && document.theory_plan_id === m5Scope.theoryPlanId
+    ? { revisionId: document.revision_id, version: document.version } : null
   const activeEditorSession = useRef<DocumentEditorSession | null>(editorSession)
   const activeRouteDocumentRequest = useRef<typeof routeDocumentRequest | null>(routeDocumentRequest)
   const confirmationRouteEpoch = useRef({ route: routeDocumentRequest, number: 0 })
@@ -639,7 +657,10 @@ export function ResearchDocumentWorkbench({
     const current = latestNavigation
       ? selectCurrentDocument(result.data.items, latestNavigation, mode, initialDocumentId)
       : (initialDocumentId ? result.data.items.find((item) => item.document_id === initialDocumentId) : undefined) ?? result.data.items[0] ?? null
-    setDocument(current)
+    setDocument(existing => mode === 'framework' && existing?.status === 'confirmed' && current
+      && existing.document_id === current.document_id && existing.task_id === current.task_id
+      && existing.theory_plan_id === current.theory_plan_id && existing.version > current.version
+      ? existing : current)
     const taskProposals = await listResearchTaskDocumentProposals({ path: { task_id: taskId } })
     if (activeRouteDocumentRequest.current !== request) return
     if (taskProposals.data) setProposals(taskProposals.data.items)
@@ -830,14 +851,21 @@ export function ResearchDocumentWorkbench({
   async function confirmDocument() {
     if (!document || loadState !== 'ready' || dormantRecovery || mustResolveDraft || autosavePaused) return
     const routeEpoch = confirmationRouteEpoch.current.number
+    const deliveryOrigin = m5Scope
     await confirmSavedResearchDocument({
       origin: document,
       saveCurrentSection: saveSection,
       isCurrent: () => confirmationRouteEpoch.current.number === routeEpoch && activeEditorSession.current === editorSession
         && ownsDocumentRoute(routeDocumentRequest, activeRouteDocumentRequest.current, document.document_id),
       idempotencyKey: key,
-      async onConfirmed(confirmed) {
+      async onConfirmed(confirmed, expectedVersion) {
+        if (deliveryOrigin && (confirmed.status !== 'confirmed' || confirmed.version !== expectedVersion + 1
+          || !confirmed.revision_id || confirmed.document_id !== deliveryOrigin.documentId
+          || confirmed.task_id !== deliveryOrigin.taskId || confirmed.theory_plan_id !== deliveryOrigin.theoryPlanId)) return
         setDocument(confirmed)
+        if (principal && deliveryOrigin && activeM5Scope.current === deliveryOrigin) {
+          setM5ConfirmationReceipt({ scope: deliveryOrigin, document: mapM5ResearchDocument(confirmed) })
+        }
         await resumeFromServer()
       },
     })
@@ -1093,11 +1121,12 @@ export function ResearchDocumentWorkbench({
         <button className="qx-tool-control" type="button" onClick={() => discuss({ title: document?.title ?? '研究方案文稿', sectionId: null, content: document ? '请阅读当前文稿，结合研究地图检查尚缺的论证和依据，先提出下一步研究任务；需要修改时提交可确认的局部修订建议。' : '请承接已确认研究起点和前期调研，一起形成研究方案。先检查研究状态，已有内容直接复用；明确需要我决定什么，先提供依据再用 Ask 提问。理论取舍确认后，整理为可审批的完整研究方案文稿。' })}>围绕文稿继续研究</button>
         {wholeDocument && document ? <div className="research-manuscript-full" aria-label="研究文稿全文">{document.sections.map(section => <section key={section.section_id} data-research-section={section.section_id}><h2>{section.title}</h2><ReactMarkdown remarkPlugins={[remarkGfm]}>{section.content || '这一节尚待共同补充。'}</ReactMarkdown><button className="qx-tool-control" type="button" onClick={() => { setActiveSectionId(section.section_id); setWholeDocument(false); setSelectedPassage(null) }}>编辑本节</button><button className="qx-tool-control" type="button" onClick={() => { setActiveSectionId(section.section_id); discuss({ title: section.title, content: section.content, sectionId: section.section_id }) }}>讨论本节</button></section>)}</div> : null}
 
-        {mode === 'framework' && taskId && navigation?.current_theory_plan_id ? (
+        {m5Scope && navigation ? (
           <div className="research-document-workbench__delivery">
             <M5ResearchDeliveryController
-              taskId={taskId}
-              theoryPlanId={navigation.current_theory_plan_id}
+              scope={m5Scope}
+              displayed={m5Displayed}
+              receipt={m5ConfirmationReceipt}
               conversationId={navigation.conversation_id}
               saveState={cannotUseSavedActions ? 'unsaved' : saveState}
               onChanged={() => { void refreshDocumentState() }}

@@ -3,6 +3,9 @@ import type { AppLocale } from '../../i18n/appLocale'
 const zh = {
   kicker: '版本记录',
   heading: '可恢复历史',
+  loading: '其他历史版本还未加载。',
+  unavailable: '其他历史版本暂时无法加载。',
+  reload: '重新加载版本历史',
   version: (version: number) => `第 ${version} 版`,
   current: '当前版本',
   confirmed: '正式版',
@@ -18,6 +21,9 @@ const copyByLocale = {
   'en-US': {
     kicker: 'Version records',
     heading: 'Restorable versions',
+    loading: 'Earlier versions have not loaded yet.',
+    unavailable: 'Earlier versions could not be loaded.',
+    reload: 'Reload version history',
     version: (version: number) => `Version ${version}`,
     current: 'Current version',
     confirmed: 'Final version',
