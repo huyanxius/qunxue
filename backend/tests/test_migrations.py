@@ -19,6 +19,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.engine.reflection import Inspector
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.schema import CreateIndex
 
 from qunxue_api.adapters.sqlite import Base
@@ -233,6 +234,91 @@ def test_research_task_progress_projection_is_persisted(
             "current_match_run_id",
             "current_framework_id",
         } <= column_names
+    finally:
+        database.engine.dispose()
+
+
+def test_theory_plan_receipt_expansion_adds_empty_constrained_table(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    alembic_config: Config,
+) -> None:
+    database_url = f"sqlite:///{tmp_path / 'theory-plan-receipts.db'}"
+    monkeypatch.setenv("QUNXUE_DATABASE_URL", database_url)
+    command.upgrade(alembic_config, "20261002_0463")
+
+    name = "agent_theory_plan_confirmation_receipts"
+    count = text(f"SELECT count(*) FROM {name}")
+    now = "2026-11-29 00:00:00"
+    database = Database(database_url)
+    try:
+        old_tables = set(inspect(database.engine).get_table_names())
+        assert name not in old_tables
+        with database.engine.begin() as connection:
+            for statement in (
+                "INSERT INTO users "
+                "(user_id,email,password_hash,role,status,version,created_at,updated_at) "
+                "VALUES ('owner','owner@example.invalid','fixture','member','active',1,:now,:now)",
+                "INSERT INTO agent_conversations "
+                "(conversation_id,user_id,title,version,created_at,updated_at) "
+                "VALUES ('conversation','owner','Draft conversation',1,:now,:now)",
+                "INSERT INTO research_tasks (task_id,user_id,conversation_id,entry_type,entry_mode,"
+                "lifecycle_status,project_title,status,version,"
+                "idempotency_key,created_at,updated_at) "
+                "VALUES ('task','owner','conversation','direct_input','existing_research',"
+                "'in_progress','Draft project','draft',1,'task-key',:now,:now)",
+                "INSERT INTO match_runs (match_run_id,task_id,version,status,snapshot,created_at) "
+                "VALUES ('match','task',1,'completed','{}',:now)",
+            ):
+                connection.execute(text(statement), {"now": now})
+
+        command.upgrade(alembic_config, "20261129_0464")
+
+        assert set(inspect(database.engine).get_table_names()) == old_tables | {name}
+        insert = text(
+            f"INSERT INTO {name} (receipt_id,user_id,conversation_id,task_id,proposal_id,"
+            "proposal_hash,match_run_id,match_snapshot_version,knowledge_release_id,"
+            "knowledge_release_hash,source_agent_run_id,source_turn_id,idempotency_key,"
+            "request_hash,confirmed_at) VALUES (:id,'owner',:conversation,'task',:proposal,"
+            ":digest,'match',1,'fixture-release',:digest,'run','turn','key',:digest,:confirmed)"
+        )
+        values = {
+            "id": "receipt",
+            "conversation": "conversation",
+            "proposal": "proposal",
+            "digest": "sha256:" + "a" * 64,
+            "confirmed": now,
+        }
+        with database.engine.begin() as connection:
+            assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
+            assert connection.execute(count).scalar_one() == 0
+            assert connection.execute(
+                text("SELECT task_id FROM research_tasks")
+            ).scalar_one() == ("task")
+            connection.execute(insert, values)
+            with (
+                pytest.raises(IntegrityError, match="FOREIGN KEY constraint failed"),
+                connection.begin_nested(),
+            ):
+                connection.execute(
+                    insert, values | {"id": "dangling", "conversation": "missing"}
+                )
+            with (
+                pytest.raises(
+                    IntegrityError, match="UNIQUE constraint failed: .*idempotency_key"
+                ),
+                connection.begin_nested(),
+            ):
+                connection.execute(
+                    insert, values | {"id": "duplicate", "proposal": "different"}
+                )
+            assert connection.execute(count).scalar_one() == 1
+            connection.execute(
+                text(
+                    "DELETE FROM agent_conversations WHERE conversation_id='conversation'"
+                )
+            )
+            assert connection.execute(count).scalar_one() == 0
     finally:
         database.engine.dispose()
 
