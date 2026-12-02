@@ -17,6 +17,7 @@ from qunxue_api.modules.research_analysis import ResearchAnalysisHandoff
 from qunxue_api.modules.research_framework import (
     ResearchDocumentCompletionCheck,
     ResearchDocumentCompletionGate,
+    ResearchDocumentEvidenceRef,
     ResearchDocumentEvidenceSourceKind,
     ResearchDocumentFormatting,
     ResearchDocumentMarkdownExport,
@@ -25,6 +26,7 @@ from qunxue_api.modules.research_framework import (
     ResearchDocumentSection,
     ResearchDocumentService,
     ResearchDocumentSnapshot,
+    ResearchDocumentStatus,
     ResearchDocumentVersionAudit,
 )
 from qunxue_api.modules.research_intake import (
@@ -430,14 +432,22 @@ class ResearchDocumentApplication:
                 document_id=document_id,
             )
             self._require_current_document(current, user_id=user_id)
-            gate = self.completion_gate(user_id=user_id, document_id=document_id)
+            has_pinned_handoff = current.analysis_handoff is not None
+            analysis_handoff = (
+                self._current_analysis_handoff(user_id=user_id, task_id=current.task_id)
+                if has_pinned_handoff
+                else None
+            )
+            gate = self._completion_gate_with_package(
+                user_id=user_id, current=_with_analysis_availability(current, analysis_handoff)
+            )
             if not gate.ready:
                 raise ValueError("completion gate blocked: " + " ".join(gate.blockers))
             theory_plan = self._required_theory_plan(current.theory_plan_id)
-            analysis_handoff = self._current_analysis_handoff(
-                user_id=user_id,
-                task_id=current.task_id,
-            )
+            if not has_pinned_handoff:
+                analysis_handoff = self._current_analysis_handoff(
+                    user_id=user_id, task_id=current.task_id
+                )
             self._validate_evidence_refs(
                 current.sections,
                 theory_plan=theory_plan,
@@ -482,8 +492,57 @@ class ResearchDocumentApplication:
     def completion_gate(
         self, *, user_id: UUID, document_id: UUID
     ) -> ResearchDocumentCompletionGate:
-        current = self.get(user_id=user_id, document_id=document_id)
+        current = self._get_owned_raw(user_id=user_id, document_id=document_id)
         self._require_current_document(current, user_id=user_id)
+        personal_evidence = (
+            tuple(
+                evidence
+                for section in current.sections
+                for evidence in section.evidence_refs
+                if evidence.source_kind is ResearchDocumentEvidenceSourceKind.PERSONAL_MATERIAL
+            )
+            if current.status is ResearchDocumentStatus.DRAFT
+            else ()
+        )
+        live = (
+            self._current_analysis_handoff(user_id=user_id, task_id=current.task_id)
+            if current.analysis_handoff is not None or personal_evidence
+            else None
+        )
+        gate = self._completion_gate_with_package(
+            user_id=user_id, current=_with_analysis_availability(current, live)
+        )
+        if not personal_evidence:
+            return gate
+        validate = _personal_evidence_validator(live)
+        try:
+            for evidence in personal_evidence:
+                validate(evidence)
+        except ValueError:
+            # Expose the blocker, not a source identifier or the underlying locator.
+            blocker = "文稿有引用的材料当前不可用。请更换可用来源，或移除该引用。"
+            checks = []
+            for check in gate.checks:
+                if check.code == "critical_provenance":
+                    detail = blocker if check.passed else f"{check.detail} {blocker}"
+                    check = replace(check, passed=False, detail=detail)
+                elif check.code == "exportable":
+                    check = replace(
+                        check, passed=False, detail="解决以上阻断项后才能生成正式成果包。"
+                    )
+                checks.append(check)
+            return replace(
+                gate,
+                ready=False,
+                blockers=(*gate.blockers, blocker),
+                checks=tuple(checks),
+            )
+        return gate
+
+    def _completion_gate_with_package(
+        self, *, user_id: UUID, current: ResearchDocumentSnapshot
+    ) -> ResearchDocumentCompletionGate:
+        document_id = current.document_id
         gate = self._documents.completion_gate(
             document_id=document_id,
             pending_proposal_count=self._pending_proposal_count(current),
@@ -721,21 +780,7 @@ class ResearchDocumentApplication:
             for item in theory_plan.evidence_bundle.evidence_items
             if item.source is not None
         }
-        analysis_annotations = {
-            str(item.get("annotation_id")): item
-            for item in (
-                analysis_handoff.get("annotations", []) if analysis_handoff else []
-            )
-            if isinstance(item, dict) and item.get("annotation_id")
-        }
-        unavailable = {
-            str(item)
-            for item in (
-                analysis_handoff.get("unavailable_annotation_ids", [])
-                if analysis_handoff
-                else []
-            )
-        }
+        validate_personal = _personal_evidence_validator(analysis_handoff)
         for section in sections:
             for evidence in section.evidence_refs:
                 if (
@@ -749,26 +794,51 @@ class ResearchDocumentApplication:
                             "evidence and source IDs must belong to the confirmed theory plan"
                         )
                     continue
-                annotation_id = str(evidence.annotation_id)
-                annotation = analysis_annotations.get(annotation_id)
-                if (
-                    annotation is None
-                    or annotation_id in unavailable
-                    or annotation.get("source_available") is False
-                ):
-                    raise ValueError(
-                        "personal material evidence requires an available confirmed annotation"
-                    )
-                if (
-                    annotation.get("material_id") != str(evidence.material_id)
-                    or annotation.get("parse_id") != str(evidence.parse_id)
-                    or annotation.get("segment_id") != evidence.segment_id
-                    or annotation.get("locator") != evidence.locator
-                    or evidence.evidence_ref_id
-                    != f"analysis-annotation:{annotation_id}"
-                    or evidence.source_id != f"material-segment:{evidence.segment_id}"
-                ):
-                    raise ValueError("personal material evidence locator does not match analysis")
+                validate_personal(evidence)
+
+
+def _personal_evidence_validator(
+    analysis_handoff: dict[str, object] | None,
+) -> Callable[[ResearchDocumentEvidenceRef], None]:
+    analysis_annotations = {
+        str(item.get("annotation_id")): item
+        for item in (
+            analysis_handoff.get("annotations", []) if analysis_handoff else []
+        )
+        if isinstance(item, dict) and item.get("annotation_id")
+    }
+    unavailable = {
+        str(item)
+        for item in (
+            analysis_handoff.get("unavailable_annotation_ids", [])
+            if analysis_handoff
+            else []
+        )
+    }
+
+    def validate(evidence: ResearchDocumentEvidenceRef) -> None:
+        annotation_id = str(evidence.annotation_id)
+        annotation = analysis_annotations.get(annotation_id)
+        if (
+            annotation is None
+            or annotation_id in unavailable
+            or annotation.get("source_available") is False
+        ):
+            raise ValueError(
+                "personal material evidence requires an available confirmed annotation"
+            )
+        if (
+            annotation.get("material_id") != str(evidence.material_id)
+            or annotation.get("parse_id") != str(evidence.parse_id)
+            or annotation.get("segment_id") != evidence.segment_id
+            or annotation.get("locator") != evidence.locator
+            or evidence.evidence_ref_id
+            != f"analysis-annotation:{annotation_id}"
+            or evidence.source_id != f"material-segment:{evidence.segment_id}"
+        ):
+            raise ValueError("personal material evidence locator does not match analysis")
+
+    return validate
 
 
 def _analysis_handoff_payload(
