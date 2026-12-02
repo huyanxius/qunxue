@@ -12,7 +12,7 @@ import shutil
 import tarfile
 import tempfile
 
-from receiver import MAX_ARCHIVE, extract, sha256
+from receiver import MAX_ARCHIVE, extract, migration_changes, sha256
 
 
 @dataclass(frozen=True)
@@ -32,12 +32,16 @@ class ArtifactPin:
 
 
 @contextmanager
-def materialize_release(target, baselines=()):
-    """Follow pinned full → delta chain using exactly the receiver byte checks."""
+def _materialize_release(target, baselines, *, check_migrations_from=None):
+    if check_migrations_from is not None and (
+        not baselines or baselines[-1].revision != check_migrations_from
+    ):
+        raise ValueError("The declared migration predecessor must match the final pinned baseline")
     if len(baselines) > 32:
         raise ValueError("Baseline chain exceeds the offline materialization bound")
     with tempfile.TemporaryDirectory(prefix="qunxue-release-replay-") as tmp:
         previous = None
+        transition = None
         for index, pin in enumerate((*baselines, target)):
             pin.verify()
             stage = Path(tmp) / str(index)
@@ -45,9 +49,28 @@ def materialize_release(target, baselines=()):
             pin.verify()
             if manifest["version"] != (1 if previous is None else 2):
                 raise ValueError("Expected one full release followed by verified deltas")
+            if check_migrations_from is not None and index == len(baselines):
+                predecessor = baselines[-1]
+                try:
+                    additions = migration_changes(previous, stage, manifest["migration_policy"])
+                except (RuntimeError, SyntaxError) as exc:
+                    raise ValueError(f"Migration transition from {predecessor.revision}: {exc}") from exc
+                transition = {
+                    "predecessor_revision": predecessor.revision,
+                    "predecessor_artifact_sha256": predecessor.sha256,
+                    "additions": sorted(additions),
+                    "receiver_acceptance_verified": False,
+                }
             if previous is not None:
                 shutil.rmtree(previous)
             previous = stage
+        yield stage, manifest, transition
+
+
+@contextmanager
+def materialize_release(target, baselines=()):
+    """Follow pinned full → delta chain using exactly the receiver byte checks."""
+    with _materialize_release(target, baselines) as (stage, manifest, _):
         yield stage, manifest
 
 
@@ -79,13 +102,19 @@ def main():
     parser.add_argument('--baseline', nargs=3, action='append', default=[],
                         metavar=('ARCHIVE', 'REVISION', 'SHA256'),
                         help='Pinned full archive then any prior deltas, oldest first; repeat as needed')
+    parser.add_argument('--check-migrations-from', metavar='REVISION',
+                        help='Offline check of the final delta against this caller-verified predecessor revision')
     args = parser.parse_args()
     target = ArtifactPin(args.artifact, args.sha256, args.revision)
     baselines = tuple(ArtifactPin(Path(path), digest, revision)
                       for path, revision, digest in args.baseline)
     try:
-        with materialize_release(target, baselines) as (stage, manifest):
+        with _materialize_release(
+            target, baselines, check_migrations_from=args.check_migrations_from,
+        ) as (stage, manifest, transition):
             report = receipt(stage, manifest, target, baselines)
+            if transition is not None:
+                report['migration_transition'] = transition
     except (ValueError, KeyError, TypeError, OSError, RuntimeError, tarfile.TarError) as exc:
         parser.exit(1, 'Release chain verification failed: ' + str(exc) + '\n')
     print(json.dumps(report, sort_keys=True))
