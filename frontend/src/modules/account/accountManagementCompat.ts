@@ -7,31 +7,19 @@ export type ErrorEnvelope = {
   }
 }
 
-// This structural seam is shared with the still-raw PATCH responses. The SDK
-// read must also satisfy the same compatibility shape at compile time.
-export type RawPreferences = {
-  locale: string
-  timezone: string
-  research_updates_enabled: boolean
-  model_improvement_allowed: boolean
-  consent_policy_version: string
-  consent_updated_at: string | null
-  version: number
+// Describe only the product fields consumed by the explicit mappers below.
+// The generated SDK checks this projection at the transport boundary.
+type WireKey<Key extends string> = Key extends `${infer Head}${infer Tail}`
+  ? `${Head extends Lowercase<Head> ? Head : `_${Lowercase<Head>}`}${WireKey<Tail>}`
+  : Key
+
+type WireProjection<Model> = {
+  [Key in keyof Model as WireKey<Key & string>]:
+    Model[Key] extends object ? WireProjection<Model[Key]> : Model[Key]
 }
 
-export type RawAccount = {
-  user_id: string
-  email: string
-  display_name: string | null
-  role: AccountProfile['role']
-  status: AccountProfile['status']
-  version: number
-  created_at: string
-  updated_at: string
-  last_login_at: string | null
-  is_protected_admin: boolean
-  preferences: RawPreferences
-}
+export type RawPreferences = WireProjection<AccountPreferences>
+type RawAccount = WireProjection<AccountProfile>
 
 export function accountJson<T>(result: { data?: T; error?: ErrorEnvelope; response?: Response }): T {
   if (result.data !== undefined) return result.data
