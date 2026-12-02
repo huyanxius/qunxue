@@ -1,0 +1,34 @@
+import type { AppLocale } from '../../i18n/appLocale'
+
+const zh = {
+  kicker: '版本记录',
+  heading: '可恢复历史',
+  version: (version: number) => `第 ${version} 版`,
+  current: '当前版本',
+  confirmed: '正式版',
+  restoredFrom: (version: number) => `由第 ${version} 版恢复`,
+  restore: (version: number) => `恢复第 ${version} 版`,
+  restored: (version: number) => `已从第 ${version} 版创建新的可编辑版本。`,
+  failed: '版本恢复失败，请重试。',
+  actor: { you: '你', agent: 'Agent 建议（已接受）' },
+}
+
+const copyByLocale = {
+  'zh-CN': zh,
+  'en-US': {
+    kicker: 'Version records',
+    heading: 'Restorable versions',
+    version: (version: number) => `Version ${version}`,
+    current: 'Current version',
+    confirmed: 'Final version',
+    restoredFrom: (version: number) => `Restored from version ${version}`,
+    restore: (version: number) => `Restore version ${version}`,
+    restored: (version: number) => `Created a new editable version from version ${version}.`,
+    failed: 'Could not restore the version. Try again.',
+    actor: { you: 'You', agent: 'Accepted Agent suggestion' },
+  },
+} satisfies Record<AppLocale, typeof zh>
+
+export function getM5VersionHistoryCopy(locale: AppLocale) {
+  return copyByLocale[locale]
+}
