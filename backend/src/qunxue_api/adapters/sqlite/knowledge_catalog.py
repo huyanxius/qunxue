@@ -157,6 +157,41 @@ class SqliteKnowledgeCatalog(KnowledgeCatalog):
                 row = self._publish_preview(session)
             return _release_ref(row)
 
+    def prepare_preview(
+        self, *, expected_content_hash: str, expected_migration_heads: frozenset[str]
+    ) -> KnowledgeReleaseRef:
+        """Operator-only preparation; use exactly the checked source and schema."""
+        imported_entries = _preview_maintenance_entries(self._knowledge_root)
+        content_hash = _release_hash(imported_entries)
+        if content_hash != expected_content_hash:
+            raise ValueError("knowledge preview source does not match the expected content hash")
+        with self._database.session(immediate=True) as session:
+            heads = frozenset(session.scalars(text("SELECT version_num FROM alembic_version")))
+            if not expected_migration_heads or heads != expected_migration_heads:
+                raise ValueError("target database migration heads do not match this release")
+            existing = _release_with_hash(session, content_hash)
+            if existing is not None:
+                if (
+                    existing.knowledge_release_id != _preview_release_id(content_hash)
+                    or existing.level != KnowledgeReleaseLevel.PREVIEW.value
+                    or existing.build_config_version != _BUILD_CONFIG_VERSION
+                ):
+                    raise ValueError("existing knowledge preview identity does not match snapshot")
+                parallel_pointer = session.scalar(
+                    select(KnowledgeReleaseRow.knowledge_release_id)
+                    .where(
+                        KnowledgeReleaseRow.level == KnowledgeReleaseLevel.PREVIEW.value,
+                        KnowledgeReleaseRow.is_current.is_(True),
+                        KnowledgeReleaseRow.knowledge_release_id != existing.knowledge_release_id,
+                    )
+                    .limit(1)
+                )
+                if existing.is_current and parallel_pointer is None:
+                    return _release_ref(existing)
+            return _release_ref(
+                self._publish_preview_snapshot(session, imported_entries, content_hash, existing)
+            )
+
     def existing_release(
         self, *, purpose: KnowledgeUsePurpose,
     ) -> KnowledgeReleaseRef | None:
@@ -965,12 +1000,20 @@ class SqliteKnowledgeCatalog(KnowledgeCatalog):
             )
             return _manifest(release)
 
-    def _publish_preview(self, session: object) -> KnowledgeReleaseRow:
+    def _publish_preview(self, session: Session) -> KnowledgeReleaseRow:
         imported_entries = _imported_entries(self._knowledge_root)
         content_hash = _release_hash(imported_entries)
-        existing = session.scalar(
-            select(KnowledgeReleaseRow).where(KnowledgeReleaseRow.content_hash == content_hash)
+        return self._publish_preview_snapshot(
+            session, imported_entries, content_hash, _release_with_hash(session, content_hash)
         )
+
+    @staticmethod
+    def _publish_preview_snapshot(
+        session: Session,
+        imported_entries: tuple[_ImportedEntry, ...],
+        content_hash: str,
+        existing: KnowledgeReleaseRow | None,
+    ) -> KnowledgeReleaseRow:
         if existing is not None:
             session.execute(
                 update(KnowledgeReleaseRow)
@@ -1024,7 +1067,7 @@ class SqliteKnowledgeCatalog(KnowledgeCatalog):
                 )
             )
         )
-        release_id = f"knowledge-preview-{content_hash.removeprefix('sha256:')}"
+        release_id = _preview_release_id(content_hash)
         now = datetime.now(UTC)
         manifest = {
             "knowledge_ids": [item.entry.knowledge_id for item in imported_entries],
@@ -1529,11 +1572,34 @@ def _object_hash(value: object) -> str:
     return _hash(serialized)
 
 
-def _imported_entries(knowledge_root: Path) -> tuple[_ImportedEntry, ...]:
+def knowledge_preview_content_hash(knowledge_root: Path) -> str:
+    """Fingerprint the packaged projection without a database or any publication."""
+    return _release_hash(_preview_maintenance_entries(knowledge_root))
+
+
+def _preview_maintenance_entries(knowledge_root: Path) -> tuple[_ImportedEntry, ...]:
+    if knowledge_root != knowledge_root.resolve(strict=True) or not knowledge_root.is_dir():
+        raise ValueError("knowledge source must be a canonical release directory")
+    imported = _imported_entries(knowledge_root, require_regular=True)
+    if not imported:
+        raise ValueError("cannot prepare an empty knowledge preview")
+    return imported
+
+
+def _imported_entries(
+    knowledge_root: Path, *, require_regular: bool = False
+) -> tuple[_ImportedEntry, ...]:
     imported = []
     seen_ids: set[str] = set()
     for dimension in _DIMENSION_DIRECTORIES:
-        for source_path in sorted((knowledge_root / dimension).glob("*.md")):
+        directory = knowledge_root / dimension
+        if require_regular and (
+            directory.is_symlink() or (directory.exists() and not directory.is_dir())
+        ):
+            raise ValueError("knowledge source dimension must be a regular release directory")
+        for source_path in sorted(directory.glob("*.md")):
+            if require_regular and (source_path.is_symlink() or not source_path.is_file()):
+                raise ValueError("knowledge source must contain regular Markdown files")
             source_bytes = source_path.read_bytes()
             markdown = source_bytes.decode("utf-8")
             source_hash = f"sha256:{sha256(source_bytes).hexdigest()}"
@@ -1550,6 +1616,16 @@ def _imported_entries(knowledge_root: Path) -> tuple[_ImportedEntry, ...]:
                     )
                 )
     return tuple(sorted(imported, key=lambda item: item.entry.knowledge_id))
+
+
+def _release_with_hash(session: Session, content_hash: str) -> KnowledgeReleaseRow | None:
+    return session.scalar(
+        select(KnowledgeReleaseRow).where(KnowledgeReleaseRow.content_hash == content_hash)
+    )
+
+
+def _preview_release_id(content_hash: str) -> str:
+    return f"knowledge-preview-{content_hash.removeprefix('sha256:')}"
 
 
 def _release_hash(imported_entries: tuple[_ImportedEntry, ...]) -> str:
