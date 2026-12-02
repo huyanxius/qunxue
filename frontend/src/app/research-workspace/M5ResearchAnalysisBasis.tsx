@@ -1,27 +1,30 @@
 import type { M5ResearchAnalysisBasis as M5ResearchAnalysisBasisData } from '../../api/m5ResearchDelivery'
+import { useAppLocale } from '../../i18n/appLocale'
+import { getM5ResearchAnalysisBasisCopy } from './m5ResearchAnalysisBasisCopy'
 
 export function M5ResearchAnalysisBasis({
   basis,
 }: {
   basis: M5ResearchAnalysisBasisData | null
 }) {
+  const copy = getM5ResearchAnalysisBasisCopy(useAppLocale().locale)
   const version = basis?.contentHash.replace(/^sha256:/, '').slice(0, 12)
 
   return (
-    <section className="m5-analysis-basis" role="region" aria-label="本版材料分析依据">
+    <section className="m5-analysis-basis" role="region" aria-label={copy.region}>
       <header>
-        <strong>材料分析依据</strong>
+        <strong>{copy.title}</strong>
         {basis ? (
-          <span>{basis.codes.length} 个编码 · {basis.memos.length} 则备忘 · {basis.comparisons.length} 项案例比较</span>
+          <span>{copy.counts(basis.codes.length, basis.memos.length, basis.comparisons.length)}</span>
         ) : null}
       </header>
 
-      {!basis ? <p>本版尚未纳入已确认的个人材料分析。</p> : (
+      {!basis ? <p>{copy.none}</p> : (
         <>
           <div className="m5-analysis-basis__items">
             {basis.codes.map((code) => (
               <div key={code.id}>
-                <span>编码</span>
+                <span>{copy.code}</span>
                 <strong>{code.label}</strong>
                 <p>{code.definition}</p>
               </div>
@@ -34,7 +37,7 @@ export function M5ResearchAnalysisBasis({
             ))}
             {basis.comparisons.map((comparison) => (
               <div key={comparison.id}>
-                <span>案例比较</span>
+                <span>{copy.comparison}</span>
                 <strong>{comparison.title}</strong>
                 <p>{comparison.theoryImplication}</p>
               </div>
@@ -42,9 +45,9 @@ export function M5ResearchAnalysisBasis({
           </div>
           <footer>
             {basis.unavailableAnnotationCount > 0 ? (
-              <span>{basis.unavailableAnnotationCount} 处原文已删除，仅保留来源记录</span>
-            ) : <span>原文位置均可追溯</span>}
-            {version ? <span>依据版本 {version}</span> : null}
+              <span>{copy.missing(basis.unavailableAnnotationCount)}</span>
+            ) : <span>{copy.traceable}</span>}
+            {version ? <span>{copy.version(version)}</span> : null}
           </footer>
         </>
       )}
