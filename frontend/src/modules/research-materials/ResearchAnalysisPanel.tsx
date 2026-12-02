@@ -2,9 +2,11 @@ import { BrandLoading } from '../../ui/BrandLoading'
 import { WarningCircleIcon } from '@phosphor-icons/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { useAppLocale } from '../../i18n/appLocale'
 import type { ResearchAnalysisDecision } from './ResearchAnalysisCandidateCard'
 import { ResearchAnalysisWorkspace } from './ResearchAnalysisWorkspace'
 import { ResearchCyclePanel } from './ResearchCyclePanel'
+import { getAnalysisPanelReviewFeedback, type AnalysisReviewOutcome } from './analysisPanelReviewFeedback'
 import {
   attachAnalysisMemo,
   configureCodebookEntry,
@@ -52,6 +54,11 @@ type ResearchAnalysisPanelProps = {
   readonly refreshKey?: number
 }
 
+type ReviewNotice = {
+  readonly taskId: string
+  readonly outcome: AnalysisReviewOutcome | null
+}
+
 /**
  * 分析：把材料里已经标出来的片段收拢成编码、主题和案例比较。
  *
@@ -60,6 +67,7 @@ type ResearchAnalysisPanelProps = {
  * 页头。拆开之后，各自只对自己的任务负责，共享的只有下面那层 API。
  */
 export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false, onChanged }: ResearchAnalysisPanelProps) {
+  const { locale } = useAppLocale()
   const [snapshot, setSnapshot] = useState<ResearchAnalysisSnapshot | null>(null)
   const [cycle, setCycle] = useState<ResearchCycleSnapshot | null>(null)
   const [materials, setMaterials] = useState<readonly ResearchMaterial[]>([])
@@ -67,10 +75,19 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
   const [cycleLoading, setCycleLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [cycleError, setCycleError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | ReviewNotice | null>(null)
   const loadGeneration = useRef(0)
   const abortRef = useRef<AbortController | null>(null)
   const cycleAbortRef = useRef<AbortController | null>(null)
+  const visibleNotice = typeof notice === 'string'
+    ? notice
+    : notice && notice.taskId === taskId && notice.outcome
+      ? getAnalysisPanelReviewFeedback(locale, notice.outcome)
+      : null
+
+  useEffect(() => {
+    setNotice((current) => current && typeof current !== 'string' && current.taskId !== taskId ? null : current)
+  }, [taskId])
 
   const loadAnalysis = useCallback(async (signal?: AbortSignal) => {
     const generation = ++loadGeneration.current
@@ -136,12 +153,27 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
     }
   }, [snapshot, taskId])
 
-  async function refreshAfter(operation: () => Promise<unknown>, done: string) {
-    setError(null)
-    setNotice(null)
+  async function withReviewNotice(outcome: AnalysisReviewOutcome, operation: () => Promise<unknown>) {
+    // The pending ticket hides the previous result. Only its own successful action can finish it.
+    const pending: ReviewNotice = { taskId, outcome: null }
+    setNotice(pending)
     await operation()
-    await loadAnalysis()
-    setNotice(done)
+    setNotice((current) => current === pending ? { taskId, outcome } : current)
+  }
+
+  async function refreshAfter(operation: () => Promise<unknown>, done: string | AnalysisReviewOutcome) {
+    setError(null)
+    const refresh = async () => {
+      await operation()
+      await loadAnalysis()
+    }
+    if (typeof done === 'string') {
+      setNotice(null)
+      await refresh()
+      setNotice(done)
+    } else {
+      await withReviewNotice(done, refresh)
+    }
     onChanged?.()
   }
 
@@ -164,19 +196,21 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
   }
 
   async function decideCode(codeId: string, decision: ResearchAnalysisDecision, reason: string, expectedVersion: number) {
-    const updated = await decideAnalysisCode(taskId, codeId, { decision, reason, expected_version: expectedVersion })
-    setSnapshot((current) => current
-      ? { ...current, codes: current.codes.map((code) => code.code_id === updated.code_id ? updated : code) }
-      : current)
-    setNotice(decision === 'confirmed' ? '候选编码已确认。' : '候选编码已拒绝。')
+    await withReviewNotice({ kind: 'code', decision }, async () => {
+      const updated = await decideAnalysisCode(taskId, codeId, { decision, reason, expected_version: expectedVersion })
+      setSnapshot((current) => current
+        ? { ...current, codes: current.codes.map((code) => code.code_id === updated.code_id ? updated : code) }
+        : current)
+    })
   }
 
   async function decideMemo(memoId: string, decision: ResearchAnalysisDecision, reason: string, expectedVersion: number) {
-    const updated = await decideAnalysisMemo(taskId, memoId, { decision, reason, expected_version: expectedVersion })
-    setSnapshot((current) => current
-      ? { ...current, memos: current.memos.map((memo) => memo.memo_id === updated.memo_id ? updated : memo) }
-      : current)
-    setNotice(decision === 'confirmed' ? '备忘草稿已确认。' : '备忘草稿已拒绝。')
+    await withReviewNotice({ kind: 'memo', decision }, async () => {
+      const updated = await decideAnalysisMemo(taskId, memoId, { decision, reason, expected_version: expectedVersion })
+      setSnapshot((current) => current
+        ? { ...current, memos: current.memos.map((memo) => memo.memo_id === updated.memo_id ? updated : memo) }
+        : current)
+    })
   }
 
   async function decidePlan(planId: string, body: DecideCodingPlanInput) {
@@ -206,11 +240,12 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
   }
 
   async function decideComparison(comparisonId: string, decision: ResearchAnalysisDecision, reason: string, expectedVersion: number) {
-    const updated = await decideCaseComparison(taskId, comparisonId, { decision, reason, expected_version: expectedVersion })
-    setSnapshot((current) => current
-      ? { ...current, comparisons: current.comparisons.map((item) => item.comparison_id === updated.comparison_id ? updated : item) }
-      : current)
-    setNotice(decision === 'confirmed' ? '案例比较已确认。' : '案例比较已拒绝。')
+    await withReviewNotice({ kind: 'comparison', decision }, async () => {
+      const updated = await decideCaseComparison(taskId, comparisonId, { decision, reason, expected_version: expectedVersion })
+      setSnapshot((current) => current
+        ? { ...current, comparisons: current.comparisons.map((item) => item.comparison_id === updated.comparison_id ? updated : item) }
+        : current)
+    })
   }
 
   async function configureCodebook(codeId: string, body: ConfigureCodebookEntryInput) {
@@ -226,7 +261,7 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
   }
 
   async function confirmTheme(themeId: string, reason: string, expectedVersion: number) {
-    await refreshAfter(() => confirmAnalysisTheme(taskId, themeId, reason, expectedVersion), '候选主题已确认。')
+    await refreshAfter(() => confirmAnalysisTheme(taskId, themeId, reason, expectedVersion), { kind: 'theme', decision: 'confirmed' })
   }
 
   async function attachMemo(body: CreateAnalysisMemoLinkInput) {
@@ -257,7 +292,7 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
         </p>
       </header> : null}
 
-      {notice ? <p className="qx-message is-success" role="status">{notice}</p> : null}
+      {visibleNotice ? <p className="qx-message is-success" role="status">{visibleNotice}</p> : null}
       {error ? <p className="qx-message is-error" role="alert"><WarningCircleIcon size={15} aria-hidden="true" />{error}</p> : null}
       {cycleError ? <p className="qx-message is-error" role="alert"><WarningCircleIcon size={15} aria-hidden="true" />{cycleError}</p> : null}
       {cycleLoading && !cycle ? <BrandLoading compact message="正在整理证据缺口" /> : null}
