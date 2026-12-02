@@ -160,18 +160,28 @@ def list_research_tasks(
     limit: int = Query(default=20, ge=1, le=100),
 ) -> ResearchTaskPageResponse:
     tasks = service.list_for_user(current.user.user_id, limit=limit)
+    # The owner-scoped page bounds both lookups. Navigation uses IDs/status,
+    # not the saved research text or evidence bundles.
+    candidate_ids = phenomenon_service.current_candidate_ids(tuple(task.task_id for task in tasks))
     with request.app.state.research_navigation_match_reader_scope() as matches:
-        return ResearchTaskPageResponse(
-            items=[
-                _navigation_response(
-                    task,
-                    phenomenon_service.progress(task.task_id),
-                    match_status=_match_status(matches, task),
-                )
-                for task in tasks
-            ],
-            next_cursor=None,
+        match_statuses = matches.statuses_for_runs(
+            tuple(
+                task.current_match_run_id for task in tasks if task.current_match_run_id is not None
+            )
         )
+    return ResearchTaskPageResponse(
+        items=[
+            _navigation_projection(
+                task,
+                candidate_ids.get(task.task_id),
+                match_status=match_statuses.get(task.current_match_run_id)
+                if task.current_match_run_id is not None
+                else None,
+            )
+            for task in tasks
+        ],
+        next_cursor=None,
+    )
 
 
 @router.get(
@@ -251,6 +261,16 @@ def _navigation_response(
     *,
     match_status: str | None = None,
 ) -> ResearchTaskNavigationResponse:
+    candidate_id = progress.candidate.candidate_id if progress.candidate is not None else None
+    return _navigation_projection(task, candidate_id, match_status=match_status)
+
+
+def _navigation_projection(
+    task: ResearchTask,
+    candidate_id: UUID | None,
+    *,
+    match_status: str | None = None,
+) -> ResearchTaskNavigationResponse:
     navigation_by_status = {
         ResearchTaskStatus.DRAFT: (
             ResearchTaskLifecycleStatus.DRAFT,
@@ -295,7 +315,7 @@ def _navigation_response(
         ),
     }
     lifecycle_status, current_stage, action = navigation_by_status[task.status]
-    if task.status is ResearchTaskStatus.DRAFT and progress.candidate is not None:
+    if task.status is ResearchTaskStatus.DRAFT and candidate_id is not None:
         lifecycle_status = ResearchTaskLifecycleStatus.IN_PROGRESS
         current_stage = ResearchTaskStage.PHENOMENON_CONFIRMATION
         action = ResearchTaskNavigationAction.CONFIRM_PHENOMENON
@@ -398,10 +418,7 @@ def _navigation_response(
         seed_theory_name=task.seed_theory_name,
         phenomenon_summary=phenomenon_summary,
         adopted_theory_count=task.adopted_theory_count,
-        current_phenomenon_candidate_id=(
-            task.current_phenomenon_candidate_id
-            or (progress.candidate.candidate_id if progress.candidate else None)
-        ),
+        current_phenomenon_candidate_id=task.current_phenomenon_candidate_id or candidate_id,
         current_material_intake_run_id=task.current_material_intake_run_id,
         current_match_run_id=task.current_match_run_id,
         current_theory_plan_id=task.current_theory_plan_id,
