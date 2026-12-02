@@ -857,6 +857,27 @@ class SqliteResearchAnalysisRepository:
         self._ensure_same_scope(persisted, value)
         return persisted
 
+    def get_matrix_cell_by_position(
+        self,
+        *,
+        user_id: UUID,
+        task_id: UUID,
+        case_profile_id: UUID,
+        subject_kind: MatrixSubjectKind,
+        subject_id: UUID,
+    ) -> CaseThemeMatrixCell | None:
+        return _matrix_cell(
+            self._session.scalar(
+                select(ResearchMatrixCellRow).where(
+                    ResearchMatrixCellRow.user_id == str(user_id),
+                    ResearchMatrixCellRow.task_id == str(task_id),
+                    ResearchMatrixCellRow.case_profile_id == str(case_profile_id),
+                    ResearchMatrixCellRow.subject_kind == subject_kind.value,
+                    ResearchMatrixCellRow.subject_id == str(subject_id),
+                )
+            )
+        )
+
     def list_matrix_cells(self, *, user_id: UUID, task_id: UUID) -> tuple[CaseThemeMatrixCell, ...]:
         rows = self._session.scalars(
             select(ResearchMatrixCellRow)

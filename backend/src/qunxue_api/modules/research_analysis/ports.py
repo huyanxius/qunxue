@@ -16,6 +16,7 @@ from qunxue_api.modules.research_analysis.qualitative_workspace import (
     AnalysisTheme,
     CaseThemeMatrixCell,
     CodebookEntry,
+    MatrixSubjectKind,
     MethodPresetSelection,
 )
 
@@ -81,6 +82,15 @@ class ResearchAnalysisRepository(Protocol):
         self, *, user_id: UUID, task_id: UUID
     ) -> tuple[AnalysisCaseProfile, ...]: ...
     def add_matrix_cell(self, value: CaseThemeMatrixCell) -> CaseThemeMatrixCell: ...
+    def get_matrix_cell_by_position(
+        self,
+        *,
+        user_id: UUID,
+        task_id: UUID,
+        case_profile_id: UUID,
+        subject_kind: MatrixSubjectKind,
+        subject_id: UUID,
+    ) -> CaseThemeMatrixCell | None: ...
     def list_matrix_cells(
         self, *, user_id: UUID, task_id: UUID
     ) -> tuple[CaseThemeMatrixCell, ...]: ...
