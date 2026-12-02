@@ -249,7 +249,7 @@ export function ResearchDocumentWorkbench({
   onWorkspaceContextChange,
 }: ResearchDocumentWorkbenchProps) {
   const { locale } = useAppLocale()
-  const { toolbar: toolbarCopy, history: historyCopy } = getResearchDocumentWorkbenchCopy(locale)
+  const { toolbar: toolbarCopy, history: historyCopy, theoryConfirmation: theoryConfirmationCopy } = getResearchDocumentWorkbenchCopy(locale)
   const { task_id: taskId, stage: stageParam } = useParams<{ task_id: string; stage?: string }>()
   const location = useLocation()
   const navigate = useNavigate()
@@ -1138,7 +1138,12 @@ export function ResearchDocumentWorkbench({
               </article>)}
               {selectedTheoryIds.length > 1 ? <fieldset className="theory-relation-editor"><legend>说明组合理论的关系</legend><textarea aria-label="组合关系说明" value={relationDraft.explanation} onChange={(event) => setRelationDraft((current) => ({ ...current, explanation: event.target.value }))} placeholder="两个理论如何共同解释研究问题" /><textarea aria-label="前提兼容性" value={relationDraft.premise} onChange={(event) => setRelationDraft((current) => ({ ...current, premise: event.target.value }))} placeholder="两者前提在哪些条件下兼容" /><textarea aria-label="支持证据要求" value={relationDraft.supporting} onChange={(event) => setRelationDraft((current) => ({ ...current, supporting: event.target.value }))} placeholder="什么证据支持组合解释" /><textarea aria-label="排除证据要求" value={relationDraft.excluding} onChange={(event) => setRelationDraft((current) => ({ ...current, excluding: event.target.value }))} placeholder="什么证据会排除组合解释" /><textarea aria-label="区分证据要求" value={relationDraft.distinguishing} onChange={(event) => setRelationDraft((current) => ({ ...current, distinguishing: event.target.value }))} placeholder="什么证据能区分各理论贡献" /></fieldset> : null}
               <button type="button" disabled={Object.keys(pendingTheoryDecisions).length !== matchRun.candidate_page.candidates.length || !multiTheoryRelationReady} onClick={() => void submitTheoryDecisions()}>保存完整理论决定</button>
-              {decisionSet ? <button type="button" disabled={!decisionSet.allowed_actions.includes('confirm_theory_plan')} onClick={() => void confirmTheoryPlanChoice()}>确认理论方案，进入 M5</button> : null}
+              {decisionSet ? <button type="button" disabled={!decisionSet.allowed_actions.includes('confirm_theory_plan')} onClick={() => void confirmTheoryPlanChoice()}>
+                {embedded ? theoryConfirmationCopy.confirmEmbedded : theoryConfirmationCopy.confirmStandalone}
+              </button> : null}
+              {embedded && (decisionSet ? decisionSet.allowed_actions.includes('confirm_theory_plan') : navigation?.current_theory_plan_id)
+                ? <p>{theoryConfirmationCopy.continueInWriting}</p>
+                : null}
             </section> : null}
             {document ? <>
               <section className="document-formatting" aria-label="论文与引用格式">

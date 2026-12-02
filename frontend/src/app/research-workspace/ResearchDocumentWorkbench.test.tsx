@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Fragment, type ReactNode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import * as researchApi from '../../api/researchWorkspace'
+import { AppLocaleProvider } from '../../i18n/AppLocaleProvider'
 import * as researchAnalysisApi from '../../modules/research-materials'
 import type { AgentConversation } from '../../modules/research-agent'
 import { ResearchDocumentWorkbench } from './ResearchDocumentWorkbench'
@@ -666,7 +667,7 @@ describe('ResearchDocumentWorkbench', () => {
     ])
   })
 
-  it('enters M5 only through the latest server resume path after theory-plan confirmation', async () => {
+  function mockTheoryDecisionForConfirmation() {
     const navigation = {
       task_id: 'task-1',
       current_match_run_id: 'match-1',
@@ -696,28 +697,78 @@ describe('ResearchDocumentWorkbench', () => {
         }],
       },
     } as never)
-    vi.spyOn(researchApi, 'confirmTheoryPlan').mockResolvedValue({ data: { theory_plan_id: 'plan-1' } } as never)
-    vi.spyOn(researchApi, 'readResearchTaskNavigationViaApi').mockResolvedValue({
+    const confirm = vi.spyOn(researchApi, 'confirmTheoryPlan').mockResolvedValue({ data: { theory_plan_id: 'plan-1' } } as never)
+    const resume = vi.spyOn(researchApi, 'readResearchTaskNavigationViaApi').mockResolvedValue({
       ...navigation,
+      current_theory_plan_id: 'plan-1',
       resume_path: '/research/task-1/framework',
     } as never)
+    return { confirm, resume }
+  }
 
+  it.each([
+    { locale: 'zh-CN', button: '确认理论方案，进入 M5' },
+    { locale: 'en-US', button: 'Confirm theory plan and continue to M5' },
+  ])('enters M5 only through the latest server resume path after standalone confirmation ($locale)', async ({ locale, button }) => {
+    mockTheoryDecisionForConfirmation()
+    window.localStorage.setItem('qunxue.interface-locale', locale)
     render(
-      <MemoryRouter initialEntries={['/research/task-1/match']}>
-        <Routes>
-          <Route path="/research/:task_id/match" element={<ResearchDocumentWorkbench />} />
-          <Route path="/research/:task_id/framework" element={<h1>M5 服务端恢复目标</h1>} />
-        </Routes>
-      </MemoryRouter>,
+      <AppLocaleProvider>
+        <MemoryRouter initialEntries={['/research/task-1/match']}>
+          <Routes>
+            <Route path="/research/:task_id/match" element={<ResearchDocumentWorkbench />} />
+            <Route path="/research/:task_id/framework" element={<h1>M5 服务端恢复目标</h1>} />
+          </Routes>
+        </MemoryRouter>
+      </AppLocaleProvider>,
     )
 
     expect(screen.queryByText('release-formal-1')).not.toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: /^研究章节：/ }))
     fireEvent.click(await screen.findByRole('button', { name: '研究章节：候选理论' }))
-    fireEvent.click(await screen.findByRole('button', { name: '确认理论方案，进入 M5' }))
+    fireEvent.click(await screen.findByRole('button', { name: button }))
 
     expect(await screen.findByRole('heading', { name: 'M5 服务端恢复目标' })).toBeVisible()
     await waitFor(() => expect(researchApi.readResearchTaskNavigationViaApi).toHaveBeenCalledWith('task-1'))
+  })
+
+  it.each([
+    { locale: 'zh-CN', button: '确认理论方案', hint: '确认后，在工具栏选择「文稿」继续。' },
+    { locale: 'en-US', button: 'Confirm theory plan', hint: 'After confirming, choose Writing in the toolbar to continue.' },
+  ])('explains the manual Writing handoff around an embedded confirmation ($locale)', async ({ locale, button, hint }) => {
+    const { confirm, resume } = mockTheoryDecisionForConfirmation()
+    confirm.mockResolvedValueOnce({ error: { code: 'forbidden' } } as never)
+    window.localStorage.setItem('qunxue.interface-locale', locale)
+    render(
+      <AppLocaleProvider>
+        <MemoryRouter initialEntries={['/research/task-1/workspace/theory']}>
+          <Routes>
+            <Route path="/research/:task_id/workspace/theory" element={<ResearchDocumentWorkbench embedded workspaceMode="match" focusDocument initialSectionId="candidate_theories" />} />
+            <Route path="/research/:task_id/framework" element={<h1>M5 服务端恢复目标</h1>} />
+          </Routes>
+        </MemoryRouter>
+      </AppLocaleProvider>,
+    )
+
+    const action = await screen.findByRole('button', { name: button })
+    expect(screen.getByText(hint, { exact: true })).toBeVisible()
+    await act(async () => { fireEvent.click(action) })
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(resume).not.toHaveBeenCalled()
+    expect(action).toBeEnabled()
+    expect(screen.getByText(hint, { exact: true })).toBeVisible()
+
+    fireEvent.click(action)
+    await waitFor(() => expect(screen.queryByRole('button', { name: button })).not.toBeInTheDocument())
+    expect(await screen.findByText(hint, { exact: true })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'M5 服务端恢复目标' })).not.toBeInTheDocument()
+    expect(resume).toHaveBeenCalledOnce()
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(confirm).toHaveBeenLastCalledWith({
+      path: { decision_set_id: 'decision-set-1' },
+      headers: { 'Idempotency-Key': expect.any(String) },
+      body: { expected_decision_set_version: 1 },
+    })
   })
 
   it('embeds the requested document section without mounting a second page shell or Agent', async () => {
