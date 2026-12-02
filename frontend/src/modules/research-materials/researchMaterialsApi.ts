@@ -1,5 +1,5 @@
 import { apiClient } from '../../api/client'
-import { createMultipartBody } from '../../api/multipart'
+import { createMultipartBody, supportsNativeMultipart } from '../../api/multipart'
 import {
   prepareAgentMaterialContext as prepareAgentMaterialContextRequest,
   listAgentMaterials as listAgentMaterialsRequest,
@@ -105,24 +105,6 @@ function requireSuccess(result: GeneratedResult<unknown>, fallback: string): voi
 function idempotencyKey() {
   return globalThis.crypto?.randomUUID?.()
     ?? `research-material:${Date.now()}:${Math.random().toString(36).slice(2)}`
-}
-
-function supportsNativeResearchUpload(file: File): boolean {
-  if (typeof window === 'undefined') return false
-  // The native encoder percent-escapes quotes and line breaks in filenames.
-  // Preserve the existing parser-visible filename for these legacy cases.
-  if (/["\\\r\n]/.test(file.name)) return false
-  try {
-    if (!(file instanceof File && file instanceof Blob) || typeof file.stream !== 'function') return false
-    // Some embedded/test DOMs expose FormData from a different realm than
-    // Request. Probe with no file bytes: Request may silently emit text/plain.
-    const probe = new FormData()
-    probe.append('file', new File([], 'multipart-probe'))
-    return new Request('https://multipart-probe.invalid/', { method: 'POST', body: probe })
-      .headers.get('Content-Type')?.startsWith('multipart/form-data;') === true
-  } catch {
-    return false
-  }
 }
 
 async function readLegacyMaterialList(taskId: string, signal?: AbortSignal): Promise<ResearchMaterialListResponse> {
@@ -266,7 +248,7 @@ export async function uploadResearchMaterial(
   uploadRequestKey?: string,
 ): Promise<ResearchMaterial> {
   signal?.throwIfAborted()
-  const multipart = supportsNativeResearchUpload(file) ? undefined : await createMultipartBody([
+  const multipart = supportsNativeMultipart([file]) ? undefined : await createMultipartBody([
     { name: 'file', file },
     { name: 'material_kind', value: materialKind },
     { name: 'defer_processing', value: 'true' },

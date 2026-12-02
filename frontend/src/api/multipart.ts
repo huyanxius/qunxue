@@ -25,6 +25,25 @@ async function readFile(file: File): Promise<Uint8Array<ArrayBuffer>> {
   })
 }
 
+/** Use the SDK's native form serializer only when every filename and Web API are compatible. */
+export function supportsNativeMultipart(files: readonly File[]): boolean {
+  if (typeof window === 'undefined' || files.length === 0) return false
+  // The native encoder percent-escapes quotes and line breaks in filenames.
+  // Preserve the existing parser-visible filename for these legacy cases.
+  if (files.some((file) => /["\\\r\n]/.test(file.name))) return false
+  try {
+    if (!files.every((file) => file instanceof File && file instanceof Blob && typeof file.stream === 'function')) return false
+    // Some embedded/test DOMs expose FormData from a different realm than
+    // Request. Probe with no file bytes: Request may silently emit text/plain.
+    const probe = new FormData()
+    probe.append('file', new File([], 'multipart-probe'))
+    return new Request('https://multipart-probe.invalid/', { method: 'POST', body: probe })
+      .headers.get('Content-Type')?.startsWith('multipart/form-data;') === true
+  } catch {
+    return false
+  }
+}
+
 /**
  * Serialize multipart bytes without passing File objects between DOM realms.
  * Embedded browsers and jsdom can expose mutually incompatible File/FormData
