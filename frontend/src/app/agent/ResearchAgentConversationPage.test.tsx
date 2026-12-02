@@ -879,6 +879,41 @@ describe('ResearchAgentConversationPage', () => {
     )
   })
 
+  it.each([
+    { locale: 'zh-CN', trigger: '查看证据：课程原始标题', panel: '研究面板', action: '打开课程原文' },
+    { locale: 'en-US', trigger: 'View evidence: 课程原始标题', panel: 'Research panel', action: 'Open course source' },
+  ])('localizes the standalone course source action in $locale without altering the citation', async ({
+    locale, trigger, panel, action,
+  }) => {
+    const citation: AgentCitation = {
+      citation_id: 'citation-course-source',
+      source_kind: 'shared_material',
+      knowledge_base_id: 'kb/courses',
+      material_id: 'material 1',
+      segment_id: 'segment:节选',
+      label: '课程原始标题',
+      kind: 'material',
+      excerpt: '原样保留的课程摘录。',
+    }
+    const conversation = conversationFixture({ id: 'conversation-course-source', citations: [citation] })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = urlFor(input)
+      if (url.pathname === `/api/agent/conversations/${conversation.conversation_id}`) return json(conversation)
+      if (url.pathname === '/api/agent/conversations') return json({ items: [] })
+      return json({}, 404)
+    }))
+    const renderAgent = locale === 'en-US' ? renderEnglishPage : renderPage
+    renderAgent('user-agent', `/agent?conversation_id=${conversation.conversation_id}`)
+    fireEvent.click(await screen.findByRole('button', { name: trigger }))
+    fireEvent.click(within(await screen.findByRole('region', { name: panel })).getByRole('button', { name: /课程原始标题/ }))
+
+    expect(await screen.findByRole('link', { name: action })).toHaveAttribute(
+      'href',
+      '/courses?view=student&kb_id=kb%2Fcourses&document_id=material%201&segment_id=segment%3A%E8%8A%82%E9%80%89',
+    )
+    expect(screen.getByText(citation.excerpt!)).toBeVisible()
+  })
+
   it('marks a finished answer as AI-generated', async () => {
     const conversation = conversationFixture({ id: 'conversation-ai-notice' })
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
