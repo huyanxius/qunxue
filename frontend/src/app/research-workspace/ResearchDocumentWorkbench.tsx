@@ -52,6 +52,8 @@ import {
   type DocumentTemplateId,
   type ExportCitation,
 } from '../../modules/research-document'
+import { type DocumentDraftScope, draftPrincipal, sameDraftRevision } from './documentDraftRuntime'
+import { documentDraftRevision, useResearchDocumentDraft } from './useResearchDocumentDraft'
 import { useResearchDocumentVersionHistory } from './useResearchDocumentVersionHistory'
 import './research-document-workbench.css'
 
@@ -189,6 +191,7 @@ type DocumentEditorSession = {
   editor: ResearchEditor
   saveBase: ResearchDocumentResponse | null
   saveInFlight: Promise<ResearchDocumentResponse | null> | null
+  draftLineage: symbol
 }
 
 function ResearchEditorSurface({ editor, restoreFocus }: { editor: ResearchEditor; restoreFocus: RefObject<boolean> }) {
@@ -243,7 +246,11 @@ export function ResearchDocumentWorkbench({
   const navigate = useNavigate()
   const stage = workspaceMode ?? stageParam ?? (location.pathname.endsWith('/framework') ? 'framework' : 'match')
   const mode = stage === 'framework' ? 'framework' : 'match'
-  const account = JSON.stringify(usePrivateQueryKey(userId))
+  const privateKey = usePrivateQueryKey(userId)
+  const [, authenticatedUserId, authenticatedSessionId] = privateKey
+  const account = JSON.stringify(privateKey)
+  const principal = authenticatedUserId && authenticatedSessionId && (!userId || userId === authenticatedUserId)
+    ? draftPrincipal(authenticatedUserId, authenticatedSessionId) : null
   const routeDocumentRequest = useMemo(() => ({ account, taskId, mode, documentId: initialDocumentId } as const), [account, initialDocumentId, mode, taskId])
   const [navigation, setNavigation] = useState<ResearchTaskNavigationResponse | null>(null)
   const [document, setDocument] = useState<ResearchDocumentResponse | null>(null)
@@ -278,6 +285,7 @@ export function ResearchDocumentWorkbench({
   const [researchCycle, setResearchCycle] = useState<ResearchCycleSnapshot | null>(null)
   const [relationDraft, setRelationDraft] = useState({ explanation: '', premise: '', supporting: '', excluding: '', distinguishing: '' })
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'unsaved'>('saved')
+  const [autosavePaused, setAutosavePaused] = useState(false)
   const [agentConversation, setAgentConversation] = useState<AgentConversation | null>(null)
   const [discussion, setDiscussion] = useState<ResearchDiscussion | null>(null)
   const [citationRequest, setCitationRequest] = useState<{ id: string; key: number } | null>(null)
@@ -308,9 +316,12 @@ export function ResearchDocumentWorkbench({
     editor: null,
     saveBase: null,
     saveInFlight: null,
+    draftLineage: Symbol(),
   }), [account, editorDocumentId, editorTaskId])
   const activeEditorSession = useRef<DocumentEditorSession | null>(editorSession)
   const activeRouteDocumentRequest = useRef<typeof routeDocumentRequest | null>(routeDocumentRequest)
+  const activeEditorSection = useRef(activeSectionKey)
+  useLayoutEffect(() => { activeEditorSection.current = activeSectionKey }, [activeSectionKey])
   useLayoutEffect(() => {
     activeEditorSession.current = editorSession
     activeRouteDocumentRequest.current = routeDocumentRequest
@@ -339,6 +350,28 @@ export function ResearchDocumentWorkbench({
     analysisSnapshot: mode === 'match' ? analysisSnapshot : null,
     researchCycle,
   }), manuscriptNodeId, document?.title ?? '研究方案文稿'), [analysisSnapshot, document?.title, mapConversation, matchRun, mode, navigation, pendingTheoryDecisions, researchCycle, sections, taskId, manuscriptNodeId, streamingTurn])
+  // If the workspace writes a canonical URL, wait for that exact document
+  // location before offering a recovery that would otherwise be canceled.
+  const recoveryDocument = loadState === 'ready' && (!onWorkspaceContextChange || document?.document_id === initialDocumentId)
+    ? document : null
+  const draft = useResearchDocumentDraft(principal, routeDocumentRequest, taskId, recoveryDocument, editorSession.draftLineage,
+    JSON.stringify([activeSectionKey, wholeDocument]))
+  const { runtime: draftRuntime } = draft
+  const draftScope = useMemo<DocumentDraftScope | null>(() => (
+    loadState === 'ready' && principal && taskId && document?.task_id === taskId && activeSectionKey
+      ? { principal, taskId, documentId: document.document_id, sectionId: activeSectionKey } : null
+  ), [activeSectionKey, document?.document_id, document?.task_id, loadState, principal, taskId])
+  const activeDraftScope = useRef(draftScope)
+  useLayoutEffect(() => { activeDraftScope.current = draftScope }, [draftScope])
+  const restoringSection = draft.review?.kind === 'restored' && draft.review.draft.scope.sectionId === activeSectionKey && !wholeDocument
+  const dormantRecovery = restoringSection && saveState === 'saved'
+  const visibleDrafts = draft.drafts.filter(item => item.lineage !== editorSession.draftLineage
+    || (document && !sameDraftRevision(item.base, documentDraftRevision(document))))
+  const mustResolveDraft = !restoringSection && visibleDrafts.some(item => item.scope.sectionId === activeSectionKey)
+  const hydrationContent = restoringSection && draft.review ? draft.review.draft.content : editorContent
+  const editorRevisionId = document?.revision_id
+  const editorVersion = document?.version
+
   const editorInstance = useEditor({
     extensions: [StarterKit, Markdown],
     content: editorContent,
@@ -347,20 +380,38 @@ export function ResearchDocumentWorkbench({
     editorProps: { attributes: { 'aria-labelledby': 'research-document-heading' } },
     onBeforeCreate: ({ editor }) => { editorSession.editor = editor },
     onUpdate: ({ editor }) => {
-      if (activeEditorSession.current === editorSession && editorSession.editor === editor) setSaveState('unsaved')
+      if (activeEditorSession.current !== editorSession || editorSession.editor !== editor) return
+      if (mustResolveDraft) return
+      draft.cancelPending()
+      if (draftScope && document && draftRuntime) {
+        const base = editorSession.saveBase && editorSession.saveBase.version > document.version ? editorSession.saveBase : document
+        draftRuntime.capture(draftScope, documentDraftRevision(base), editor.getMarkdown(), editorSession.draftLineage)
+      }
+      setAutosavePaused(false)
+      setSaveState('unsaved')
     },
   }, [editorSession])
   const editor = editorSession.editor === editorInstance ? editorInstance : null
 
   useEffect(() => {
     if (!editor || !activeSectionKey) return
+    // Preserve a live unsaved draft only for the exact baseline being rendered.
+    const local = draftRuntime && activeDraftScope.current && draftRuntime.read(activeDraftScope.current)
+    if (!restoringSection && local?.lineage === editorSession.draftLineage && local.base.revisionId === editorRevisionId
+      && local.base.version === editorVersion && local.content === editor.getMarkdown()) return
     // A server snapshot is not an undoable user edit. A same-revision refetch
     // with the same content should not replace the working draft or selection.
-    if (editor.getMarkdown() !== editorContent) {
-      editor.chain().setMeta('addToHistory', false).setContent(editorContent, { contentType: 'markdown', emitUpdate: false }).run()
+    if (editor.getMarkdown() !== hydrationContent) {
+      editor.chain().setMeta('addToHistory', false).setContent(hydrationContent, { contentType: 'markdown', emitUpdate: false }).run()
     }
+    if (restoringSection) editor.commands.focus('start')
+    setAutosavePaused(false)
     setSaveState('saved')
-  }, [activeSectionKey, document?.revision_id, editor, editorContent])
+  }, [activeSectionKey, draftRuntime, editor, editorRevisionId, editorSession.draftLineage, editorVersion, hydrationContent, restoringSection])
+
+  useLayoutEffect(() => {
+    if (editor && editor.isEditable === mustResolveDraft) editor.setEditable(!mustResolveDraft, false)
+  }, [editor, mustResolveDraft])
 
   useEffect(() => {
     if (document?.formatting) setFormattingDraft(document.formatting)
@@ -591,14 +642,25 @@ export function ResearchDocumentWorkbench({
     }
   }, [embedded, location.pathname, navigate, routeDocumentRequest, taskId])
 
-  const saveSection = useCallback((): Promise<ResearchDocumentResponse | null> => {
+  const saveSection = useCallback((explicit = false): Promise<ResearchDocumentResponse | null> => {
     if (activeEditorSession.current !== editorSession) return Promise.resolve(null)
-    if (!editor || !document || !activeSection) return Promise.resolve(document)
+    if (!editor || !document || !activeSection || (dormantRecovery && !explicit)) return Promise.resolve(document)
+    const stillActive = () => {
+      const current = activeRouteDocumentRequest.current
+      return activeEditorSession.current === editorSession && activeEditorSection.current === activeSection.section_id
+        && (current === routeDocumentRequest || (current?.account === routeDocumentRequest.account
+          && current.taskId === routeDocumentRequest.taskId && current.mode === routeDocumentRequest.mode
+          && current.documentId === document.document_id))
+    }
+    if (!stillActive() || mustResolveDraft) return Promise.resolve(null)
+    if (autosavePaused && !explicit) return Promise.reject(new Error('请先决定如何处理未保存的草稿。'))
     if (editorSession.saveInFlight) return editorSession.saveInFlight
     const base = editorSession.saveBase && editorSession.saveBase.version > document.version
       ? editorSession.saveBase : document
     const content = editor.getMarkdown()
     if (content === base.sections.find(section => section.section_id === activeSection.section_id)?.content) {
+      const local = draftScope && draftRuntime?.read(draftScope)
+      if (local?.content === content) draftRuntime?.discard(local)
       setSaveState('saved')
       setDocument(base)
       return Promise.resolve(base)
@@ -612,6 +674,8 @@ export function ResearchDocumentWorkbench({
         // 中途不回填旧正文，否则会覆盖请求发出后新输入的文字。
         while (true) {
           const pendingContent = editor.getMarkdown()
+          const local = draftScope && draftRuntime?.read(draftScope)
+          const sent = local?.content === pendingContent && sameDraftRevision(local.base, documentDraftRevision(latest)) ? local : null
           const nextSections = latest.sections.map(section => section.section_id === activeSection.section_id
             ? { ...section, content: pendingContent }
             : section)
@@ -622,7 +686,10 @@ export function ResearchDocumentWorkbench({
           })
           // A sent write may finish for its original document; it may neither
           // read from a replacement editor nor publish into that session.
-          if (activeEditorSession.current !== editorSession) return null
+          if (sent && result.data?.document_id === latest.document_id && result.data.task_id === latest.task_id) {
+            draftRuntime?.acknowledge(sent, documentDraftRevision(result.data), result.data.sections.find(section => section.section_id === activeSection.section_id)?.content)
+          }
+          if (!stillActive()) return null
           if (!result.data) throw new Error('自动保存失败，请重试。')
           latest = result.data
           editorSession.saveBase = latest
@@ -632,7 +699,7 @@ export function ResearchDocumentWorkbench({
           return latest
         }
       } catch (error) {
-        if (activeEditorSession.current !== editorSession) return null
+        if (!stillActive()) return null
         throw error
       } finally {
         if (editorSession.saveInFlight === request) editorSession.saveInFlight = null
@@ -640,19 +707,20 @@ export function ResearchDocumentWorkbench({
     })()
     editorSession.saveInFlight = request
     return request
-  }, [activeSection, document, editor, editorSession])
+  }, [activeSection, autosavePaused, document, dormantRecovery, draftRuntime, draftScope, editor, editorSession, mustResolveDraft, routeDocumentRequest])
 
   useEffect(() => {
-    if (saveState !== 'unsaved' || !editor) return
+    if (saveState !== 'unsaved' || !editor || autosavePaused || mustResolveDraft) return
     const timer = window.setTimeout(() => {
       void saveSection().catch((reason: unknown) => {
         if (activeEditorSession.current !== editorSession) return
         setSaveState('unsaved')
+        if (draftScope && draftRuntime?.read(draftScope)) setAutosavePaused(true)
         setError(reason instanceof Error ? reason.message : '自动保存失败。')
       })
     }, 900)
     return () => window.clearTimeout(timer)
-  }, [editor, editorSession, saveSection, saveState])
+  }, [autosavePaused, draftRuntime, draftScope, editor, editorSession, mustResolveDraft, saveSection, saveState])
 
   async function startMatching() {
     const phenomenon = navigation?.phenomenon_summary
@@ -711,7 +779,7 @@ export function ResearchDocumentWorkbench({
   }
 
   async function acceptProposal(proposal: ResearchDocumentProposalResponse) {
-    if (saveState !== 'saved') {
+    if (saveState !== 'saved' || dormantRecovery || mustResolveDraft || autosavePaused) {
       setError('请等待当前编辑保存完成，再检查并接受修改建议。')
       return
     }
@@ -742,7 +810,7 @@ export function ResearchDocumentWorkbench({
   }
 
   async function confirmDocument() {
-    if (!document) return
+    if (!document || dormantRecovery || mustResolveDraft || autosavePaused) return
     const latestDocument = await saveSection() ?? document
     if (activeEditorSession.current !== editorSession) return
     const result = await confirmResearchDocument({ path: { document_id: latestDocument.document_id }, headers: { 'Idempotency-Key': key() }, body: { expected_version: latestDocument.version } })
@@ -766,7 +834,7 @@ export function ResearchDocumentWorkbench({
   }
 
   async function applyFormatting() {
-    if (!document) return
+    if (!document || dormantRecovery || mustResolveDraft || autosavePaused) return
     const latestDocument = await saveSection() ?? document
     if (activeEditorSession.current !== editorSession) return
     if (
@@ -816,7 +884,7 @@ export function ResearchDocumentWorkbench({
   }
 
   async function loadFormalExport() {
-    if (!document) return null
+    if (!document || dormantRecovery || mustResolveDraft || autosavePaused) return null
     // 导出跟随本次编辑保存后的版本，不能在自动保存期间退回旧正文。
     const latestDocument = saveState === 'saved' ? document : await saveSection()
     if (!latestDocument || activeEditorSession.current !== editorSession) return null
@@ -979,8 +1047,12 @@ export function ResearchDocumentWorkbench({
   }
 
   const runtimeBoundary = loadState === 'error'
-  const statusText = saveState === 'saving' ? '正在保存…' : saveState === 'unsaved' ? '有未保存更改' : null
+  const statusText = autosavePaused ? '保存未完成，草稿仍在本标签页' : saveState === 'saving' ? '正在保存…' : saveState === 'unsaved' || dormantRecovery ? '有未保存更改' : null
+  const cannotUseSavedActions = dormantRecovery || mustResolveDraft || autosavePaused
+  const reviewSection = draft.review?.draft.scope.sectionId
+  const comparedDraft = draft.review?.kind === 'compare' ? draft.drafts.find(item => item.scope.sectionId === reviewSection) : null
   function capturePassage(container: HTMLElement) {
+    if (restoringSection) { setSelectedPassage(null); return }
     const selection = window.getSelection()
     if (!selection || !container.contains(selection.anchorNode) || !container.contains(selection.focusNode)) return
     const content = selection.toString().trim().slice(0, 2400)
@@ -1004,15 +1076,15 @@ export function ResearchDocumentWorkbench({
           <details className="document-export-menu">
             <summary className="qx-tool-control" aria-label="导出研究文档"><DownloadSimpleIcon /> 导出</summary>
             <div>
-              <button className="qx-tool-control" type="button" disabled={!document || exportState === 'working'} onClick={() => void exportFormalDocument('markdown')}>下载 Markdown</button>
-              <button className="qx-tool-control" type="button" disabled={!document || exportState === 'working'} onClick={() => void exportFormalDocument('docx')}>下载 DOCX</button>
-              <button className="qx-tool-control" type="button" disabled={!document || exportState === 'working'} onClick={() => void exportFormalDocument('pdf')}>打印或另存 PDF</button>
-              <button className="qx-tool-control" type="button" disabled={!document || exportState === 'working'} onClick={() => void exportFormalDocument('audit')}>下载审计 JSON</button>
+              <button className="qx-tool-control" type="button" disabled={!document || exportState === 'working' || cannotUseSavedActions} onClick={() => void exportFormalDocument('markdown')}>下载 Markdown</button>
+              <button className="qx-tool-control" type="button" disabled={!document || exportState === 'working' || cannotUseSavedActions} onClick={() => void exportFormalDocument('docx')}>下载 DOCX</button>
+              <button className="qx-tool-control" type="button" disabled={!document || exportState === 'working' || cannotUseSavedActions} onClick={() => void exportFormalDocument('pdf')}>打印或另存 PDF</button>
+              <button className="qx-tool-control" type="button" disabled={!document || exportState === 'working' || cannotUseSavedActions} onClick={() => void exportFormalDocument('audit')}>下载审计 JSON</button>
               {docxExportFailed ? <p role="alert">未能下载 DOCX。请保存修改，刷新页面后重试。</p> : null}
               {bibliographyExportFailed ? <p role="alert">未能加载引用排版组件。请保存修改，刷新页面后重试。</p> : null}
             </div>
           </details>
-          <button className="qx-tool-control" type="button" onClick={() => void confirmDocument()} disabled={!document || document.status === 'confirmed'}>{document?.status === 'confirmed' ? '已确认' : '确认版本'}</button>
+          <button className="qx-tool-control" type="button" onClick={() => void confirmDocument()} disabled={!document || document.status === 'confirmed' || cannotUseSavedActions}>{document?.status === 'confirmed' ? '已确认' : '确认版本'}</button>
           {mode === 'framework' && document?.status === 'confirmed' && taskId ? <a href={embedded ? `/research/${taskId}/workspace/method` : `/research/${taskId}/method`}>制定研究方法</a> : null}
           <button type="button" className="qx-tool-control research-document-node__collapse" onClick={(event) => { event.stopPropagation(); setSelectedMapNodeId(null) }}>收起</button>
         </div>
@@ -1020,13 +1092,50 @@ export function ResearchDocumentWorkbench({
 
       <div className="research-document-node__body" onMouseUp={(event) => capturePassage(event.currentTarget)} onKeyUp={(event) => capturePassage(event.currentTarget)}>
         <nav className="research-manuscript-sections" aria-label="文稿章节">
-          <button className="qx-tool-control" type="button" aria-pressed={wholeDocument} onClick={async () => { if (saveState !== 'saved') { try { await saveSection() } catch { setError('请先保存当前修改。'); return } } if (activeEditorSession.current === editorSession) setWholeDocument(true) }}>全文</button>
+          <button className="qx-tool-control" type="button" aria-pressed={wholeDocument} onClick={async () => { if (saveState !== 'saved') { try { await saveSection() } catch { setError('请先保存当前修改。'); return } } if (activeEditorSession.current === editorSession) { draft.close(); setWholeDocument(true) } }}>全文</button>
           {sections.map(section => <button className="qx-tool-control" type="button" key={section.section_id} aria-label={`研究章节：${section.title}`} aria-pressed={!wholeDocument && activeSectionId === section.section_id} onClick={async () => {
             if (saveState !== 'saved') { try { await saveSection() } catch { setError('请先保存当前修改。'); return } }
             if (activeEditorSession.current !== editorSession) return
-            setActiveSectionId(section.section_id); setSelectedPassage(null); setWholeDocument(false)
+            draft.close(); setActiveSectionId(section.section_id); setSelectedPassage(null); setWholeDocument(false)
           }}>{section.title}</button>)}
         </nav>
+        {draft.notice ? <p role="status">{draft.notice}</p> : null}
+        {visibleDrafts.length || restoringSection || autosavePaused ? (
+          <aside className="document-boundary" aria-label="本地草稿">
+            <div>
+              <strong>本地草稿只保留在当前标签页，刷新或关闭可能丢失。</strong>
+              {visibleDrafts.map(item => (
+                <p key={item.scope.sectionId}>
+                  {sections.find(section => section.section_id === item.scope.sectionId)?.title ?? '本节'}有未同步草稿。
+                  <button className="qx-tool-control" type="button" disabled={draft.pending || saveState !== 'saved' || dormantRecovery}
+                    onClick={() => void draft.open(item, sectionId => {
+                      setActiveSectionId(sectionId)
+                      setSelectedPassage(null)
+                      setWholeDocument(false)
+                    })}>{document && sameDraftRevision(item.base, documentDraftRevision(document)) ? '恢复本节草稿' : '查看本节草稿'}</button>
+                  <button className="qx-tool-control" type="button" disabled={draft.pending} onClick={() => {
+                    draftRuntime?.discard(item)
+                    if (item.scope.sectionId === reviewSection) draft.close()
+                  }}>放弃本节草稿</button>
+                </p>
+              ))}
+              {comparedDraft ? <>
+                <p>服务器文稿已更新。下面的本地草稿没有覆盖服务器，可以手动复制。</p>
+                <textarea className="qx-field-control" aria-label="本地草稿（只读）" readOnly value={comparedDraft.content} />
+              </> : null}
+              {dormantRecovery || autosavePaused ? <button className="qx-tool-control" type="button" disabled={saveState === 'saving' || mustResolveDraft}
+                onClick={() => void saveSection(true).catch(() => {
+                  if (activeEditorSession.current !== editorSession) return
+                  setSaveState('unsaved')
+                  setAutosavePaused(true)
+                })}>保存本节草稿</button> : null}
+              {dormantRecovery ? <button className="qx-tool-control" type="button" onClick={() => {
+                draft.close()
+                setSelectedPassage(null)
+              }}>返回服务器正文</button> : null}
+            </div>
+          </aside>
+        ) : null}
         {selectedPassage ? <button className="qx-tool-control" type="button" onMouseDown={event => event.preventDefault()} onClick={() => discuss(selectedPassage)}>讨论选中段落</button> : null}
         <button className="qx-tool-control" type="button" onClick={() => discuss({ title: document?.title ?? '研究方案文稿', sectionId: null, content: document ? '请阅读当前文稿，结合研究地图检查尚缺的论证和依据，先提出下一步研究任务；需要修改时提交可确认的局部修订建议。' : '请承接已确认研究起点和前期调研，一起形成研究方案。先检查研究状态，已有内容直接复用；明确需要我决定什么，先提供依据再用 Ask 提问。理论取舍确认后，整理为可审批的完整研究方案文稿。' })}>围绕文稿继续研究</button>
         {wholeDocument && document ? <div className="research-manuscript-full" aria-label="研究文稿全文">{document.sections.map(section => <section key={section.section_id} data-research-section={section.section_id}><h2>{section.title}</h2><ReactMarkdown remarkPlugins={[remarkGfm]}>{section.content || '这一节尚待共同补充。'}</ReactMarkdown><button className="qx-tool-control" type="button" onClick={() => { setActiveSectionId(section.section_id); setWholeDocument(false); setSelectedPassage(null) }}>编辑本节</button><button className="qx-tool-control" type="button" onClick={() => { setActiveSectionId(section.section_id); discuss({ title: section.title, content: section.content, sectionId: section.section_id }) }}>讨论本节</button></section>)}</div> : null}
@@ -1037,7 +1146,7 @@ export function ResearchDocumentWorkbench({
               taskId={taskId}
               theoryPlanId={navigation.current_theory_plan_id}
               conversationId={navigation.conversation_id}
-              saveState={saveState}
+              saveState={cannotUseSavedActions ? 'unsaved' : saveState}
               onChanged={() => { void refreshDocumentState() }}
             />
           </div>
@@ -1068,7 +1177,7 @@ export function ResearchDocumentWorkbench({
                   </div>
                 })}
                 <div>
-                  <button className="qx-tool-control" type="button" disabled={proposal.kind !== 'create' && proposal.base_document_version !== document?.version} onClick={() => void acceptProposal(proposal)}>接受局部修改</button>
+                  <button className="qx-tool-control" type="button" disabled={cannotUseSavedActions || (proposal.kind !== 'create' && proposal.base_document_version !== document?.version)} onClick={() => void acceptProposal(proposal)}>接受局部修改</button>
                   <button className="qx-tool-control" type="button" onClick={() => void rejectProposal(proposal)}>拒绝建议</button>
                   {proposal.kind !== 'create' && proposal.base_document_version !== document?.version
                     ? <button className="qx-tool-control" type="button" onClick={() => setRebasedProposalIds((current) => new Set(current).add(proposal.proposal_id))}>按当前版本重新比较</button>
@@ -1119,7 +1228,7 @@ export function ResearchDocumentWorkbench({
                 <label>引用语言<select className="qx-field-control" aria-label="引用语言" value={formattingDraft.locale} onChange={(event) => setFormattingDraft((current) => ({ ...current, locale: event.target.value }))}><option value="zh-CN">简体中文</option><option value="en-US">English (US)</option></select></label>
                 <label className="qx-field-control document-formatting__file">导入 .csl<input aria-label="导入 CSL 样式" type="file" accept=".csl,application/xml,text/xml" onChange={(event) => void importCsl(event.target.files?.[0])} /></label>
                 <label className="qx-field-control document-formatting__file">导入模板 CSS<input aria-label="导入模板 CSS" type="file" accept=".css,text/css" onChange={(event) => void importPrintCss(event.target.files?.[0])} /></label>
-                <button className="qx-tool-control" type="button" onClick={() => void applyFormatting()}>应用格式并形成新版本</button>
+                <button className="qx-tool-control" type="button" disabled={cannotUseSavedActions} onClick={() => void applyFormatting()}>应用格式并形成新版本</button>
               </section>
               {!wholeDocument ? <RecoverableResearchEditor editor={editor} scope={`${document.document_id}:${activeSectionId}`} /> : null}
               {activeSection?.citation_refs?.length ? <aside className="document-citations" aria-label="结构化引用">
