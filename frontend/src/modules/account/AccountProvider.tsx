@@ -82,6 +82,7 @@ export function AccountProvider({ children }: PropsWithChildren) {
       onSucceeded?.()
     },
     retrySession: () => void sessionQuery.refetch(),
+    verifyCurrentSession: (signal) => getCurrentSessionViaApi(signal, true),
   }), [
     loginMutation,
     logoutMutation,

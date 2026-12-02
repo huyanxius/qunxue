@@ -5,7 +5,9 @@ import { Fragment, type ReactNode } from 'react'
 import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { AccountProvider } from '../../modules/account'
 import { PrivateQuerySessionContext } from '../../query/privateQueryKey'
+import { ResearchDocumentDraftProvider } from './ResearchDocumentDraftProvider'
 import { ResearchDocumentWorkbench } from './ResearchDocumentWorkbench'
 import { ResearchProjectWorkspacePage } from './ResearchProjectWorkspacePage'
 
@@ -44,7 +46,7 @@ function document(id: string, plan: string) {
   }
 }
 
-function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitialProposals = false) {
+function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitialProposals = false, withDraftRecovery = false) {
   const a = document('draft-a', 'theory-a')
   const b = document('draft-b', 'theory-b')
   const task = {
@@ -60,6 +62,8 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
   let held = 0
   let gate: Promise<void> | null = null
   const mutations: string[] = []
+  const sessionReads: RequestCache[] = []
+  let authenticatedSessionId = 'fixture-session'
   let heldProposalRead = false
   let releaseProposals!: (value: Response) => void
   const pendingProposals = new Promise<Response>(resolve => { releaseProposals = resolve })
@@ -69,6 +73,12 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
     if (request.method !== 'GET') {
       mutations.push(request.method + ' ' + path)
       return Response.json({ error: { code: 'fixture_read_only' } }, { status: 405 })
+    }
+    if (path === '/api/session') {
+      sessionReads.push(request.cache)
+      return Response.json({ session_id: authenticatedSessionId, expires_at: '2030-01-01T00:00:00Z',
+        version: 1, status: 'active', allowed_actions: ['logout'],
+        user: { user_id: 'fixture-user', email: 'test@example.invalid', display_name: '合成用户' } })
     }
     if (path === taskPath) return Response.json(task)
     if (path === taskPath + '/navigation') return Response.json(nav)
@@ -84,20 +94,25 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
     return Response.json({ items: [] })
   }))
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const workspaceRouter = (
+    <MemoryRouter initialEntries={[workspace + initialTool + '?document_id=' + (initialTool === 'writing' ? a.document_id : b.document_id) + '&section_id=research_question&version=3']}>
+      <Routes>
+        <Route path="/research/:task_id/workspace/:tool" element={standalone
+          ? <ResearchDocumentWorkbench embedded workspaceMode="framework" focusDocument initialDocumentId={a.document_id} userId="fixture-user" />
+          : <ResearchProjectWorkspacePage userId="fixture-user" />} />
+      </Routes>
+      <Link to={workspace + 'writing?document_id=draft-b&section_id=research_question&version=3'}>乙稿测试深链</Link>
+      <LocationProbe />
+    </MemoryRouter>
+  )
   const app = (sessionId: string) => (
-    <PrivateQuerySessionContext.Provider value={{ sessionId, user: { userId: 'fixture-user' } }}>
-      <QueryClientProvider client={query}>
-        <MemoryRouter initialEntries={[workspace + initialTool + '?document_id=' + (initialTool === 'writing' ? a.document_id : b.document_id) + '&section_id=research_question&version=3']}>
-          <Routes>
-            <Route path="/research/:task_id/workspace/:tool" element={standalone
-              ? <ResearchDocumentWorkbench embedded workspaceMode="framework" focusDocument initialDocumentId={a.document_id} userId="fixture-user" />
-              : <ResearchProjectWorkspacePage userId="fixture-user" />} />
-          </Routes>
-          <Link to={workspace + 'writing?document_id=draft-b&section_id=research_question&version=3'}>乙稿测试深链</Link>
-          <LocationProbe />
-        </MemoryRouter>
-      </QueryClientProvider>
-    </PrivateQuerySessionContext.Provider>
+    <QueryClientProvider client={query}>
+      {withDraftRecovery
+        ? <AccountProvider><ResearchDocumentDraftProvider>{workspaceRouter}</ResearchDocumentDraftProvider></AccountProvider>
+        : <PrivateQuerySessionContext.Provider value={{ sessionId, user: { userId: 'fixture-user' } }}>
+          {workspaceRouter}
+        </PrivateQuerySessionContext.Provider>}
+    </QueryClientProvider>
   )
   const view = render(app('fixture-session'))
   const address = () => screen.getByLabelText('当前地址').textContent
@@ -112,6 +127,7 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
   }
   return {
     address, routeDoc, hold, awaitReady, rotateSession: () => view.rerender(app('fixture-new-session')),
+    sessionReads: () => sessionReads.length, sessionRequestModes: () => sessionReads, rotateCookie: () => { authenticatedSessionId = 'fixture-replacement-session' },
     reads: () => reads, held: () => held, mutations, heldProposalRead: () => heldProposalRead, releaseProposals,
   }
 }
@@ -226,4 +242,57 @@ it('ignores the initial proposal response after another document route has settl
   expect(screen.getByText('draft-b 合成正文')).toBeVisible()
   expect(screen.queryByText('只属于甲的迟到建议')).not.toBeInTheDocument()
   expect(f.mutations).toEqual([])
+})
+
+
+it.each([false, true])('does not submit an explicitly restored draft; changed cookie=%s', async (changedCookie) => {
+  // jsdom does not provide the layout APIs ProseMirror uses after moving
+  // focus into the restored section. Add geometry only for this fixture.
+  const rect = new DOMRect(0, 0, 1, 1)
+  const geometry = { getClientRects: () => [rect], getBoundingClientRect: () => rect }
+  const originals = Object.entries(geometry).map(([key, value]) => {
+    const original = Object.getOwnPropertyDescriptor(Range.prototype, key)
+    Object.defineProperty(Range.prototype, key, { configurable: true, value })
+    return { key, original }
+  })
+  try {
+    const f = setup('writing', false, false, true)
+    await f.awaitReady()
+    await waitFor(() => expect(f.sessionReads()).toBe(1))
+    fireEvent.click(screen.getByRole('button', { name: '编辑本节' }))
+    const original = await activeEditor()
+    await act(async () => { original.commands.insertContent('只在当前标签页的旧稿') })
+
+    const tools = within(screen.getByRole('navigation', { name: '研究中心工具' }))
+    fireEvent.click(tools.getByRole('link', { name: '理论' }))
+    await waitFor(() => expect(f.routeDoc()).toBe('draft-b'))
+    await f.awaitReady()
+    expect(screen.queryByRole('button', { name: '恢复本节草稿' })).not.toBeInTheDocument()
+    expect(screen.queryByText('只在当前标签页的旧稿')).not.toBeInTheDocument()
+
+    fireEvent.click(tools.getByRole('link', { name: '文稿' }))
+    await waitFor(() => expect(f.routeDoc()).toBe('draft-a'))
+    const recover = await screen.findByRole('button', { name: '恢复本节草稿' })
+    await waitFor(() => expect(recover).toBeEnabled())
+    expect(f.sessionReads()).toBe(1)
+    if (changedCookie) f.rotateCookie()
+    fireEvent.click(recover)
+    if (changedCookie) {
+      expect(await screen.findByText('登录已变化，旧草稿不能在当前会话打开。')).toBeVisible()
+      expect(screen.queryByRole('button', { name: '恢复本节草稿' })).not.toBeInTheDocument()
+    } else {
+      expect(await screen.findByRole('button', { name: '保存本节草稿' })).toBeVisible()
+      expect((await activeEditor()).getMarkdown()).toContain('只在当前标签页的旧稿')
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 1050)) })
+      fireEvent.click(screen.getByRole('button', { name: /^全文$/ }))
+      expect(await screen.findByRole('button', { name: '恢复本节草稿' })).toBeVisible()
+    }
+    expect(f.sessionRequestModes()).toEqual(['default', 'no-store'])
+    expect(f.mutations).toEqual([])
+  } finally {
+    for (const { key, original } of originals) {
+      if (original) Object.defineProperty(Range.prototype, key, original)
+      else Reflect.deleteProperty(Range.prototype, key)
+    }
+  }
 })
