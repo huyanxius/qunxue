@@ -459,4 +459,69 @@ describe('useListScroll', () => {
     })
     expect(frames.pending()).toBe(0)
   })
+
+  it('saves and restores scrollTop on a dedicated scrollable containerRef when overflow-y is auto', () => {
+    const container = document.createElement('div')
+    container.style.overflowY = 'auto'
+    let containerScrollTop = 0
+    let containerScrollHeight = 2400
+    Object.defineProperty(container, 'scrollTop', {
+      configurable: true,
+      get: () => containerScrollTop,
+      set: (value: number) => {
+        containerScrollTop = value
+      },
+    })
+    Object.defineProperty(container, 'scrollHeight', {
+      configurable: true,
+      get: () => containerScrollHeight,
+    })
+    Object.defineProperty(container, 'clientHeight', {
+      configurable: true,
+      get: () => 800,
+    })
+    container.scrollTo = vi.fn((options?: ScrollToOptions | number) => {
+      if (typeof options === 'object' && typeof options?.top === 'number') {
+        containerScrollTop = options.top
+      }
+    })
+    document.body.appendChild(container)
+
+    const containerRef = { current: container }
+    const props = input({
+      shouldRestore: false,
+      readyToRestore: true,
+      containerRef,
+    })
+
+    const { result, unmount } = renderHook(() => useListScroll(props))
+    containerScrollTop = 920
+    fireEvent.scroll(container)
+    frames.runFrame()
+    expect(readKnowledgeListScroll(props.state)).toBe(920)
+
+    containerScrollTop = 1140
+    result.current.flushScroll()
+    expect(readKnowledgeListScroll(props.state)).toBe(1140)
+    unmount()
+
+    containerScrollTop = 0
+    containerScrollHeight = 2400
+    const restoreProps = input({
+      locationKey: 'location-container-return',
+      shouldRestore: true,
+      readyToRestore: true,
+      containerRef,
+    })
+    renderHook(() => useListScroll(restoreProps))
+    frames.runFrame()
+
+    expect(container.scrollTo).toHaveBeenCalledWith({
+      top: 1140,
+      behavior: 'auto',
+    })
+    expect(containerScrollTop).toBe(1140)
+    expect(scrollTo).not.toHaveBeenCalled()
+    container.remove()
+  })
 })

@@ -1,5 +1,5 @@
 import { BrandLoading } from '../../ui/BrandLoading'
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type RefObject } from 'react'
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -37,6 +37,7 @@ export type KnowledgeResultViewState =
 
 interface KnowledgeLibraryViewProps {
   state: KnowledgeUrlState
+  scrollContainerRef?: RefObject<HTMLDivElement | null>
   queryInput: string
   releaseState: KnowledgeReleaseViewState
   releaseError: string
@@ -140,6 +141,7 @@ function DimensionOverview({
 
 export function KnowledgeLibraryView({
   state,
+  scrollContainerRef,
   queryInput,
   releaseState,
   releaseError,
@@ -303,7 +305,7 @@ export function KnowledgeLibraryView({
           </div>
         </header>
 
-        <div className="knowledge-library__content">
+        <div className="knowledge-library__content" ref={scrollContainerRef}>
           {hasFilters ? (
             <div
               className="knowledge-library__filters"

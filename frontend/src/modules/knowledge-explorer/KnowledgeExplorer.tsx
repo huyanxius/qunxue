@@ -75,6 +75,7 @@ export function KnowledgeExplorerPage({
   const onStateChangeRef = useRef(onStateChange)
   const onReleaseResolvedRef = useRef(onReleaseResolved)
   const isComposingRef = useRef(false)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
 
   latestStateRef.current = state
   onStateChangeRef.current = onStateChange
@@ -145,6 +146,7 @@ export function KnowledgeExplorerPage({
     locationKey,
     shouldRestore: shouldRestoreScroll,
     readyToRestore,
+    containerRef: scrollContainerRef,
   })
 
   useEffect(() => {
@@ -314,6 +316,7 @@ export function KnowledgeExplorerPage({
 
   return (
     <KnowledgeLibraryView
+      scrollContainerRef={scrollContainerRef}
       state={state}
       queryInput={queryInput}
       releaseState={releaseState}

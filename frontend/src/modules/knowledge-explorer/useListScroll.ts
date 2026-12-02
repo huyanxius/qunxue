@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react'
 
 import {
   knowledgeListContextKey,
@@ -15,6 +15,8 @@ export interface UseListScrollInput {
   shouldRestore?: boolean
   /** 目录和当前列表已达到可以恢复的位置。 */
   readyToRestore: boolean
+  /** 列表主滚动容器（桌面工作台下为 `.knowledge-library__content`，移动端回退 window）。 */
+  containerRef?: RefObject<HTMLElement | null>
 }
 
 interface ScrollController {
@@ -25,11 +27,22 @@ interface ScrollController {
 const DEFAULT_LOCATION_KEY = 'knowledge-list-default'
 const MAX_RESTORE_FRAMES = 8
 
+function isElementScrollable(element: HTMLElement | null | undefined): element is HTMLElement {
+  if (!element || typeof window === 'undefined') return false
+  if (element.scrollTop > 0) return true
+  const overflowY = window.getComputedStyle(element).overflowY
+  if (overflowY !== 'auto' && overflowY !== 'scroll' && overflowY !== 'overlay') {
+    return false
+  }
+  return element.scrollHeight > element.clientHeight
+}
+
 export function useListScroll({
   state,
   locationKey = DEFAULT_LOCATION_KEY,
   shouldRestore = true,
   readyToRestore,
+  containerRef,
 }: UseListScrollInput): { flushScroll: () => void } {
   const latestStateRef = useRef(state)
   const readyRef = useRef(readyToRestore)
@@ -50,7 +63,49 @@ export function useListScroll({
     let saveFrame: number | undefined
     let restoreAttempts = 0
 
-    const initialScrollY = window.scrollY
+    const container = containerRef?.current ?? null
+
+    function activeScrollContainer(): HTMLElement | null {
+      const current = containerRef?.current ?? container
+      return isElementScrollable(current) ? current : null
+    }
+
+    function currentScrollY(): number {
+      const target = activeScrollContainer()
+      return target ? target.scrollTop : window.scrollY
+    }
+
+    function availableScrollHeight(): number {
+      const target = activeScrollContainer()
+      if (target) {
+        return Math.max(0, target.scrollHeight - target.clientHeight)
+      }
+      const scrollHeight = Math.max(
+        document.documentElement.scrollHeight,
+        document.body?.scrollHeight ?? 0,
+      )
+      return Math.max(0, scrollHeight - window.innerHeight)
+    }
+
+    function canScroll(): boolean {
+      const target = activeScrollContainer()
+      return Boolean(target) || typeof window.scrollTo === 'function'
+    }
+
+    function applyScroll(top: number): void {
+      const target = activeScrollContainer()
+      if (target) {
+        if (typeof target.scrollTo === 'function') {
+          target.scrollTo({ top, behavior: 'auto' })
+        } else {
+          target.scrollTop = top
+        }
+        return
+      }
+      window.scrollTo({ top, behavior: 'auto' })
+    }
+
+    const initialScrollY = currentScrollY()
     const targetY = shouldRestore &&
       !handledLocationKeysRef.current.has(locationKey)
       ? readKnowledgeListScroll(latestStateRef.current)
@@ -94,7 +149,7 @@ export function useListScroll({
       cancelSaveFrame()
       saveKnowledgeListScroll(
         latestStateRef.current,
-        window.scrollY,
+        currentScrollY(),
       )
     }
 
@@ -104,12 +159,14 @@ export function useListScroll({
 
       saveKnowledgeListScroll(
         latestStateRef.current,
-        window.scrollY,
+        currentScrollY(),
       )
     }
 
     function onScroll() {
       if (!active) return
+
+      const scrollY = currentScrollY()
 
       if (waiting) {
         // 列表尚未撑开时，浏览器可能把位置钳回 0。
@@ -117,8 +174,8 @@ export function useListScroll({
         // 本 Hook 的 scrollTo 只在 finishRestore 后调用，
         // 因而等待阶段实际发生的非零位移视为外部滚动打断。
         if (
-          window.scrollY === 0 ||
-          window.scrollY === initialScrollY
+          scrollY === 0 ||
+          scrollY === initialScrollY
         ) {
           return
         }
@@ -143,21 +200,14 @@ export function useListScroll({
         return
       }
 
-      if (typeof window.scrollTo !== 'function') {
+      if (!canScroll()) {
         finishRestore()
         return
       }
 
       restoreAttempts += 1
 
-      const scrollHeight = Math.max(
-        document.documentElement.scrollHeight,
-        document.body?.scrollHeight ?? 0,
-      )
-      const availableScrollY = Math.max(
-        0,
-        scrollHeight - window.innerHeight,
-      )
+      const availableScrollY = availableScrollHeight()
 
       if (
         availableScrollY >= targetY ||
@@ -168,7 +218,7 @@ export function useListScroll({
         finishRestore()
 
         try {
-          window.scrollTo({ top: targetY, behavior: 'auto' })
+          applyScroll(targetY)
         } catch {
           // 不支持滚动的运行环境也必须结束恢复，不能持续锁住保存。
         }
@@ -186,7 +236,7 @@ export function useListScroll({
         return
       }
 
-      if (typeof window.scrollTo !== 'function') {
+      if (!canScroll()) {
         finishRestore()
         return
       }
@@ -203,6 +253,7 @@ export function useListScroll({
     controllerRef.current = controller
 
     window.addEventListener('scroll', onScroll, { passive: true })
+    container?.addEventListener('scroll', onScroll, { passive: true })
 
     if (waiting) {
       window.addEventListener('wheel', abandonRestore, {
@@ -223,12 +274,13 @@ export function useListScroll({
       cancelSaveFrame()
       removeInterruptListeners()
       window.removeEventListener('scroll', onScroll)
+      container?.removeEventListener('scroll', onScroll)
 
       if (controllerRef.current === controller) {
         controllerRef.current = undefined
       }
     }
-  }, [contextKey, locationKey, shouldRestore])
+  }, [containerRef, contextKey, locationKey, shouldRestore])
 
   useLayoutEffect(() => {
     controllerRef.current?.updateReady()
