@@ -9,6 +9,13 @@ class TeachingError(Exception):
         self.status = status
 
 
+class TeachingActivityVersionConflict(TeachingError):
+    """The attempted write did not match the stored activity version."""
+
+    def __init__(self) -> None:
+        super().__init__("记录已更新，请刷新后重试。", 409)
+
+
 def require(condition, message, status=422):
     if not condition:
         raise TeachingError(message, status)
