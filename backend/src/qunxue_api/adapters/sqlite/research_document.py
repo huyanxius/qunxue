@@ -20,6 +20,7 @@ from qunxue_api.modules.research_framework import (
     ResearchDocumentSectionStatus,
     ResearchDocumentSnapshot,
     ResearchDocumentStatus,
+    ResearchDocumentVersionAudit,
 )
 
 
@@ -130,6 +131,43 @@ class SqliteResearchDocumentRepository:
             .order_by(ResearchDocumentVersionRow.version.desc())
         )
         return tuple(item for row in rows if (item := _snapshot(row)) is not None)
+
+    def list_version_audit(self, document_id: UUID) -> tuple[ResearchDocumentVersionAudit, ...]:
+        # Delivery never renders an older revision. Keep its digest type and
+        # legacy nullable handoff, but do not hydrate sections or formatting.
+        version = ResearchDocumentVersionRow
+        rows = self._session.execute(
+            select(
+                version.version,
+                version.revision_id,
+                version.status,
+                version.change_summary,
+                version.actor,
+                version.restored_from_version,
+                version.created_at,
+                version.confirmed_at,
+                version.analysis_handoff,
+            )
+            .where(version.document_id == str(document_id))
+            .order_by(version.version.desc())
+        )
+        return tuple(
+            ResearchDocumentVersionAudit(
+                version=row.version,
+                revision_id=UUID(row.revision_id),
+                status=ResearchDocumentStatus(row.status),
+                change_summary=row.change_summary,
+                actor=row.actor,
+                restored_from_version=row.restored_from_version,
+                created_at=_utc(row.created_at),
+                confirmed_at=_utc(row.confirmed_at) if row.confirmed_at is not None else None,
+                analysis_content_hash=(
+                    dict(row.analysis_handoff).get("content_hash")
+                    if row.analysis_handoff is not None else None
+                ),
+            )
+            for row in rows
+        )
 
     def list_for_task(self, task_id: UUID) -> tuple[ResearchDocumentSnapshot, ...]:
         # Consult the identity table so superseded documents stay history-only.

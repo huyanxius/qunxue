@@ -25,6 +25,7 @@ from qunxue_api.modules.research_framework import (
     ResearchDocumentSection,
     ResearchDocumentService,
     ResearchDocumentSnapshot,
+    ResearchDocumentVersionAudit,
 )
 from qunxue_api.modules.research_intake import (
     ResearchTask,
@@ -502,7 +503,7 @@ class ResearchDocumentApplication:
                 plan=plan,
                 match_run=match_run,
                 proposals=self._document_proposals(current),
-                versions=self._documents.list_versions(document_id),
+                versions=self._documents.list_version_audit(document_id),
                 method_plan=self._method_plan_for_export(
                     current, theory_plan=plan
                 ),
@@ -556,7 +557,7 @@ class ResearchDocumentApplication:
         method_plan = self._method_plan_for_export(requested, theory_plan=plan)
         if method_plan is not None and method_plan.status is not MethodPlanStatus.CONFIRMED:
             raise ValueError("confirmed method plan is required before export")
-        versions = self._documents.list_versions(document_id)
+        versions = self._documents.list_version_audit(document_id)
         proposals = self._document_proposals(requested)
         manifest = _export_manifest(
             document=requested,
@@ -1106,7 +1107,7 @@ def _export_manifest(
     plan: ConfirmedTheoryPlanSnapshot,
     match_run: MatchRunSnapshot,
     proposals: tuple[ResearchDocumentProposalSnapshot, ...],
-    versions: tuple[ResearchDocumentSnapshot, ...],
+    versions: tuple[ResearchDocumentVersionAudit, ...],
     method_plan: MethodPlanSnapshot | None = None,
 ) -> dict[str, object]:
     phenomenon = plan.phenomenon
@@ -1312,11 +1313,7 @@ def _export_manifest(
                 "confirmed_at": (
                     item.confirmed_at.isoformat() if item.confirmed_at else None
                 ),
-                "research_analysis_content_hash": (
-                    item.analysis_handoff.get("content_hash")
-                    if item.analysis_handoff
-                    else None
-                ),
+                "research_analysis_content_hash": item.analysis_content_hash,
             }
             for item in versions
         ],

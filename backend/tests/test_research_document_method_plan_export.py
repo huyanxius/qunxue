@@ -14,6 +14,7 @@ from qunxue_api.application.research_documents import (
 from qunxue_api.modules.research_framework import (
     ResearchDocumentCompletionGate,
     ResearchDocumentMarkdownExport,
+    ResearchDocumentVersionAudit,
 )
 from qunxue_api.modules.research_intake import EntryType, ResearchTask, ResearchTaskStatus
 from qunxue_api.modules.research_method import (
@@ -140,8 +141,8 @@ class _ExportDocuments:
             markdown="",
         )
 
-    def list_versions(self, _document_id: UUID) -> tuple[SimpleNamespace, ...]:
-        return (self.document,)
+    def list_version_audit(self, _document_id: UUID) -> tuple[ResearchDocumentVersionAudit, ...]:
+        return (ResearchDocumentVersionAudit.from_snapshot(self.document),)
 
     def completion_gate(
         self, *, document_id: UUID, pending_proposal_count: int
@@ -195,7 +196,7 @@ def test_export_manifest_contains_confirmed_method_plan_and_markdown_section() -
         plan=_theory_plan(),
         match_run=SimpleNamespace(model=None, candidates=()),
         proposals=(),
-        versions=(_document(),),
+        versions=(ResearchDocumentVersionAudit.from_snapshot(_document()),),
         method_plan=_method_plan(),
     )
 
