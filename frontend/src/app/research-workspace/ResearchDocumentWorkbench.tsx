@@ -13,7 +13,6 @@ import {
   acknowledgePartialMatch,
   createTheoryDecisions,
   confirmTheoryPlan,
-  confirmResearchDocument,
   createMatchRun,
   exportResearchDocument,
   getMatchRun,
@@ -52,6 +51,7 @@ import {
   type DocumentTemplateId,
   type ExportCitation,
 } from '../../modules/research-document'
+import { confirmSavedResearchDocument } from './confirmSavedResearchDocument'
 import { type DocumentDraftScope, draftPrincipal, sameDraftRevision } from './documentDraftRuntime'
 import { documentDraftRevision, useResearchDocumentDraft } from './useResearchDocumentDraft'
 import { useResearchDocumentVersionHistory } from './useResearchDocumentVersionHistory'
@@ -184,6 +184,18 @@ function selectCurrentDocument(
     ?? (currentId ? items.find((item) => mode === 'framework' ? item.document_id === currentId : item.theory_plan_id === currentId) : undefined)
     ?? items[0]
     ?? null
+}
+
+type DocumentRouteRequest = {
+  account: string
+  taskId: string | undefined
+  mode: 'match' | 'framework'
+  documentId: string | null
+}
+
+function ownsDocumentRoute(origin: DocumentRouteRequest, current: DocumentRouteRequest | null, resolvedDocumentId: string) {
+  return current === origin || (current?.account === origin.account && current.taskId === origin.taskId
+    && current.mode === origin.mode && current.documentId === resolvedDocumentId)
 }
 
 type ResearchEditor = ReturnType<typeof useEditor>
@@ -320,16 +332,22 @@ export function ResearchDocumentWorkbench({
   }), [account, editorDocumentId, editorTaskId])
   const activeEditorSession = useRef<DocumentEditorSession | null>(editorSession)
   const activeRouteDocumentRequest = useRef<typeof routeDocumentRequest | null>(routeDocumentRequest)
+  const confirmationRouteEpoch = useRef({ route: routeDocumentRequest, number: 0 })
   const activeEditorSection = useRef(activeSectionKey)
   useLayoutEffect(() => { activeEditorSection.current = activeSectionKey }, [activeSectionKey])
   useLayoutEffect(() => {
+    const previous = confirmationRouteEpoch.current
+    if (previous.route !== routeDocumentRequest) {
+      const sameResolvedRoute = editorDocumentId && ownsDocumentRoute(previous.route, routeDocumentRequest, editorDocumentId)
+      confirmationRouteEpoch.current = { route: routeDocumentRequest, number: previous.number + (sameResolvedRoute ? 0 : 1) }
+    }
     activeEditorSession.current = editorSession
     activeRouteDocumentRequest.current = routeDocumentRequest
     return () => {
       activeEditorSession.current = null
       activeRouteDocumentRequest.current = null
     }
-  }, [editorSession, routeDocumentRequest])
+  }, [editorDocumentId, editorSession, routeDocumentRequest])
   const selectedTheoryIds = Object.entries(pendingTheoryDecisions).filter(([, value]) => value.action === 'adopt' || value.action === 'combine').map(([candidateId]) => candidateId)
   const multiTheoryRelationReady = selectedTheoryIds.length < 2 || Object.values(relationDraft).every((value) => value.trim())
   const [editedConversation, setEditedConversation] = useState<AgentConversation | null>(null)
@@ -646,11 +664,8 @@ export function ResearchDocumentWorkbench({
     if (activeEditorSession.current !== editorSession) return Promise.resolve(null)
     if (!editor || !document || !activeSection || (dormantRecovery && !explicit)) return Promise.resolve(document)
     const stillActive = () => {
-      const current = activeRouteDocumentRequest.current
       return activeEditorSession.current === editorSession && activeEditorSection.current === activeSection.section_id
-        && (current === routeDocumentRequest || (current?.account === routeDocumentRequest.account
-          && current.taskId === routeDocumentRequest.taskId && current.mode === routeDocumentRequest.mode
-          && current.documentId === document.document_id))
+        && ownsDocumentRoute(routeDocumentRequest, activeRouteDocumentRequest.current, document.document_id)
     }
     if (!stillActive() || mustResolveDraft) return Promise.resolve(null)
     if (autosavePaused && !explicit) return Promise.reject(new Error('请先决定如何处理未保存的草稿。'))
@@ -810,14 +825,19 @@ export function ResearchDocumentWorkbench({
   }
 
   async function confirmDocument() {
-    if (!document || dormantRecovery || mustResolveDraft || autosavePaused) return
-    const latestDocument = await saveSection() ?? document
-    if (activeEditorSession.current !== editorSession) return
-    const result = await confirmResearchDocument({ path: { document_id: latestDocument.document_id }, headers: { 'Idempotency-Key': key() }, body: { expected_version: latestDocument.version } })
-    if (result.data && activeEditorSession.current === editorSession) {
-      setDocument(result.data)
-      await resumeFromServer()
-    }
+    if (!document || loadState !== 'ready' || dormantRecovery || mustResolveDraft || autosavePaused) return
+    const routeEpoch = confirmationRouteEpoch.current.number
+    await confirmSavedResearchDocument({
+      origin: document,
+      saveCurrentSection: saveSection,
+      isCurrent: () => confirmationRouteEpoch.current.number === routeEpoch && activeEditorSession.current === editorSession
+        && ownsDocumentRoute(routeDocumentRequest, activeRouteDocumentRequest.current, document.document_id),
+      idempotencyKey: key,
+      async onConfirmed(confirmed) {
+        setDocument(confirmed)
+        await resumeFromServer()
+      },
+    })
   }
 
   async function restoreVersion(version: number) {
@@ -1084,7 +1104,7 @@ export function ResearchDocumentWorkbench({
               {bibliographyExportFailed ? <p role="alert">未能加载引用排版组件。请保存修改，刷新页面后重试。</p> : null}
             </div>
           </details>
-          <button className="qx-tool-control" type="button" onClick={() => void confirmDocument()} disabled={!document || document.status === 'confirmed' || cannotUseSavedActions}>{document?.status === 'confirmed' ? '已确认' : '确认版本'}</button>
+          <button className="qx-tool-control" type="button" onClick={() => void confirmDocument()} disabled={!document || loadState !== 'ready' || document.status === 'confirmed' || cannotUseSavedActions}>{document?.status === 'confirmed' ? '已确认' : '确认版本'}</button>
           {mode === 'framework' && document?.status === 'confirmed' && taskId ? <a href={embedded ? `/research/${taskId}/workspace/method` : `/research/${taskId}/method`}>制定研究方法</a> : null}
           <button type="button" className="qx-tool-control research-document-node__collapse" onClick={(event) => { event.stopPropagation(); setSelectedMapNodeId(null) }}>收起</button>
         </div>
