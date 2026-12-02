@@ -29,6 +29,7 @@ export function useConversationAttachments({
 }: ConversationAttachmentScope) {
   const [materialPickerOpen, setMaterialPickerOpen] = useState(false)
   const [materialPickerLoading, setMaterialPickerLoading] = useState(false)
+  const pickerRequest = useRef<{ controller: AbortController; generation: number } | null>(null)
   const [availableMaterials, setAvailableMaterials] = useState<ResearchMaterial[]>([])
   const materialContextKey = useRef<string | null>(null)
   const uploadTaskId = useRef<string | null>(null)
@@ -38,9 +39,26 @@ export function useConversationAttachments({
 
   const clearAttachedMaterials = useCallback(() => setAttachedMaterials([]), [])
 
-  function closeMaterialAttachmentPicker() {
+  const abortMaterialPickerRequest = useCallback(() => {
+    const request = pickerRequest.current
+    pickerRequest.current = null
+    request?.controller.abort()
+  }, [])
+
+  const closeMaterialAttachmentPicker = useCallback(() => {
+    abortMaterialPickerRequest()
     setMaterialPickerOpen(false)
-  }
+    setMaterialPickerLoading(false)
+  }, [abortMaterialPickerRequest])
+
+  useEffect(() => abortMaterialPickerRequest, [abortMaterialPickerRequest])
+
+  useEffect(() => {
+    const request = pickerRequest.current
+    if (request && request.generation !== conversationLoadGeneration.current) {
+      closeMaterialAttachmentPicker()
+    }
+  }, [closeMaterialAttachmentPicker, conversationId, conversationLoadGeneration, taskId])
 
   function removeAttachedMaterial(materialId: string) {
     setAttachedMaterials((current) => current.filter((item) => item.materialId !== materialId))
@@ -55,15 +73,28 @@ export function useConversationAttachments({
   }
 
   async function openMaterialAttachmentPicker() {
+    abortMaterialPickerRequest()
+    const controller = new AbortController()
+    const request = { controller, generation: conversationLoadGeneration.current }
+    pickerRequest.current = request
+    // Abort can race a response already queued. Only the live picker owns writes.
+    const ownsPicker = () => pickerRequest.current === request
+      && request.generation === conversationLoadGeneration.current
+      && !controller.signal.aborted
     setMaterialPickerOpen(true)
     setMaterialPickerLoading(true)
     try {
-      setAvailableMaterials(await listAgentMaterials())
+      const materials = await listAgentMaterials(controller.signal)
+      if (ownsPicker()) setAvailableMaterials(materials)
     } catch (cause: unknown) {
+      if (!ownsPicker()) return
       setError(cause instanceof Error ? cause.message : errorCopy.libraryUnavailable)
       setMaterialPickerOpen(false)
     } finally {
-      setMaterialPickerLoading(false)
+      if (ownsPicker()) {
+        pickerRequest.current = null
+        setMaterialPickerLoading(false)
+      }
     }
   }
 
