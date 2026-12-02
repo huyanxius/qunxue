@@ -1,9 +1,9 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.dialects.sqlite import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from qunxue_api.adapters.sqlite.research_document_model import (
     ResearchDocumentIdentityRow,
@@ -132,32 +132,34 @@ class SqliteResearchDocumentRepository:
         return tuple(item for row in rows if (item := _snapshot(row)) is not None)
 
     def list_for_task(self, task_id: UUID) -> tuple[ResearchDocumentSnapshot, ...]:
-        document_ids = tuple(
-            self._session.scalars(
-                select(ResearchDocumentIdentityRow.document_id).where(
-                    ResearchDocumentIdentityRow.task_id == str(task_id)
-                )
-            )
+        # Consult the identity table so superseded documents stay history-only.
+        # The composite primary key can find the greatest version without
+        # loading the JSON bodies of older revisions.
+        revision = aliased(ResearchDocumentVersionRow)
+        latest_version = (
+            select(revision.version)
+            .where(revision.document_id == ResearchDocumentIdentityRow.document_id)
+            .order_by(revision.version.desc())
+            .limit(1)
+            .correlate(ResearchDocumentIdentityRow)
+            .scalar_subquery()
         )
-        if not document_ids:
-            return ()
         rows = self._session.scalars(
             select(ResearchDocumentVersionRow)
-            .where(ResearchDocumentVersionRow.document_id.in_(document_ids))
-            .order_by(
-                ResearchDocumentVersionRow.document_id,
-                ResearchDocumentVersionRow.version.desc(),
+            .select_from(ResearchDocumentIdentityRow)
+            .join(
+                ResearchDocumentVersionRow,
+                and_(
+                    ResearchDocumentVersionRow.document_id
+                    == ResearchDocumentIdentityRow.document_id,
+                    ResearchDocumentVersionRow.version == latest_version,
+                ),
             )
+            .where(ResearchDocumentIdentityRow.task_id == str(task_id))
+            .order_by(ResearchDocumentVersionRow.document_id)
         )
-        latest: list[ResearchDocumentSnapshot] = []
-        seen: set[str] = set()
-        for row in rows:
-            if row.document_id in seen:
-                continue
-            seen.add(row.document_id)
-            snapshot = _snapshot(row)
-            if snapshot is not None:
-                latest.append(snapshot)
+        latest = [item for row in rows if (item := _snapshot(row)) is not None]
+        # Keep the historical stable tie-break by document ID.
         return tuple(sorted(latest, key=lambda item: item.created_at, reverse=True))
 
 
