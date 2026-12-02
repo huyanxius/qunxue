@@ -2083,6 +2083,8 @@ export function ResearchAgentConversationPage({
   }, [deepResearchMockStage])
 
   function submitDraft() {
+    // Enter and the form submit through the same readiness check as the button.
+    if (!canSubmit) return
     const normalized = draft.trim()
     const attempt = failedTurnAttempt.current
     void submitQuestion(normalized, attempt?.question === normalized ? attempt.idempotencyKey : undefined)
