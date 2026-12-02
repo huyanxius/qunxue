@@ -826,10 +826,21 @@ class ResearchAnalysisApplication:
                 material_id, user_id=user_id, task_id=task_id
             )
         }
+        # Keep the existing consent check and its model-access revocation
+        # tracking above. Only fetch anchors for already admitted materials.
+        eligible_annotations = tuple(
+            item for item in annotations if item.material_id in allowed_materials
+        )
+        keys = tuple(
+            (item.material_id, item.parse_id, item.segment_id) for item in eligible_annotations
+        )
+        sources = self._materials.read_analysis_anchor_sources(
+            keys, user_id=user_id, task_id=task_id
+        )
         allowed_annotations = tuple(
             item
-            for item in annotations
-            if item.material_id in allowed_materials and self._annotation_is_readable(item)
+            for item, key in zip(eligible_annotations, keys, strict=True)
+            if _matches_annotation_source(item, sources.get(key))
         )
         annotation_ids = {item.annotation_id for item in allowed_annotations}
         codes = tuple(
@@ -1770,13 +1781,7 @@ class ResearchAnalysisApplication:
     ) -> AnalysisAnnotation:
         if source is None or source.material_status in (None, MaterialStatus.DELETED):
             return annotation.source_tombstone(reason="source_deleted")
-        text = source.segment_text
-        if (
-            source.material_status is MaterialStatus.READY
-            and source.segment_content_hash == annotation.segment_content_hash
-            and text is not None
-            and text[annotation.quote_start : annotation.quote_end] == annotation.quote
-        ):
+        if _matches_annotation_source(annotation, source):
             return annotation
         return annotation.source_tombstone(reason="source_unavailable")
 
@@ -1947,6 +1952,18 @@ class ResearchAnalysisApplication:
     def _require_task(self, *, user_id: UUID, task_id: UUID) -> None:
         if self._research_tasks.get(task_id, user_id) is None:
             raise ResearchTaskNotFound(str(task_id))
+
+
+def _matches_annotation_source(
+    annotation: AnalysisAnnotation, source: MaterialAnchorSource | None
+) -> bool:
+    return (
+        source is not None
+        and source.material_status is MaterialStatus.READY
+        and source.segment_content_hash == annotation.segment_content_hash
+        and source.segment_text is not None
+        and source.segment_text[annotation.quote_start : annotation.quote_end] == annotation.quote
+    )
 
 
 def _request_hash(payload: dict[str, object]) -> str:
