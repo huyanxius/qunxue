@@ -366,6 +366,35 @@ describe('ResearchAgentConversationPage', () => {
     expect(JSON.parse(String(turnCall?.[1]?.body))).toMatchObject({ web_search: true })
   })
 
+  it('localizes completed deep-research actions without translating the authored answer', async () => {
+    const answer = '研究结论的原文不受界面语言影响。'
+    const conversation = conversationFixture({ id: 'english-completed-research', answer })
+    conversation.turns[0].tool_traces = [{
+      tool: 'deep_research',
+      phase: 'finished',
+      call_id: 'completed-report-fixture',
+      output: { schema_version: 1, elapsed_seconds: 267, knowledge_count: 7, web_count: 1 },
+    }]
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = urlFor(input)
+      return url.pathname === `/api/agent/conversations/${conversation.conversation_id}`
+        ? json(conversation)
+        : json({ items: [] })
+    }))
+    renderEnglishPage('user-agent', `/agent?conversation_id=${conversation.conversation_id}`)
+
+    const card = await screen.findByRole('region', { name: 'Research conclusion' })
+    expect(within(card).getByRole('heading', { name: 'Your research findings are ready' })).toBeVisible()
+    expect(within(card).getByText(answer)).toBeVisible()
+    expect(within(card).getByText('Elapsed: 4 min 27 sec')).toBeVisible()
+    expect(within(card).getByText('Knowledge base: 7')).toBeVisible()
+    expect(within(card).getByRole('button', { name: 'Download Word' })).toBeVisible()
+    expect(within(card).getByRole('button', { name: 'Download PDF' })).toBeVisible()
+    expect(within(card).getByRole('button', { name: 'Continue research' })).toBeVisible()
+    fireEvent.click(within(card).getByRole('button', { name: 'Show tool calls' }))
+    expect(within(card).getByRole('button', { name: 'Hide tool calls' })).toBeVisible()
+  })
+
   it('restores the completed deep-research card when the conversation is reopened', async () => {
     const conversation = conversationFixture({
       id: 'conversation-deep-research-reopen',
