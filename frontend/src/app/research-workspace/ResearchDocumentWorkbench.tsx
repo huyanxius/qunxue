@@ -193,6 +193,14 @@ function ownsDocumentRoute(origin: DocumentRouteRequest, current: DocumentRouteR
     && current.mode === origin.mode && current.documentId === resolvedDocumentId)
 }
 
+type RestoreNotice = {
+  route: DocumentRouteRequest
+  routeEpoch: number
+  lineage: symbol
+  documentId: string
+  kind: 'conflict' | 'failed'
+}
+
 type ResearchEditor = ReturnType<typeof useEditor>
 type DocumentEditorSession = {
   editor: ResearchEditor
@@ -265,6 +273,7 @@ export function ResearchDocumentWorkbench({
   const [document, setDocument] = useState<ResearchDocumentResponse | null>(null)
   const [proposals, setProposals] = useState<ResearchDocumentProposalResponse[]>([])
   const [historyRefreshGeneration, setHistoryRefreshGeneration] = useState(0)
+  const [restoreNotice, setRestoreNotice] = useState<RestoreNotice | null>(null)
   const { versions, rememberVersion, status: historyStatus } = useResearchDocumentVersionHistory(taskId, userId, document, historyRefreshGeneration)
   const [rebasedProposalIds, setRebasedProposalIds] = useState<Set<string>>(() => new Set())
   const [formattingDraft, setFormattingDraft] = useState<FormattingDraft>({
@@ -835,15 +844,35 @@ export function ResearchDocumentWorkbench({
   }
 
   async function restoreVersion(version: number) {
-    if (!document || version === document.version) return
-    const result = await restoreResearchDocument({
-      path: { document_id: document.document_id },
-      headers: { 'Idempotency-Key': key() },
-      body: { source_version: version, expected_version: document.version, reason: `恢复到第 ${version} 版` },
-    })
-    if (result.data && activeEditorSession.current === editorSession) {
-      setDocument(result.data)
-      rememberVersion(result.data)
+    if (!document || loadState !== 'ready' || version === document.version) return
+    const origin = {
+      route: routeDocumentRequest,
+      routeEpoch: confirmationRouteEpoch.current.number,
+      lineage: editorSession.draftLineage,
+      documentId: document.document_id,
+    }
+    const isCurrent = () => activeEditorSession.current === editorSession
+      && confirmationRouteEpoch.current.number === origin.routeEpoch
+      && ownsDocumentRoute(origin.route, activeRouteDocumentRequest.current, origin.documentId)
+    if (!isCurrent()) return
+    setRestoreNotice(null)
+    try {
+      const result = await restoreResearchDocument({
+        path: { document_id: document.document_id },
+        headers: { 'Idempotency-Key': key() },
+        body: { source_version: version, expected_version: document.version, reason: `恢复到第 ${version} 版` },
+      })
+      if (!isCurrent()) return
+      if (result.data) {
+        if (result.data.document_id !== origin.documentId || result.data.task_id !== document.task_id) return
+        setDocument(result.data)
+        rememberVersion(result.data)
+        setRestoreNotice(null)
+      } else {
+        setRestoreNotice({ ...origin, kind: result.response?.status === 409 ? 'conflict' : 'failed' })
+      }
+    } catch {
+      if (isCurrent()) setRestoreNotice({ ...origin, kind: 'failed' })
     }
   }
 
@@ -965,6 +994,11 @@ export function ResearchDocumentWorkbench({
     }
   }
 
+  const restoreFailure = loadState === 'ready' && restoreNotice?.lineage === editorSession.draftLineage
+    && restoreNotice.routeEpoch === confirmationRouteEpoch.current.number
+    && ownsDocumentRoute(restoreNotice.route, routeDocumentRequest, restoreNotice.documentId)
+    ? restoreNotice.kind === 'conflict' ? historyCopy.restoreConflict : historyCopy.restoreFailed
+    : null
   const runtimeBoundary = loadState === 'error'
   const statusText = autosavePaused ? toolbarCopy.waitingOnDraft : saveState === 'saving' ? toolbarCopy.saving : saveState === 'unsaved' || dormantRecovery ? toolbarCopy.unsaved : null
   const cannotUseSavedActions = dormantRecovery || mustResolveDraft || autosavePaused
@@ -1171,6 +1205,7 @@ export function ResearchDocumentWorkbench({
                 <span>证据边注</span>
                 {activeSection?.evidence_refs?.length ? activeSection.evidence_refs.map((ref) => <code key={ref.evidence_ref_id}>{ref.source_id}</code>) : <em>本节尚未引用来源</em>}
               </div>
+              {restoreFailure ? <p className="document-boundary" role="alert">{restoreFailure}</p> : null}
               <details className="document-versions">
                 <summary>{historyCopy.title(historyStatus === 'ready' ? versions.length : undefined)}</summary>
                 {historyStatus === 'pending' ? <p role="status">{historyCopy.loading}</p> : null}

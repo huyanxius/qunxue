@@ -26,6 +26,8 @@ const zh = {
     unavailable: '暂时无法读取历史版本。',
     current: '当前版本',
     restore: '恢复',
+    restoreConflict: '未恢复：文稿已更新。请查看最新版本后再试。',
+    restoreFailed: '未能恢复该版本。请检查访问权限或稍后再试。',
   },
   theoryConfirmation: {
     confirmEmbedded: '确认理论方案',
@@ -62,6 +64,8 @@ const copyByLocale = {
       unavailable: 'Could not load version history.',
       current: 'Current version',
       restore: 'Restore',
+      restoreConflict: 'Version not restored: the document has been updated. Review the latest version before retrying.',
+      restoreFailed: 'Could not restore this version. Check your access or try again later.',
     },
     theoryConfirmation: {
       confirmEmbedded: 'Confirm theory plan',
