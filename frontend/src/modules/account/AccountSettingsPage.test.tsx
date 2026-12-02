@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render as renderView, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render as renderView, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -39,14 +39,15 @@ const settingsKey = ['private', account.userId, 'session-current', 'account-sett
 
 function render(element: ReactNode) {
   const queryClient = new QueryClient()
-  const result = renderView(
+  const owner = (sessionId: string, user: AccountProfile) => (
     <QueryClientProvider client={queryClient}>
-      <PrivateQuerySessionContext.Provider value={{ sessionId: settingsKey[2], user: account }}>
+      <PrivateQuerySessionContext.Provider value={{ sessionId, user }}>
         {element}
       </PrivateQuerySessionContext.Provider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   )
-  return { ...result, queryClient }
+  const result = renderView(owner(settingsKey[2], account))
+  return { ...result, queryClient, switchSession: (id: string, user = account) => result.rerender(owner(id, user)) }
 }
 
 const sessions: AccountSession[] = [
@@ -142,40 +143,157 @@ function openPartition(name: string) {
 }
 
 describe('AccountSettingsPage', () => {
-  it('keeps the existing retry and empty states without a background retry or a late sibling request', async () => {
+  it('retries a failed profile without requesting credits or sessions', async () => {
     const getAccount = vi.fn<(signal?: AbortSignal) => Promise<AccountProfile>>()
       .mockRejectedValueOnce(new AccountManagementRequestError('暂时不可用', 503))
       .mockResolvedValueOnce(account)
-    const listSessions = vi.fn<(signal?: AbortSignal) => Promise<AccountSession[]>>()
-      .mockReturnValueOnce(new Promise(() => {}))
-      .mockResolvedValueOnce([])
-    const { queryClient } = render(<AccountSettingsPage api={createApi({ getAccount, listSessions })} />)
+    const listSessions = vi.fn(async () => [])
+    const getCreditSummary = vi.fn(createApi().getCreditSummary)
+    const { queryClient } = render(<AccountSettingsPage api={createApi({ getAccount, listSessions, getCreditSummary })} />)
 
-    expect(await screen.findByRole('heading', { name: '暂时无法读取账户设置' })).toBeVisible()
+    const error = await screen.findByRole('heading', { name: '暂时无法读取账户设置' })
+    expect(error).toBeVisible()
     expect(getAccount).toHaveBeenCalledOnce()
-    expect(listSessions.mock.calls[0][0]?.aborted).toBe(true)
-    expect(queryClient.getQueryState(settingsKey)?.status).toBe('error')
+    expect(listSessions).not.toHaveBeenCalled()
+    expect(getCreditSummary).not.toHaveBeenCalled()
+    expect(queryClient.getQueryState([...settingsKey, 'profile'])?.status).toBe('error')
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
 
     expect(await screen.findByRole('heading', { name: '个人资料' })).toBeVisible()
     expect(getAccount).toHaveBeenCalledTimes(2)
-    expect(queryClient.getQueryData(settingsKey)).toEqual([account, [], expect.objectContaining({ entries: [] })])
+    expect(queryClient.getQueryData([...settingsKey, 'profile'])).toEqual(account)
+    expect(listSessions).not.toHaveBeenCalled()
+    expect(getCreditSummary).not.toHaveBeenCalled()
   })
 
-  it('invalidates only the mounted owner’s snapshot after a write without refetching or changing sections', async () => {
+  it('updates only the mounted profile snapshot after a preferences write without refetching', async () => {
     const getAccount = vi.fn(async () => account)
     const { queryClient } = render(<AccountSettingsPage api={createApi({ getAccount })} />)
-    const otherKey = ['private', 'other-user', 'other-session', 'account-settings']
+    const otherKey = ['private', 'other-user', 'other-session', 'account-settings', 'profile']
     queryClient.setQueryData(otherKey, 'foreign-account')
     await screen.findByRole('heading', { name: '个人资料' })
     openPartition('使用偏好')
     fireEvent.click(screen.getByRole('button', { name: '保存偏好' }))
 
     expect(await screen.findByText('偏好已保存。')).toBeVisible()
-    expect(queryClient.getQueryState(settingsKey)?.isInvalidated).toBe(true)
+    expect(queryClient.getQueryData([...settingsKey, 'profile'])).toMatchObject({ preferences: { version: 3 } })
     expect(queryClient.getQueryState(otherKey)?.isInvalidated).toBe(false)
+    expect(queryClient.getQueryData(otherKey)).toBe('foreign-account')
+    expect(queryClient.getQueryData([...settingsKey, 'credits'])).toBeUndefined()
+    expect(queryClient.getQueryData([...settingsKey, 'sessions'])).toBeUndefined()
     expect(getAccount).toHaveBeenCalledOnce()
     expect(screen.getByRole('heading', { name: '使用偏好' })).toBeVisible()
+  })
+
+  it('keeps the account settings usable when a credits or sessions read fails, and retries only that section', async () => {
+    const loadCredits = createApi().getCreditSummary
+    const getCreditSummary = vi.fn(loadCredits).mockRejectedValueOnce(new AccountManagementRequestError('临时不可用', 503))
+    const listSessions = vi.fn(async () => sessions).mockRejectedValueOnce(new AccountManagementRequestError('临时不可用', 503))
+    const getAccount = vi.fn(async () => account)
+    render(<AccountSettingsPage api={createApi({ getAccount, getCreditSummary, listSessions })} />)
+    fireEvent.click(await screen.findByRole('button', { name: '修改显示名称' }))
+    fireEvent.change(screen.getByLabelText('显示名称'), { target: { value: '还没提交的资料草稿' } })
+    for (const label of ['使用偏好', '数据与隐私', '账户状态']) {
+      openPartition(label)
+      expect(screen.getByRole('heading', { name: label })).toBeVisible()
+    }
+    expect(getCreditSummary).not.toHaveBeenCalled()
+    expect(listSessions).not.toHaveBeenCalled()
+    openPartition('积分与用量')
+    const creditError = await screen.findByRole('alert')
+    expect(creditError).toHaveTextContent('暂时无法读取积分与用量')
+    expect(screen.getByRole('navigation', { name: '账户设置分区' })).toBeVisible()
+    expect(screen.queryByText('完成首轮对话后', { exact: false })).not.toBeInTheDocument()
+    fireEvent.click(within(creditError).getByRole('button', { name: '重试' }))
+    expect(await screen.findByLabelText('积分余额数值')).toHaveTextContent('1,200')
+    expect(getCreditSummary).toHaveBeenCalledTimes(2)
+    expect(listSessions).not.toHaveBeenCalled()
+
+    openPartition('安全')
+    const sessionsError = await screen.findByRole('alert')
+    expect(sessionsError).toHaveTextContent('暂时无法读取活跃会话')
+    expect(screen.getByLabelText('当前密码')).toBeVisible()
+    expect(screen.queryByText('没有其他活跃会话')).not.toBeInTheDocument()
+    fireEvent.click(within(sessionsError).getByRole('button', { name: '重试' }))
+    expect(await screen.findByText('Chrome · Windows')).toBeVisible()
+    expect(listSessions).toHaveBeenCalledTimes(2)
+    expect(getCreditSummary).toHaveBeenCalledTimes(2)
+
+    openPartition('个人资料')
+    expect(screen.getByLabelText('显示名称')).toHaveValue('还没提交的资料草稿')
+    expect(getAccount).toHaveBeenCalledOnce()
+  })
+
+  it('opens credits directly without sessions, cancels an abandoned read, and ignores its late result after reopening', async () => {
+    const old = deferred<Awaited<ReturnType<AccountManagementApi['getCreditSummary']>>>()
+    const current = await createApi().getCreditSummary()
+    const getCreditSummary = vi.fn(createApi().getCreditSummary)
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce({ ...current, balance: 2345 })
+    const listSessions = vi.fn(async () => sessions)
+    render(<AccountSettingsPage initialSection="credits" api={createApi({ getCreditSummary, listSessions })} />)
+    expect(await screen.findByText('正在读取积分与用量')).toBeVisible()
+    const firstSignal = getCreditSummary.mock.calls[0][1]
+    expect(firstSignal?.aborted).toBe(false)
+    expect(listSessions).not.toHaveBeenCalled()
+    openPartition('个人资料')
+    expect(firstSignal?.aborted).toBe(true)
+    openPartition('积分与用量')
+    expect(await screen.findByLabelText('积分余额数值')).toHaveTextContent('2,345')
+    await act(async () => old.resolve({ ...current, balance: 9876 }))
+    expect(screen.getByLabelText('积分余额数值')).toHaveTextContent('2,345')
+    expect(getCreditSummary).toHaveBeenCalledTimes(2)
+    expect(listSessions).not.toHaveBeenCalled()
+  })
+
+  it('cancels switched and closed sessions without clearing a new identity, but reports a current 401', async () => {
+    const stale = deferred<AccountSession[]>()
+    const current = deferred<AccountSession[]>()
+    const third = deferred<AccountSession[]>()
+    const listSessions = vi.fn<(signal?: AbortSignal) => Promise<AccountSession[]>>()
+      .mockReturnValueOnce(stale.promise).mockReturnValueOnce(current.promise).mockReturnValueOnce(third.promise)
+    const expire = vi.fn()
+    const view = render(<AccountSettingsPage api={createApi({ listSessions })} onSessionExpired={expire} />)
+    await screen.findByRole('heading', { name: '个人资料' })
+    openPartition('安全')
+    await waitFor(() => expect(listSessions).toHaveBeenCalledOnce())
+    view.switchSession('second-session')
+    expect(listSessions.mock.calls[0][0]?.aborted).toBe(true)
+    await screen.findByRole('heading', { name: '个人资料' })
+    openPartition('安全')
+    await waitFor(() => expect(listSessions).toHaveBeenCalledTimes(2))
+    await act(async () => stale.reject(new AccountManagementRequestError('先前会话的错误', 401)))
+    expect(expire).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await act(async () => current.reject(new AccountManagementRequestError('当前会话的错误', 401)))
+    await waitFor(() => expect(expire).toHaveBeenCalledOnce())
+    fireEvent.click(within(await screen.findByRole('alert')).getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(listSessions).toHaveBeenCalledTimes(3))
+    view.unmount()
+    expect(listSessions.mock.calls[2][0]?.aborted).toBe(true)
+    await act(async () => third.reject(new AccountManagementRequestError('关闭后的错误', 401)))
+    expect(expire).toHaveBeenCalledOnce()
+  })
+
+  it('cancels a previous device read when a password write revoked the other devices', async () => {
+    const old = deferred<AccountSession[]>()
+    const listSessions = vi.fn<(signal?: AbortSignal) => Promise<AccountSession[]>>()
+      .mockReturnValueOnce(old.promise).mockResolvedValueOnce([sessions[0]])
+    const changePassword = vi.fn(async () => ({ revokedSessionCount: 1 }))
+    render(<AccountSettingsPage api={createApi({ listSessions, changePassword })} />)
+    await screen.findByRole('heading', { name: '个人资料' })
+    openPartition('安全')
+    await waitFor(() => expect(listSessions).toHaveBeenCalledOnce())
+    fireEvent.change(screen.getByLabelText('当前密码'), { target: { value: 'fixture-pwd' } })
+    fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'fixture-pwd-new' } })
+    fireEvent.change(screen.getByLabelText('确认新密码'), { target: { value: 'fixture-pwd-new' } })
+    fireEvent.click(screen.getByRole('button', { name: '更新密码' }))
+    expect(await screen.findByText('没有其他活跃会话')).toBeVisible()
+    expect(changePassword).toHaveBeenCalledOnce()
+    expect(listSessions.mock.calls[0][0]?.aborted).toBe(true)
+    await act(async () => old.resolve(sessions))
+    expect(screen.queryByText('Chrome · Windows')).not.toBeInTheDocument()
+    expect(listSessions).toHaveBeenCalledTimes(2)
   })
 
   it('omits notification controls without a delivery service while preserving the stored preference', async () => {
@@ -268,7 +386,7 @@ describe('AccountSettingsPage', () => {
     fireEvent.click(within(navigation).getByRole('button', { name: '积分与用量' }))
 
     expect(getCreditSummary).toHaveBeenCalledOnce()
-    expect(screen.getByLabelText('积分余额数值')).toHaveTextContent('1,162/ 3,000')
+    expect(await screen.findByLabelText('积分余额数值')).toHaveTextContent('1,162/ 3,000')
     expect(screen.getByRole('progressbar', { name: '积分余额' })).toHaveAttribute('aria-valuenow', '39')
     expect(screen.getByText('剩余 39%')).toBeVisible()
     expect(screen.getByText('600 输入 · 800 输出 token')).toBeVisible()
@@ -319,16 +437,41 @@ describe('AccountSettingsPage', () => {
 
     await screen.findByRole('heading', { name: '账户设置' })
     openPartition('积分与用量')
-    expect(screen.getByText('-20')).toBeVisible()
+    expect(await screen.findByText('-20')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: '下一页积分消耗记录' }))
 
     await waitFor(() => expect(getCreditSummary).toHaveBeenLastCalledWith({
       cursor: '10',
       limit: 10,
-    }))
+    }, expect.any(AbortSignal)))
     expect(await screen.findByText('-12')).toBeVisible()
     expect(screen.queryByText('-20')).not.toBeInTheDocument()
     expect(screen.getByText('第 2 页')).toBeVisible()
+  })
+
+  it('cancels an abandoned pagination read while keeping the prior page and its draft', async () => {
+    const old = deferred<Awaited<ReturnType<AccountManagementApi['getCreditSummary']>>>()
+    const first = { ...await createApi().getCreditSummary(), totalEntries: 11, nextCursor: '10' }
+    const getCreditSummary = vi.fn(createApi().getCreditSummary).mockResolvedValueOnce(first)
+      .mockReturnValueOnce(old.promise).mockResolvedValueOnce({ ...first, balance: 3456, nextCursor: null })
+    render(<AccountSettingsPage api={createApi({ getCreditSummary })} />)
+    await screen.findByRole('heading', { name: '个人资料' })
+    openPartition('积分与用量')
+    fireEvent.change(await screen.findByLabelText('积分兑换码'), { target: { value: 'LOCAL-DRAFT' } })
+    fireEvent.click(screen.getByRole('button', { name: '下一页积分消耗记录' }))
+    await waitFor(() => expect(getCreditSummary).toHaveBeenCalledTimes(2))
+    expect(screen.getByText('第 1 页')).toBeVisible()
+    openPartition('个人资料')
+    expect(getCreditSummary.mock.calls[1][1]?.aborted).toBe(true)
+    openPartition('积分与用量')
+    expect(screen.getByText('第 1 页')).toBeVisible()
+    expect(screen.getByLabelText('积分兑换码')).toHaveValue('LOCAL-DRAFT')
+    await waitFor(() => expect(screen.getByRole('button', { name: '下一页积分消耗记录' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: '下一页积分消耗记录' }))
+    expect(await screen.findByText('第 2 页')).toBeVisible()
+    await act(async () => old.resolve({ ...first, balance: 9999 }))
+    expect(screen.getByLabelText('积分余额数值')).toHaveTextContent('3,456')
+    expect(getCreditSummary).toHaveBeenCalledTimes(3)
   })
 
   it('redeems one code and refreshes the visible credit balance', async () => {
@@ -356,7 +499,7 @@ describe('AccountSettingsPage', () => {
 
     await screen.findByRole('heading', { name: '账户设置' })
     openPartition('积分与用量')
-    fireEvent.change(screen.getByLabelText('积分兑换码'), {
+    fireEvent.change(await screen.findByLabelText('积分兑换码'), {
       target: { value: 'QX-7KDM-4XJP-9TWR-P6AC' },
     })
     fireEvent.click(screen.getByRole('button', { name: '兑换积分' }))
@@ -387,7 +530,7 @@ describe('AccountSettingsPage', () => {
     const navigation = await screen.findByRole('navigation', { name: '账户设置分区' })
     fireEvent.click(within(navigation).getByRole('button', { name: '积分与用量' }))
 
-    expect(screen.getByText('无限')).toBeVisible()
+    expect(await screen.findByText('无限')).toBeVisible()
     expect(screen.getByText('管理员账户不扣减积分')).toBeVisible()
   })
 
@@ -412,7 +555,7 @@ describe('AccountSettingsPage', () => {
     expect(await screen.findByRole('heading', { name: '账户设置' })).toBeVisible()
     expect(within(screen.getByRole('region', { name: '个人资料' })).getByText('lin@example.com')).toBeVisible()
     openPartition('安全')
-    expect(screen.getByText('没有其他活跃会话')).toBeVisible()
+    expect(await screen.findByText('没有其他活跃会话')).toBeVisible()
   })
 
   it('saves a profile once while the request is pending and keeps versioned input', async () => {
