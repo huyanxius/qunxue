@@ -1,8 +1,10 @@
+import asyncio
 from typing import Annotated
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, File, UploadFile, status
+from fastapi import APIRouter, File, Request, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 from qunxue_api.api.contracts.common import ErrorCode, ErrorDetail, ErrorResponse
@@ -18,7 +20,10 @@ from qunxue_api.api.dependencies import (
     ResearchProjectExchangeApplicationDependency,
 )
 from qunxue_api.api.routes.stubs import IdempotencyKey
-from qunxue_api.application import ResearchExchangeIdempotencyConflict
+from qunxue_api.application import (
+    ResearchExchangeIdempotencyConflict,
+    ResearchProjectImportPreview,
+)
 
 router = APIRouter(
     prefix="/api/research-tasks/{task_id}/exchange",
@@ -117,27 +122,55 @@ async def preview_research_project_qdpx_import(
     task_id: UUID,
     _task: OwnedResearchTaskDependency,
     current: CurrentSessionDependency,
-    application: ResearchProjectExchangeApplicationDependency,
+    request: Request,
     idempotency_key: IdempotencyKey,
     file: Annotated[UploadFile, File()],
 ) -> QdpxImportPreviewResponse | JSONResponse:
-    payload = await file.read(MAX_QDPX_PREVIEW_BYTES + 1)
-    await file.close()
-    if not payload:
-        return _error(422, ErrorCode.VALIDATION_ERROR, "QDPX 文件为空。")
-    if len(payload) > MAX_QDPX_PREVIEW_BYTES:
-        return _error(413, ErrorCode.VALIDATION_ERROR, "QDPX 预览文件不能超过 100 MB。")
+    state = request.app.state
+    if not hasattr(state, "qdpx_preview_lock"):
+        state.qdpx_preview_lock = asyncio.Lock()
+    lock = state.qdpx_preview_lock
+    await lock.acquire()
+    worker = None
     try:
-        preview = application.preview_qdpx_import(
-            user_id=current.user.user_id,
-            task_id=task_id,
-            idempotency_key=idempotency_key,
-            payload=payload,
-        )
-    except ResearchExchangeIdempotencyConflict as error:
-        return _error(status.HTTP_409_CONFLICT, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
-    except ValueError as error:
-        return _error(422, ErrorCode.VALIDATION_ERROR, str(error))
+        try:
+            payload = await file.read(MAX_QDPX_PREVIEW_BYTES + 1)
+        finally:
+            await file.close()
+        if not payload:
+            return _error(422, ErrorCode.VALIDATION_ERROR, "QDPX 文件为空。")
+        if len(payload) > MAX_QDPX_PREVIEW_BYTES:
+            return _error(413, ErrorCode.VALIDATION_ERROR, "QDPX 预览文件不能超过 100 MB。")
+        scope = state.research_project_exchange_application_scope
+        user_id = current.user.user_id
+
+        def preview_and_record() -> ResearchProjectImportPreview:
+            # Own the application's SQLite session entirely on the worker.
+            with scope() as application:
+                return application.preview_qdpx_import(
+                    user_id=user_id,
+                    task_id=task_id,
+                    idempotency_key=idempotency_key,
+                    payload=payload,
+                )
+
+        def release_slot(task: asyncio.Task[ResearchProjectImportPreview]) -> None:
+            lock.release()
+            if not task.cancelled():
+                task.exception()
+
+        # Hold one slot until work really ends, even if the request disconnects.
+        worker = asyncio.create_task(run_in_threadpool(preview_and_record))
+        worker.add_done_callback(release_slot)
+        try:
+            preview = await asyncio.shield(worker)
+        except ResearchExchangeIdempotencyConflict as error:
+            return _error(status.HTTP_409_CONFLICT, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
+        except ValueError as error:
+            return _error(422, ErrorCode.VALIDATION_ERROR, str(error))
+    finally:
+        if worker is None:
+            lock.release()
     project = preview.project
     return QdpxImportPreviewResponse(
         exchange_id=preview.exchange.exchange_id,
