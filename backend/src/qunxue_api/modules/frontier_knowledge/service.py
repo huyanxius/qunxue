@@ -2,7 +2,7 @@
 
 from datetime import date, timedelta
 
-from .analysis import aggregate_topics
+from .analysis import aggregate_topics, research_topic_memberships
 from .calendar import publication_calendar
 from .domain import content_hash, frontier_today
 from .overview import overview_basis
@@ -97,7 +97,7 @@ class FrontierService:
             "as_of": as_of.isoformat(),
             "status": "ready" if ready else "stale" if stored else "not_configured",
             "overview": stored if ready else None,
-            "statistics": corpus_statistics(records, aggregate_topics(records, as_of)),
+            "statistics": corpus_statistics(records, research_topic_memberships(records, as_of)),
         }
 
     def search(
