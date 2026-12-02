@@ -2,6 +2,7 @@ import { ArrowUp } from '@phosphor-icons/react'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router'
 
+import { useReducedMotion } from '../../styles/useReducedMotion'
 import { FoundationAgentShader } from './FoundationAgentShader'
 
 const researchQuestions = [
@@ -48,15 +49,14 @@ function ResearchQuestionField({ active }: { active: boolean }) {
   const [copyPhase, setCopyPhase] = useState<CopyPhase>('entering')
   const [value, setValue] = useState('')
   const [scrollOffset, setScrollOffset] = useState(0)
+  const reducedMotion = useReducedMotion()
+  const previousValue = useRef(value)
 
   useEffect(() => {
-    if (!active) {
-      setCopyPhase('resting')
-      return
-    }
-
-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
-    if (reduceMotion) {
+    const valueChanged = previousValue.current !== value
+    previousValue.current = value
+    // Keep typed text legible when a preference or viewport change restarts the effect.
+    if (!active || reducedMotion || (value && !valueChanged)) {
       setCopyPhase('resting')
       return
     }
@@ -89,7 +89,7 @@ function ResearchQuestionField({ active }: { active: boolean }) {
       window.clearTimeout(exitTimer)
       window.clearTimeout(swapTimer)
     }
-  }, [active, questionIndex, value])
+  }, [active, questionIndex, reducedMotion, value])
 
   const copy = value || researchQuestions[questionIndex]
   const characters = Array.from(copy)
