@@ -119,8 +119,8 @@ function toAccountCreditSummary(value: CreditSummaryResponse): CreditSummary {
   }
 }
 
-export async function getCurrentSessionViaApi(signal?: AbortSignal): Promise<AccountSession | null> {
-  const { data, response } = await getCurrentSession({ client: apiClient, signal })
+export async function getCurrentSessionViaApi(signal?: AbortSignal, fresh = false): Promise<AccountSession | null> {
+  const { data, response } = await getCurrentSession({ client: apiClient, signal, cache: fresh ? 'no-store' : undefined })
   if (data) return toAccountSession(data)
   if (response?.status === 401) return null
   throw new ApiRequestError('登录状态读取失败。', response?.status)
