@@ -22,13 +22,29 @@ function RecoveryFailure({ onRetry }: { onRetry: () => void }) {
   )
 }
 
-function isTaskResumePath(taskId: string, resumePath: string) {
-  return new Set([
+type TaskNavigation = Awaited<ReturnType<typeof readResearchTaskNavigationViaApi>>
+
+const canonicalUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+
+function isTaskResumePath(taskId: string, navigation: TaskNavigation) {
+  const { task_id, resume_path, conversation_id, last_central_tool } = navigation
+  if (task_id !== taskId) return false
+  if (new Set([
     `/research/${taskId}/phenomenon`,
     `/research/${taskId}/match`,
     `/research/${taskId}/framework`,
     `/research/${taskId}/method`,
-  ]).has(resumePath)
+  ]).has(resume_path)) return true
+  if (!canonicalUuid.test(taskId)) return false
+
+  // Verify only exact internal paths emitted for this task's authorized context.
+  if (last_central_tool === 'materials') {
+    return resume_path === `/research/materials?task_id=${taskId}`
+  }
+  return (last_central_tool === 'agent' || last_central_tool === 'research_map')
+    && typeof conversation_id === 'string'
+    && canonicalUuid.test(conversation_id)
+    && resume_path === `/research/new?conversation_id=${conversation_id}`
 }
 
 export function ResearchTaskNavigationRoute({ children }: { children: ReactNode }) {
@@ -60,7 +76,7 @@ export function ResearchTaskNavigationRoute({ children }: { children: ReactNode 
     return <RecoveryFailure onRetry={() => void navigation.refetch()} />
   }
 
-  if (!isTaskResumePath(taskId, navigation.data.resume_path)) {
+  if (!isTaskResumePath(taskId, navigation.data)) {
     return <RecoveryFailure onRetry={() => void navigation.refetch()} />
   }
 
