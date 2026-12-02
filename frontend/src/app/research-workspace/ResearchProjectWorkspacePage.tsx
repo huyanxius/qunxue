@@ -21,6 +21,7 @@ import {
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import { readResearchTaskNavigationViaApi } from '../../api/researchWorkspace'
+import { useAppLocale } from '../../i18n/appLocale'
 import { getAgentConversation, type AgentConversation } from '../../modules/research-agent'
 import { ResearchArchivePanel } from '../../modules/research-exchange'
 import { ResearchAnalysisPanel, ResearchMaterialsPanel } from '../../modules/research-materials'
@@ -32,6 +33,7 @@ import { PageContent, PageShell } from '../ui/PageShell'
 import { ErrorState, LoadingState } from '../../ui/FeedbackStates'
 import { ResearchDocumentCenter } from './ResearchDocumentCenter'
 import type { ResearchDocumentWorkspaceContext } from './ResearchDocumentWorkbench'
+import { getResearchProjectWorkspaceCopy } from './researchProjectWorkspaceCopy'
 import {
   readResearchWorkspaceResumePath,
   rememberResearchWorkspaceResumePath,
@@ -50,16 +52,15 @@ const DEFAULT_AGENT_WIDTH = 430
 
 const tools: ReadonlyArray<{
   id: ResearchWorkspaceTool
-  label: string
   icon: typeof MapTrifoldIcon
 }> = [
-  { id: 'map', label: '地图', icon: MapTrifoldIcon },
-  { id: 'materials', label: '材料', icon: FolderOpenIcon },
-  { id: 'analysis', label: '分析', icon: ChartBarIcon },
-  { id: 'theory', label: '理论', icon: ScalesIcon },
-  { id: 'method', label: '方法', icon: WrenchIcon },
-  { id: 'writing', label: '文稿', icon: FileTextIcon },
-  { id: 'archive', label: '归档', icon: ArchiveBoxIcon },
+  { id: 'map', icon: MapTrifoldIcon },
+  { id: 'materials', icon: FolderOpenIcon },
+  { id: 'analysis', icon: ChartBarIcon },
+  { id: 'theory', icon: ScalesIcon },
+  { id: 'method', icon: WrenchIcon },
+  { id: 'writing', icon: FileTextIcon },
+  { id: 'archive', icon: ArchiveBoxIcon },
 ]
 
 const toolIds = new Set(tools.map((tool) => tool.id))
@@ -88,6 +89,8 @@ function projectTitle(task: ResearchTask, navigation: Awaited<ReturnType<typeof 
 }
 
 export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectWorkspacePageProps) {
+  const { locale } = useAppLocale()
+  const copy = getResearchProjectWorkspaceCopy(locale)
   const { task_id: taskId = '', tool: toolParam } = useParams<{ task_id: string; tool?: string }>()
   const location = useLocation()
   const navigate = useNavigate()
@@ -292,9 +295,9 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
     onConversationStarted={syncConversationIdentity}
     onConversationChange={syncConversation}
     onTurnCompleted={() => setCenterRefreshKey((value) => value + 1)}
-    composerAriaLabel="和 Agent 讨论当前研究材料与编码"
+    composerAriaLabel={copy.discussCoding}
   />
-  if (codingWorkspace) return <PageShell immersive wide><section className="coding-workspace" aria-label="研究编码工作区">
+  if (codingWorkspace) return <PageShell immersive wide><section className="coding-workspace" aria-label={copy.codingWorkspace}>
     <MaterialsPanel
       key={`${taskId}:coding`}
       taskId={taskId}
@@ -308,8 +311,15 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
       agentPanel={agentPanel}
       analysisPanel={<ResearchAnalysisPanel taskId={taskId} refreshKey={centerRefreshKey} embedded onChanged={() => setCenterRefreshKey((value) => value + 1)} />}
       workspaceNavigation={<div className="coding-workspace__navigation">
-        <Link to="/research/materials" aria-label="返回材料库" title="返回材料库">‹</Link>
-        <details><summary>{projectTitle(taskData, navigationData)}</summary><nav aria-label="研究工具">{tools.filter(({ id }) => id !== 'materials' && id !== 'analysis').map(({ id, label }) => <Link key={id} to={preserveConversation(researchWorkspaceDestination(taskId, id))}>{label}</Link>)}</nav></details>
+        <Link to="/research/materials" aria-label={copy.materialLibrary} title={copy.materialLibrary}>‹</Link>
+        <details>
+          <summary>{projectTitle(taskData, navigationData)}</summary>
+          <nav aria-label={copy.codingToolNavigation}>
+            {tools.filter(({ id }) => id !== 'materials' && id !== 'analysis').map(({ id }) => (
+              <Link key={id} to={preserveConversation(researchWorkspaceDestination(taskId, id))}>{copy.tools[id]}</Link>
+            ))}
+          </nav>
+        </details>
       </div>}
     />
   </section></PageShell>
@@ -342,7 +352,7 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
   return (
     <PageShell workspace wide railContentRef={setHistoryRailTarget}>
       <PageContent>
-        <main className="research-project-workspace" aria-label="研究项目工作区">
+        <main className="research-project-workspace" aria-label={copy.workspace}>
           <header className="research-project-workspace__header">
             {/*
               顶栏只留一行：返回入口和项目名。原先还有「已有研究」这类分类词和阶段副标题，
@@ -351,27 +361,28 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
               这里不必重复。
             */}
             <div className="research-project-workspace__identity">
-              <Link to="/app?research=all">全部研究</Link>
+              <Link to="/app?research=all">{copy.allResearch}</Link>
               <h1>{projectTitle(taskData, navigationData)}</h1>
             </div>
-            <nav className="research-project-workspace__tools" aria-label="研究中心工具">
-              {tools.map(({ id, label, icon: Icon }) => (
+            <nav className="research-project-workspace__tools" aria-label={copy.toolNavigation}>
+              {tools.map(({ id, icon: Icon }) => (
                 <Link
                   key={id}
                   to={preserveConversation(researchWorkspaceDestination(taskId, id))}
+                  aria-label={copy.tools[id]}
                   aria-current={tool === id ? 'page' : undefined}
                   onClick={() => setMobilePane('center')}
                 >
                   <Icon size={16} aria-hidden="true" />
-                  <span>{label}</span>
+                  <span>{copy.tools[id]}</span>
                 </Link>
               ))}
             </nav>
           </header>
 
-          <div className="research-project-workspace__mobile-switcher" role="group" aria-label="移动工作区视图">
+          <div className="research-project-workspace__mobile-switcher" role="group" aria-label={copy.mobileViews}>
             <button type="button" aria-pressed={mobilePane === 'center'} onClick={() => setMobilePane('center')}>
-              内容
+              {copy.workspaceContent}
             </button>
             <button type="button" aria-pressed={mobilePane === 'agent'} onClick={() => setMobilePane('agent')}>
               Agent
@@ -385,14 +396,14 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
             data-testid="research-workspace-layout"
             style={{ '--research-agent-width': `${agentWidth}px` } as CSSProperties}
           >
-            <section className="research-project-workspace__center" aria-label="中心工具区">
+            <section className="research-project-workspace__center" aria-label={copy.contentRegion}>
               {center}
             </section>
             <div
               className="research-project-workspace__separator"
               role="separator"
               tabIndex={0}
-              aria-label="调整 Agent 对话栏宽度"
+              aria-label={copy.resizeAgent}
               aria-orientation="vertical"
               aria-valuemin={MIN_AGENT_WIDTH}
               aria-valuemax={MAX_AGENT_WIDTH}
@@ -425,7 +436,7 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
                 citationRequest={citationRequest}
                 enableResearchGuidance={Boolean(navigationData.phenomenon_summary)}
                 onTurnCompleted={() => setCenterRefreshKey((value) => value + 1)}
-                composerAriaLabel={`和 Agent 讨论当前${tools.find((item) => item.id === tool)?.label ?? '研究'}`}
+                composerAriaLabel={copy.discussTool(tool)}
               />
             </div>
           </div>

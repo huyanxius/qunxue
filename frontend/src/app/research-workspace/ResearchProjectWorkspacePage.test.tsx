@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { AppLocaleContext, type AppLocale } from '../../i18n/appLocale'
 import type { ResearchDocumentWorkspaceContext } from './ResearchDocumentWorkbench'
 import { ResearchProjectWorkspacePage } from './ResearchProjectWorkspacePage'
 
@@ -93,7 +94,7 @@ function LocationProbe() {
   return <output aria-label="当前地址">{location.pathname}{location.search}</output>
 }
 
-function renderWorkspace(path: string, conversationTaskId = 'task-1', primaryConversationId: string | null = 'conversation-1') {
+function renderWorkspace(path: string, conversationTaskId = 'task-1', primaryConversationId: string | null = 'conversation-1', locale: AppLocale = 'zh-CN') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(input instanceof Request ? input.url : input)
@@ -103,18 +104,49 @@ function renderWorkspace(path: string, conversationTaskId = 'task-1', primaryCon
     return json({})
   }))
   return render(
-    <MemoryRouter initialEntries={[path]}>
-      <QueryClientProvider client={queryClient}>
-        <Routes>
-          <Route path="/research/:task_id/workspace/:tool?" element={<ResearchProjectWorkspacePage userId="user-1" />} />
-        </Routes>
-        <LocationProbe />
-      </QueryClientProvider>
-    </MemoryRouter>,
+    <AppLocaleContext.Provider value={{ locale, setLocale: () => {}, text: (zh, en) => locale === 'en-US' ? en : zh }}>
+      <MemoryRouter initialEntries={[path]}>
+        <QueryClientProvider client={queryClient}>
+          <Routes>
+            <Route path="/research/:task_id/workspace/:tool?" element={<ResearchProjectWorkspacePage userId="user-1" />} />
+          </Routes>
+          <LocationProbe />
+        </QueryClientProvider>
+      </MemoryRouter>
+    </AppLocaleContext.Provider>,
   )
 }
 
 describe('ResearchProjectWorkspacePage', () => {
+  it('exposes the seven project tools in English while preserving project text and route identity', async () => {
+    renderWorkspace('/research/task-1/workspace/writing?conversation_id=conversation-b', 'task-1', 'conversation-1', 'en-US')
+    const nav = await screen.findByRole('navigation', { name: 'Project tools' })
+    expect(within(nav).getAllByRole('link').map(link => link.textContent)).toEqual([
+      'Map', 'Materials', 'Analysis', 'Theory', 'Methods', 'Writing', 'Archive',
+    ])
+    const writing = within(nav).getByRole('link', { name: 'Writing' })
+    expect(writing).toHaveAttribute('aria-current', 'page')
+    expect(writing).toHaveAttribute('aria-label', 'Writing')
+    expect(screen.getByRole('heading', { name: '社区照护田野研究' })).toBeVisible()
+    expect(screen.getByRole('link', { name: 'All research' })).toHaveAttribute('href', '/app?research=all')
+    expect(screen.getByRole('separator', { name: 'Resize Agent conversation panel' })).toHaveAttribute('aria-valuenow', '430')
+    fireEvent.click(within(nav).getByRole('link', { name: 'Materials' }))
+    await waitFor(() => expect(screen.getByLabelText('当前地址')).toHaveTextContent('/research/task-1/workspace/materials?conversation_id=conversation-b'))
+    const switcher = screen.getByRole('group', { name: 'Mobile workspace views' })
+    expect(within(switcher).getByRole('button', { name: 'Workspace' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('uses the same English tool names in the coding reader and keeps the library route', async () => {
+    renderWorkspace('/research/task-1/workspace/materials?material_id=material-1&segment_id=segment-1&conversation_id=conversation-b', 'task-1', 'conversation-1', 'en-US')
+    const reader = await screen.findByRole('region', { name: 'Research coding workspace' })
+    expect(within(reader).getByRole('link', { name: 'Back to material library' })).toHaveAttribute('href', '/research/materials')
+    fireEvent.click(within(reader).getByText('社区照护田野研究'))
+    const nav = within(reader).getByRole('navigation', { name: 'Research tools' })
+    expect(within(nav).getAllByRole('link').map(link => link.textContent)).toEqual(['Map', 'Theory', 'Methods', 'Writing', 'Archive'])
+    expect(within(nav).getByRole('link', { name: 'Writing' })).toHaveAttribute('href', '/research/task-1/workspace/writing?conversation_id=conversation-b')
+    expect(screen.getByLabelText('当前地址')).toHaveTextContent('material_id=material-1&segment_id=segment-1&conversation_id=conversation-b')
+  })
+
   it('preserves a later project conversation through tool navigation', async () => {
     renderWorkspace('/research/task-1/workspace/map?conversation_id=conversation-b')
     const tools = await screen.findByRole('navigation', { name: '研究中心工具' })
