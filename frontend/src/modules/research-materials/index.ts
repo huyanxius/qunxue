@@ -2,7 +2,12 @@ export { ResearchMaterialsPanel } from './ResearchMaterialsPanel'
 export { AgentMaterialAttachmentPicker } from './AgentMaterialAttachmentPicker'
 export { addResearchLibraryMaterial, listResearchLibraryMaterials, removeResearchLibraryMaterial } from './researchMaterialsLibrary'
 export { ResearchAnalysisPanel } from './ResearchAnalysisPanel'
-export { uploadInitialResearchMaterials } from './initialResearchMaterials'
+export {
+  continueInitialResearchMaterials,
+  prepareInitialResearchMaterialSelections,
+  uploadInitialResearchMaterials,
+  type InitialResearchMaterialSelection,
+} from './initialResearchMaterials'
 export { getAnalysisSnapshot } from './researchAnalysis'
 export { getResearchCycleSnapshot } from './researchCycle'
 export { startResearchBatchCoding, getResearchBatchCodingRun, retryResearchBatchCodingRun } from './researchBatchCoding'
