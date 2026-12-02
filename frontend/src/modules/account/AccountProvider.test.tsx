@@ -212,12 +212,19 @@ function SettingsSessionProbe() {
   )
 }
 
-it.each([
-  { nextUser: 'second', lateStatus: 200 },
-  { nextUser: 'first', lateStatus: 401 },
-])('drops all settings reads at logout before $nextUser signs in (late $lateStatus)', async ({ nextUser, lateStatus }) => {
-  let releaseOldReads!: () => void
-  const oldReadsGate = new Promise<void>((release) => { releaseOldReads = release })
+const settingsReads = [
+  { resource: 'profile', path: '/api/account', tab: null },
+  { resource: 'credits', path: '/api/account/credits', tab: '积分与用量' },
+  { resource: 'sessions', path: '/api/account/sessions', tab: '安全' },
+] as const
+
+it.each(settingsReads.flatMap((source) => [
+  { ...source, nextUser: 'second', lateStatus: 200 },
+  { ...source, nextUser: 'first', lateStatus: 401 },
+]))('drops the $resource read at logout before $nextUser signs in (late $lateStatus)', async ({ resource, path: delayedPath, tab, nextUser, lateStatus }) => {
+  let releaseOldRead!: () => void
+  const oldReadGate = new Promise<void>((release) => { releaseOldRead = release })
+  const accountRequests: Request[] = []
   const lateRequests: Request[] = []
   const watchDecoder = (response: Response) => vi.spyOn(response, 'text')
   const lateDecoders: Array<ReturnType<typeof watchDecoder>> = []
@@ -251,13 +258,17 @@ it.each([
       if (path === '/api/account') {
         return account(old ? 'first' : nextUser, old ? 'stale-settings@example.invalid' : 'next-settings@example.invalid')
       }
-      if (path === '/api/account/sessions') return { items: [] }
-      return { balance: 0, credit_limit: 0, grant_amount: 0, is_unlimited: false, entries: [], total_entries: 0, next_cursor: null }
+      if (path === '/api/account/sessions') return { items: old ? [{
+        session_id: 'old-settings-session', current: true, created_at: time, last_seen_at: time,
+        expires_at: time, device_label: '旧会话里的设备', ip_address: null,
+      }] : [] }
+      return { balance: old ? 9876 : 2345, credit_limit: 10000, grant_amount: 0, is_unlimited: false, entries: [], total_entries: 0, next_cursor: null }
     }
     if (path.startsWith('/api/account')) {
-      if (!firstSession) return Response.json(payload(false))
+      accountRequests.push(request)
+      if (!firstSession || path !== delayedPath) return Response.json(payload(firstSession))
       lateRequests.push(request)
-      await oldReadsGate
+      await oldReadGate
       const response = lateStatus === 200
         ? Response.json(payload(true))
         : Response.json({ error: { code: 'unauthenticated' } }, { status: 401 })
@@ -267,10 +278,20 @@ it.each([
     throw new Error(`Unexpected test request: ${path}`)
   }))
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const oldKey = ['private', 'first', 'old-settings-session', 'account-settings']
-  const nextKey = ['private', nextUser, 'new-settings-session', 'account-settings']
+  const oldRoot = ['private', 'first', 'old-settings-session', 'account-settings']
+  const oldKey = [...oldRoot, resource]
+  const nextRoot = ['private', nextUser, 'new-settings-session', 'account-settings']
   const publicKey = ['knowledge', 'home-preview']
-  queryClient.setQueryData(oldKey, 'must never reappear while revalidating')
+  // Even a previously cached profile is not displayed before this visit confirms it.
+  if (resource === 'profile') queryClient.setQueryData(oldKey, {
+    userId: 'first', email: 'prewarmed@example.invalid', displayName: 'Unconfirmed profile',
+    role: 'member', status: 'active', version: 1, createdAt: time, isProtectedAdmin: false,
+    preferences: {
+      locale: 'zh-CN', timezone: 'Asia/Shanghai', modelImprovementAllowed: false,
+      researchUpdatesEnabled: false, consentPolicyVersion: 'fixture', consentUpdatedAt: null, version: 1,
+    },
+  })
+  queryClient.setQueryData([...oldRoot, 'unopened-section'], 'private cached data')
   queryClient.setQueryData(publicKey, 'public-data')
   render(
     <QueryClientProvider client={queryClient}>
@@ -278,31 +299,43 @@ it.each([
     </QueryClientProvider>,
   )
 
-  await waitFor(() => expect(lateRequests).toHaveLength(3))
-  expect(lateRequests.map(({ url }) => new URL(url).pathname).sort()).toEqual([
-    '/api/account', '/api/account/credits', '/api/account/sessions',
-  ])
+  if (tab) {
+    await screen.findByRole('heading', { name: '个人资料' })
+    expect(accountRequests.map(({ url }) => new URL(url).pathname)).toEqual(['/api/account'])
+    fireEvent.click(screen.getByRole('button', { name: tab }))
+  }
+  await waitFor(() => expect(lateRequests).toHaveLength(1))
+  expect(new URL(lateRequests[0].url).pathname).toBe(delayedPath)
   expect(queryClient.getQueryState(oldKey)?.fetchStatus).toBe('fetching')
   expect(screen.queryByRole('heading', { name: '个人资料' })).not.toBeInTheDocument()
+  expect(screen.queryByText('Unconfirmed profile')).not.toBeInTheDocument()
 
   fireEvent.click(screen.getByRole('button', { name: '结束当前会话' }))
   const loginButton = await screen.findByRole('button', { name: '登录下一个会话' })
-  expect(lateRequests.every(({ signal }) => signal.aborted)).toBe(true)
-  expect(queryClient.getQueryState(oldKey)).toBeUndefined()
+  expect(lateRequests[0].signal.aborted).toBe(true)
+  expect(queryClient.getQueryCache().findAll({ queryKey: oldRoot })).toEqual([])
   expect(queryClient.getQueryData(publicKey)).toBe('public-data')
   fireEvent.click(loginButton)
   expect(await screen.findByText('next-settings@example.invalid')).toBeVisible()
+  if (tab) {
+    fireEvent.click(screen.getByRole('button', { name: tab }))
+    if (resource === 'credits') expect(await screen.findByLabelText('积分余额数值')).toHaveTextContent('2,345')
+    else expect(await screen.findByText('没有其他活跃会话')).toBeVisible()
+  }
 
-  await act(async () => releaseOldReads())
+  await act(async () => releaseOldRead())
   await waitFor(() => {
-    expect(lateDecoders).toHaveLength(3)
-    for (const decoder of lateDecoders) expect(decoder).toHaveBeenCalledOnce()
+    expect(lateDecoders).toHaveLength(1)
+    expect(lateDecoders[0]).toHaveBeenCalledOnce()
   })
-  await act(async () => { await Promise.all(lateDecoders.map(decoder => decoder.mock.results[0].value)) })
+  await act(async () => { await lateDecoders[0].mock.results[0].value })
   expect(screen.getByText('new-settings-session')).toBeVisible()
   expect(screen.queryByText('stale-settings@example.invalid')).not.toBeInTheDocument()
-  expect(queryClient.getQueryState(oldKey)).toBeUndefined()
-  expect(queryClient.getQueryData(nextKey)).toEqual([
-    expect.objectContaining({ userId: nextUser, email: 'next-settings@example.invalid' }), [], expect.objectContaining({ balance: 0 }),
-  ])
+  expect(screen.queryByText('旧会话里的设备')).not.toBeInTheDocument()
+  expect(screen.queryByText('expired')).not.toBeInTheDocument()
+  expect(queryClient.getQueryCache().findAll({ queryKey: oldRoot })).toEqual([])
+  expect(queryClient.getQueryData([...nextRoot, 'profile'])).toMatchObject({ userId: nextUser, email: 'next-settings@example.invalid' })
+  expect(queryClient.getQueryData([...nextRoot, 'credits'])).toEqual(resource === 'credits'
+    ? { page: 1, summary: expect.objectContaining({ balance: 2345 }) } : undefined)
+  expect(queryClient.getQueryData([...nextRoot, 'sessions'])).toEqual(resource === 'sessions' ? [] : undefined)
 })

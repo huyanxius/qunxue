@@ -1,5 +1,5 @@
 import { BrandLoading } from '../../ui/BrandLoading'
-import { useQueryClient } from '@tanstack/react-query'
+import { isCancelledError, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   SignOutIcon,
   GearSixIcon,
@@ -11,7 +11,7 @@ import {
   UserIcon,
   WarningIcon,
 } from '@phosphor-icons/react'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, MutableRefObject, ReactNode } from 'react'
 
 import {
@@ -174,16 +174,6 @@ type AccountSettingsPageProps = {
   onAccountDeleted?(): void
 }
 
-type LoadState =
-  | { status: 'loading' }
-  | { status: 'error' }
-  | {
-      status: 'ready'
-      account: AccountProfile
-      sessions: AccountSession[]
-      credits: CreditSummary
-    }
-
 type SettingsPartition =
   'profile' | 'credits' | 'preferences' | 'security' | 'privacy' | 'danger'
 
@@ -209,25 +199,38 @@ const creditPageSize = 10
 
 type SettingsQueryKey = readonly ['private', string, string, 'account-settings']
 
-async function readSettings(api: AccountManagementApi, signal: AbortSignal) {
-  // If one read fails, abort its siblings too. A late response from a previous
-  // session must not reject the new session via the shared API client.
-  const reads = new AbortController()
-  const abortReads = () => reads.abort(signal.reason)
+type CreditPage = { page: number; summary: CreditSummary }
+
+const settingsReadOptions = {
+  gcTime: 0,
+  retry: false,
+  staleTime: Infinity,
+  refetchOnMount: 'always',
+  refetchOnReconnect: false,
+  refetchOnWindowFocus: false,
+} as const
+
+async function readForVisit<T>(signal: AbortSignal, load: () => Promise<T>): Promise<T> {
   signal.throwIfAborted()
-  signal.addEventListener('abort', abortReads, { once: true })
-  try {
-    return await Promise.all([
-      api.getAccount(reads.signal),
-      api.listSessions(reads.signal),
-      api.getCreditSummary({ limit: creditPageSize }, reads.signal),
-    ])
-  } catch (failure) {
-    reads.abort()
-    throw failure
-  } finally {
-    signal.removeEventListener('abort', abortReads)
-  }
+  const result = await load()
+  signal.throwIfAborted()
+  return result
+}
+
+function SettingsReadStatus({ error, loading, unavailable, retryLabel, onRetry }: {
+  error: boolean
+  loading: string
+  unavailable: string
+  retryLabel: string
+  onRetry(): void
+}) {
+  if (!error) return <BrandLoading compact message={loading} />
+  return (
+    <div className="qs-alert" role="alert">
+      <p>{unavailable}</p>
+      <button className="qs-button" type="button" onClick={onRetry}>{retryLabel}</button>
+    </div>
+  )
 }
 
 function formattedDate(value: string | null, locale = 'zh-CN') {
@@ -270,9 +273,12 @@ function AccountSettingsForSession({
   onAccountDeleted,
 }: AccountSettingsPageProps & { queryKey: SettingsQueryKey }) {
   const queryClient = useQueryClient()
-  const [reloadToken, setReloadToken] = useState(0)
   const mutationIntents = useRef(new MutationIntentLedger())
-  const [loadState, setLoadState] = useState<LoadState>({ status: 'loading' })
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const [activePartition, setActivePartition] =
     useState<SettingsPartition>(initialSection)
   const [displayName, setDisplayName] = useState('')
@@ -285,7 +291,6 @@ function AccountSettingsForSession({
   const [newPassword, setNewPassword] = useState('')
   const [passwordConfirmation, setPasswordConfirmation] = useState('')
   const [creditCode, setCreditCode] = useState('')
-  const [creditPage, setCreditPage] = useState(1)
   const [revokeOtherSessions, setRevokeOtherSessions] = useState(true)
   const [pendingAction, setPendingAction] = useState<string | null>(null)
   const pendingActionRef = useRef<string | null>(null)
@@ -320,62 +325,91 @@ function AccountSettingsForSession({
   const deactivateTriggerRef = useRef<HTMLElement | null>(null)
   const deleteTriggerRef = useRef<HTMLElement | null>(null)
 
+  // Settings owns the three reads, but only the active section needs its
+  // additional resource. The identity and form defaults come from the profile.
+  const keys = useMemo(() => ({
+    profile: [...queryKey, 'profile'] as const,
+    credits: [...queryKey, 'credits'] as const,
+    sessions: [...queryKey, 'sessions'] as const,
+  }), [queryKey])
+  const profile = useQuery({
+    ...settingsReadOptions,
+    queryKey: keys.profile,
+    queryFn: ({ signal }) => readForVisit(signal, () => api.getAccount(signal)),
+  })
+  const creditsActive = activePartition === 'credits' && !profile.isError
+  const sessionsActive = activePartition === 'security' && !profile.isError
+  const creditsRead = useQuery({
+    ...settingsReadOptions,
+    queryKey: keys.credits,
+    queryFn: ({ signal }) => readForVisit<CreditPage>(signal, async () => ({
+      page: 1,
+      summary: await api.getCreditSummary({ limit: creditPageSize }, signal),
+    })),
+    enabled: creditsActive,
+  })
+  const sessionsRead = useQuery({
+    ...settingsReadOptions,
+    queryKey: keys.sessions,
+    queryFn: ({ signal }) => readForVisit(signal, () => api.listSessions(signal)),
+    enabled: sessionsActive,
+  })
+  // A section remains mounted for the life of the settings page. Changing
+  // enabled alone does not abort its old in-flight TanStack request.
+  useLayoutEffect(() => {
+    if (creditsActive) return () => { void queryClient.cancelQueries({ queryKey: keys.credits, exact: true }) }
+  }, [creditsActive, keys.credits, queryClient])
+  useLayoutEffect(() => {
+    if (sessionsActive) return () => { void queryClient.cancelQueries({ queryKey: keys.sessions, exact: true }) }
+  }, [keys.sessions, queryClient, sessionsActive])
+
+  // A prior cache entry is not this visit's confirmation of the profile
+  // and its versioned forms, even if the same modal was reopened immediately.
+  const account = profile.isFetchedAfterMount && profile.isSuccess ? profile.data : undefined
+  const initialized = useRef(false)
+  useLayoutEffect(() => {
+    if (!account || initialized.current) return
+    initialized.current = true
+    setDisplayName(account.displayName ?? '')
+    const preferredLocale = account.preferences.locale === 'en-US' ? 'en-US' : 'zh-CN'
+    setLocale(preferredLocale)
+    setAppLocale(preferredLocale)
+    setTimezone(account.preferences.timezone)
+    setResearchUpdatesEnabled(account.preferences.researchUpdatesEnabled)
+  }, [account, setAppLocale])
+
+  const sessionReadError = [
+    profile.error,
+    creditsActive && !creditsRead.data ? creditsRead.error : null,
+    sessionsActive ? sessionsRead.error : null,
+  ].find((failure) => isAccountManagementRequestError(failure) && failure.status === 401)
+  const lastSessionReadError = useRef<unknown>(null)
   useEffect(() => {
-    let active = true
-    setLoadState({ status: 'loading' })
-    queryClient.fetchQuery({
-      queryKey,
-      queryFn: ({ signal }) => readSettings(api, signal),
-      retry: false,
-      staleTime: 0,
-    })
-      .then(([account, sessions, credits]) => {
-        if (!active) return
-        setLoadState({ status: 'ready', account, sessions, credits })
-        setDisplayName(account.displayName ?? '')
-        const preferredLocale =
-          account.preferences.locale === 'en-US' ? 'en-US' : 'zh-CN'
-        setLocale(preferredLocale)
-        setAppLocale(preferredLocale)
-        setTimezone(account.preferences.timezone)
-        setResearchUpdatesEnabled(account.preferences.researchUpdatesEnabled)
-      })
-      .catch((failure: unknown) => {
-        if (!active) return
-        if (
-          isAccountManagementRequestError(failure) &&
-          failure.status === 401
-        ) {
-          onSessionExpired?.()
-        }
-        setLoadState({ status: 'error' })
-      })
-    return () => {
-      active = false
-      void queryClient.cancelQueries({ queryKey, exact: true })
-    }
-  }, [api, onSessionExpired, queryClient, queryKey, reloadToken, setAppLocale])
+    if (!sessionReadError || sessionReadError === lastSessionReadError.current) return
+    lastSessionReadError.current = sessionReadError
+    onSessionExpired?.()
+  }, [onSessionExpired, sessionReadError])
 
   function replaceAccount(account: AccountProfile) {
-    setLoadState((state) =>
-      state.status === 'ready' ? { ...state, account } : state,
-    )
+    queryClient.setQueryData<AccountProfile>(keys.profile, (current) => current ? account : current)
   }
 
-  function replaceSessions(
-    update: (sessions: AccountSession[]) => AccountSession[],
-  ) {
-    setLoadState((state) =>
-      state.status === 'ready'
-        ? { ...state, sessions: update(state.sessions) }
-        : state,
-    )
+  function replaceSessions(update: (sessions: AccountSession[]) => AccountSession[]) {
+    // A password change can finish while the sessions list is still opening.
+    // Don't allow that earlier read to put just-revoked devices back on screen.
+    const filter = { queryKey: keys.sessions, exact: true }
+    const cancellation = queryClient.cancelQueries(filter)
+    const updated = queryClient.setQueryData<AccountSession[]>(keys.sessions, (current) => current && update(current))
+    if (!updated) void cancellation.then(() => {
+      if (mounted.current) return queryClient.invalidateQueries(filter)
+    })
   }
 
-  function replaceCredits(credits: CreditSummary) {
-    setLoadState((state) =>
-      state.status === 'ready' ? { ...state, credits } : state,
-    )
+  function replaceCredits(update: (summary: CreditSummary) => CreditSummary) {
+    queryClient.setQueryData<CreditPage>(keys.credits, (current) => current && ({
+      ...current,
+      summary: update(current.summary),
+    }))
   }
 
   function failureMessage(failure: unknown) {
@@ -411,9 +445,9 @@ function AccountSettingsForSession({
     try {
       const result = await operation()
       mutationIntents.current.complete(action)
-      // Leave interactive form state and credit pagination alone. The next
-      // load revalidates the owner's server snapshot without a background reset.
-      void queryClient.invalidateQueries({ queryKey, exact: true, refetchType: 'none' })
+      if (!mounted.current) return
+      // Mutations replace only the resource they actually changed. The form
+      // stays local; a later settings visit revalidates mounted reads.
       onSuccess(result)
       setFeedback(
         typeof successMessage === 'function'
@@ -421,20 +455,20 @@ function AccountSettingsForSession({
           : successMessage,
       )
     } catch (failure) {
-      setActionError(failureMessage(failure))
+      if (mounted.current) setActionError(failureMessage(failure))
     } finally {
       pendingActionRef.current = null
-      setPendingAction(null)
+      if (mounted.current) setPendingAction(null)
     }
   }
 
-  if (loadState.status === 'loading') {
+  if (!account && !profile.isError) {
     return (
       <BrandLoading message={text('正在读取账户设置', 'Loading account settings')} />
     )
   }
 
-  if (loadState.status === 'error') {
+  if (!account) {
     return (
       <section className="qs-state" role="alert">
         <span className="qs-state-icon" aria-hidden="true">
@@ -452,7 +486,7 @@ function AccountSettingsForSession({
         <button
           className="qs-button"
           type="button"
-          onClick={() => setReloadToken((value) => value + 1)}
+          onClick={() => { void profile.refetch() }}
         >
           {text('重试', 'Try again')}
         </button>
@@ -460,13 +494,14 @@ function AccountSettingsForSession({
     )
   }
 
-  const { account, sessions, credits } = loadState
+  const sessions = sessionsRead.data
+  const credits = creditsRead.data?.summary
+  const creditPage = creditsRead.data?.page ?? 1
   const accountName = account.displayName ?? text('研究者', 'Researcher')
   const accountInitial = Array.from(accountName.trim())[0] ?? text('研', 'R')
-  const otherSessions = sessions.filter((session) => !session.current)
   const pending = pendingAction !== null
   const creditRemainingPercentage =
-    credits.creditLimit > 0
+    credits && credits.creditLimit > 0
       ? Math.min(
           100,
           Math.max(
@@ -532,10 +567,7 @@ function AccountSettingsForSession({
         }),
       (redemption) => {
         mutationIntents.current.complete('credit-redemption')
-        replaceCredits({
-          ...credits,
-          balance: redemption.balance,
-        })
+        replaceCredits((current) => ({ ...current, balance: redemption.balance }))
         setCreditCode('')
       },
       (redemption) =>
@@ -552,17 +584,23 @@ function AccountSettingsForSession({
     setPendingAction('credit-page')
     setActionError(null)
     try {
-      const nextCredits = await api.getCreditSummary({
-        ...(cursor ? { cursor } : {}),
-        limit: creditPageSize,
+      await queryClient.fetchQuery({
+        ...settingsReadOptions,
+        queryKey: keys.credits,
+        staleTime: 0,
+        queryFn: ({ signal }) => readForVisit<CreditPage>(signal, async () => ({
+          page: nextPage,
+          summary: await api.getCreditSummary({
+            ...(cursor ? { cursor } : {}),
+            limit: creditPageSize,
+          }, signal),
+        })),
       })
-      replaceCredits(nextCredits)
-      setCreditPage(nextPage)
     } catch (failure) {
-      setActionError(failureMessage(failure))
+      if (mounted.current && !isCancelledError(failure)) setActionError(failureMessage(failure))
     } finally {
       pendingActionRef.current = null
-      setPendingAction(null)
+      if (mounted.current) setPendingAction(null)
     }
   }
 
@@ -841,7 +879,16 @@ function AccountSettingsForSession({
             </div>
           </form>
         )}
-        {activePartition === 'credits' && (
+        {activePartition === 'credits' && !credits && (
+          <SettingsReadStatus
+            error={creditsRead.isError}
+            loading={text('正在读取积分与用量', 'Loading credits and usage')}
+            unavailable={text('暂时无法读取积分与用量', 'Credits and usage are unavailable')}
+            retryLabel={text('重试', 'Try again')}
+            onRetry={() => { void creditsRead.refetch() }}
+          />
+        )}
+        {activePartition === 'credits' && credits && (
           <>
             <div className="qs-balance">
               <span>{text('积分余额', 'Credit balance')}</span>
@@ -1079,7 +1126,16 @@ function AccountSettingsForSession({
             <div className="qs-subheading">
               <h3>{text('活跃会话', 'Active sessions')}</h3>
             </div>
-            {sessions.map((session) => (
+            {!sessions && (
+              <SettingsReadStatus
+                error={sessionsRead.isError}
+                loading={text('正在读取活跃会话', 'Loading active sessions')}
+                unavailable={text('暂时无法读取活跃会话', 'Active sessions are unavailable')}
+                retryLabel={text('重试', 'Try again')}
+                onRetry={() => { void sessionsRead.refetch() }}
+              />
+            )}
+            {sessions?.map((session) => (
               <div className="qs-row" key={session.sessionId}>
                 <div>
                   <h3>{session.deviceLabel}</h3>
@@ -1111,7 +1167,7 @@ function AccountSettingsForSession({
                 )}
               </div>
             ))}
-            {otherSessions.length === 0 && (
+            {sessions && sessions.every((session) => session.current) && (
               <p className="qs-empty">
                 <strong>
                   {text('没有其他活跃会话', 'No other active sessions')}
