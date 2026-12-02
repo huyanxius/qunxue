@@ -2,7 +2,7 @@
 
 import json
 from base64 import urlsafe_b64decode, urlsafe_b64encode
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -34,6 +34,10 @@ from qunxue_api.adapters.sqlite.knowledge_catalog_model import (
     KnowledgeReleaseRow,
     KnowledgeSourceRow,
     KnowledgeTheoryProfileRow,
+)
+from qunxue_api.adapters.sqlite.knowledge_graph_projection import (
+    KnowledgeGraphProjection,
+    structural_input_from_path,
 )
 from qunxue_api.modules.knowledge_catalog import (
     KnowledgeCatalog,
@@ -122,6 +126,7 @@ class SqliteKnowledgeCatalog(KnowledgeCatalog):
     def __init__(self, database: Database, *, knowledge_root: Path) -> None:
         self._database = database
         self._knowledge_root = knowledge_root
+        self._graph_projection = KnowledgeGraphProjection()
 
     def current_release(
         self,
@@ -592,25 +597,7 @@ class SqliteKnowledgeCatalog(KnowledgeCatalog):
             release = _require_release(session, release_id)
             cursor_scope = f"{release_id}|connections|{source_node_id or '*'}"
             offset = _decode_cursor(cursor, cursor_scope) if cursor else 0
-            # Structure needs keys, titles and hierarchy, never entry manuscripts.
-            rows = session.execute(
-                select(
-                    KnowledgeEntryRevisionRow.knowledge_id,
-                    KnowledgeEntryRevisionRow.title,
-                    KnowledgeEntryRevisionRow.directory_path,
-                )
-                .where(
-                    KnowledgeEntryRevisionRow.knowledge_release_id == release_id,
-                    KnowledgeEntryRevisionRow.browse_eligible.is_(True),
-                )
-                .order_by(KnowledgeEntryRevisionRow.knowledge_id)
-            )
-            connections = build_structural_connections(
-                tuple(
-                    _structural_values(knowledge_id, title, path)
-                    for knowledge_id, title, path in rows
-                )
-            )
+            connections = self._graph_projection.read(session, release_id)
             if source_node_id:
                 connections = tuple(
                     item for item in connections if item.source_node_id == source_node_id
@@ -1800,24 +1787,7 @@ def _entry_detail(
 
 
 def _structural_input(row: KnowledgeEntryRevisionRow) -> StructuralConnectionInput:
-    return _structural_values(row.knowledge_id, row.title, row.directory_path)
-
-
-def _structural_values(
-    knowledge_id: str, title: str, path: Sequence[Mapping[str, str]]
-) -> StructuralConnectionInput:
-    return StructuralConnectionInput(
-        knowledge_id=knowledge_id,
-        title=title,
-        directory_path=tuple(
-            StructuralNodeInput(
-                node_id=node["node_id"],
-                node_type=node["node_type"],
-                title=node["title"],
-            )
-            for node in path
-        ),
-    )
+    return structural_input_from_path(row.knowledge_id, row.title, row.directory_path)
 
 
 def _connection_snapshot(item: object) -> StructuralConnectionSnapshot:
