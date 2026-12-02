@@ -1,3 +1,5 @@
+import { MethodClientError } from './methodClientError'
+
 import { apiClient } from '../../api/client'
 import {
   createMethodPlan as createGenerated,
@@ -47,7 +49,7 @@ export async function getMethodPlanPrerequisites(taskId: string): Promise<{
     path: { task_id: taskId },
   }))
   if (!value.current_framework_id || !value.current_theory_plan_id) {
-    throw new Error('请先确认研究框架与理论方案。')
+    throw new MethodClientError('prerequisites')
   }
   return {
     frameworkId: value.current_framework_id,
@@ -56,14 +58,14 @@ export async function getMethodPlanPrerequisites(taskId: string): Promise<{
 }
 
 function key() { return `research-method:${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}:${Math.random()}`}` }
-function message(error: unknown) {
+function requestError(error: unknown) {
   const value = error && typeof error === 'object' ? error as Record<string, unknown> : {}
   const detail = value.error && typeof value.error === 'object' ? value.error as Record<string, unknown> : {}
-  return typeof detail.message === 'string' ? detail.message : '方法计划请求失败。'
+  return typeof detail.message === 'string' ? new Error(detail.message) : new MethodClientError('requestFailed')
 }
 function unwrap<T>(result: Result<T>): T {
-  if (result.error) throw new Error(message(result.error))
-  if (result.data === undefined) throw new Error('方法计划请求无返回。')
+  if (result.error) throw requestError(result.error)
+  if (result.data === undefined) throw new MethodClientError('emptyResult')
   return result.data
 }
 
@@ -94,7 +96,7 @@ export async function restoreMethodPlan(planId: string, body: { source_version: 
 export async function listMethodPlanVersions(planId: string): Promise<MethodPlan[]> {
   const value = unwrap(await listVersionsGenerated({ client: apiClient, path: { plan_id: planId } })) as unknown
   if (!value || typeof value !== 'object' || !('items' in value) || !Array.isArray(value.items)) {
-    throw new Error('方法计划版本列表无返回。')
+    throw new MethodClientError('invalidVersions')
   }
   return value.items as MethodPlan[]
 }

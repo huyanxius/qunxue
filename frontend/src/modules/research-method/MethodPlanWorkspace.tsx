@@ -1,5 +1,9 @@
 import { BrandLoading } from '../../ui/BrandLoading'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+
+import { useAppLocale } from '../../i18n/appLocale'
+import { MethodClientError, type MethodClientIssue } from './methodClientError'
+import { getMethodPlanWorkspaceCopy, methodPlanChoices } from './methodPlanWorkspaceCopy'
 import {
   confirmMethodPlan, createMethodPlan, getCurrentMethodPlan, listMethodPlanVersions,
   getMethodPlanPrerequisites,
@@ -8,27 +12,6 @@ import {
 } from './researchMethodApi'
 import './research-method.css'
 
-const METHOD_LABELS: Record<MethodKind, string> = {
-  undecided: '暂缓决定',
-  qualitative: '质性研究',
-  quantitative: '定量研究',
-  mixed: '混合研究',
-}
-
-const METHOD_DESCRIPTIONS: Record<MethodKind, string> = {
-  undecided: '保留路径比较与下一次决定所需信息，暂不把方法选择写成既定事实。',
-  qualitative: '围绕材料、编码、备忘、跨案例比较与理论检验建立解释性设计。',
-  quantitative: '把理论概念落实为变量、测量、样本与可检验的统计分析计划。',
-  mixed: '说明两类证据为何结合、如何排序整合，以及冲突时共同结论的边界。',
-}
-
-const STATUS_LABELS: Record<MethodPlan['status'], string> = {
-  draft: '草案',
-  under_review: '审校中',
-  confirmed: '已确认',
-  stale: '依据已变化',
-}
-
 const REQUIRED_SECTIONS: Record<MethodKind, string[]> = {
   undecided: ['decision'],
   qualitative: ['design', 'research_object', 'sampling', 'material_acquisition', 'analysis', 'credibility', 'reflexivity', 'ethics'],
@@ -36,17 +19,18 @@ const REQUIRED_SECTIONS: Record<MethodKind, string[]> = {
   mixed: ['design', 'rationale', 'sequence', 'weight', 'integration', 'conflict_handling', 'common_conclusions', 'ethics'],
 }
 
-function errorMessage(cause: unknown, fallback: string) {
-  return cause instanceof Error ? cause.message : fallback
+function methodError(cause: unknown, fallback: MethodClientIssue) {
+  return cause instanceof Error ? cause : new MethodClientError(fallback)
 }
 
 export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
+  const copy = getMethodPlanWorkspaceCopy(useAppLocale().locale)
   const [plan, setPlan] = useState<MethodPlan | null>(null)
   const [versions, setVersions] = useState<MethodPlan[]>([])
   const [kind, setKind] = useState<MethodKind>('undecided')
   const [rationale, setRationale] = useState('')
   const [sections, setSections] = useState<MethodPlan['sections']>([])
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Error | null>(null)
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [reviewNote, setReviewNote] = useState('')
@@ -67,7 +51,7 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
         setVersions([])
       }
     } catch (cause) {
-      setError(errorMessage(cause, '方法计划加载失败。'))
+      setError(methodError(cause, 'loadFailed'))
     } finally {
       setLoading(false)
     }
@@ -91,7 +75,7 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
       setSections(created.sections)
       setVersions([created])
     } catch (cause) {
-      setError(errorMessage(cause, '方法计划创建失败。'))
+      setError(methodError(cause, 'createFailed'))
     } finally {
       setBusy(false)
     }
@@ -115,7 +99,7 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
       setSections(updated.sections)
       setVersions((items) => [updated, ...items.filter((item) => item.version !== updated.version)])
     } catch (cause) {
-      setError(errorMessage(cause, '方法计划保存失败。'))
+      setError(methodError(cause, 'saveFailed'))
     } finally {
       setBusy(false)
     }
@@ -132,7 +116,7 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
       setRationale(updated.rationale)
       setVersions((items) => [updated, ...items.filter((item) => item.version !== updated.version)])
     } catch (cause) {
-      setError(errorMessage(cause, '方法计划操作失败。'))
+      setError(methodError(cause, 'actionFailed'))
     } finally {
       setBusy(false)
     }
@@ -149,68 +133,71 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
   }).length
   const canConfirm = Boolean(plan && plan.status !== 'confirmed' && plan.status !== 'stale' && missingDecisionCount === 0 && pendingReviewCount === 0)
 
+  const errorText = error instanceof MethodClientError ? copy.errors[error.issue] : error?.message ?? null
+
   if (loading) {
     return (
-      <section className="research-method" aria-label="研究方法计划">
-        <BrandLoading message="正在恢复方法计划…" />
+      <section className="research-method" aria-label={copy.region}>
+        <BrandLoading message={copy.loading} />
       </section>
     )
   }
 
-  if (!plan && error) {
+  if (!plan && errorText) {
     return (
-      <section className="research-method" aria-label="研究方法计划">
-        <p className="research-method__error qx-notice-surface" role="alert">{error}</p>
-        <button className="qx-button" type="button" onClick={() => void load()}>重新加载</button>
+      <section className="research-method" aria-label={copy.region}>
+        <p className="research-method__error qx-notice-surface" role="alert">{errorText}</p>
+        <button className="qx-button" type="button" onClick={() => void load()}>{copy.reload}</button>
       </section>
     )
   }
 
   if (!plan) {
     return (
-      <section className="research-method" aria-label="研究方法计划">
+      <section className="research-method" aria-label={copy.region}>
         <header className="research-method__intro">
-          <p className="research-method__eyebrow">研究设计</p>
-          <h1>方法设计</h1>
-          <p>在已确认的研究框架与理论方案基础上，选择质性、定量、混合，或暂缓决定。</p>
+          <p className="research-method__eyebrow">{copy.introTag}</p>
+          <h1>{copy.title}</h1>
+          <p>{copy.intro}</p>
         </header>
         <div className="research-method__create-card">
           <label>
-            先选一个路径
+            {copy.newSelect}
             <select value={kind} disabled={busy} onChange={(event) => setKind(event.target.value as MethodKind)}>
-              {(Object.keys(METHOD_LABELS) as MethodKind[]).map((value) => <option key={value} value={value}>{METHOD_LABELS[value]}</option>)}
+              {methodPlanChoices.map((value) => <option key={value} value={value}>{copy.labels[value]}</option>)}
             </select>
           </label>
-          <p>{METHOD_DESCRIPTIONS[kind]}</p>
+          <p>{copy.descriptions[kind]}</p>
           <button className="qx-button qx-button--primary" type="button" disabled={busy} onClick={() => void create()}>
-            建立方法计划草案
+            {copy.create}
           </button>
         </div>
-        {error ? <p className="research-method__error qx-notice-surface" role="alert">{error}</p> : null}
+        {errorText ? <p className="research-method__error qx-notice-surface" role="alert">{errorText}</p> : null}
       </section>
     )
   }
 
   const isLocked = plan.status === 'confirmed' || plan.status === 'stale' || busy
+  const decisionSourceLabel = plan.decision_source === 'user_decision' ? copy.source.user : copy.source.system
   return (
-    <section className="research-method" aria-label="研究方法计划">
+    <section className="research-method" aria-label={copy.region}>
       <header className="research-method__header">
         <div className="research-method__intro">
-          <p className="research-method__eyebrow">研究设计</p>
-          <h1>方法设计</h1>
+          <p className="research-method__eyebrow">{copy.introTag}</p>
+          <h1>{copy.title}</h1>
           <p>{plan.research_question}</p>
         </div>
         <div className={`research-method__status research-method__status--${plan.status}`}>
-          <span>版本 v{plan.version}</span>
-          <strong>{STATUS_LABELS[plan.status]}</strong>
-          <small>{plan.decision_source === 'user_decision' ? '用户决定' : '系统建议'}</small>
+          <span>{copy.version(plan.version)}</span>
+          <strong>{copy.status[plan.status]}</strong>
+          <small>{decisionSourceLabel}</small>
         </div>
       </header>
 
       {plan.status === 'stale' ? (
         <section className="research-method__stale-banner qx-notice-surface" role="status">
-          <div><strong>这份计划所依据的框架或理论已经变化。</strong><p>{plan.stale_reason || '旧版本仍可在历史中查看，但不能继续确认或编辑。'}</p></div>
-          <button className="qx-button qx-button--primary" type="button" disabled={busy} onClick={() => void create()}>根据当前依据重新建立计划</button>
+          <div><strong>{copy.stale.title}</strong><p>{plan.stale_reason || copy.stale.description}</p></div>
+          <button className="qx-button qx-button--primary" type="button" disabled={busy} onClick={() => void create()}>{copy.stale.rebuild}</button>
         </section>
       ) : null}
 
@@ -218,36 +205,36 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
         <main className="research-method__main">
           <section className="research-method__card" aria-labelledby="research-method-choice">
             <div className="research-method__card-heading">
-              <div><p className="research-method__eyebrow">01 · 路径决定</p><h2 id="research-method-choice">研究路径</h2></div>
-              <span className="research-method__source-chip">{plan.decision_source === 'user_decision' ? '用户决定' : '系统建议'}</span>
+              <div><p className="research-method__eyebrow">{copy.choice.eyebrow}</p><h2 id="research-method-choice">{copy.choice.title}</h2></div>
+              <span className="research-method__source-chip">{decisionSourceLabel}</span>
             </div>
             <label>
-              选择研究路径
+              {copy.choice.select}
               <select value={kind} disabled={isLocked} onChange={(event) => setKind(event.target.value as MethodKind)}>
-                {(Object.keys(METHOD_LABELS) as MethodKind[]).map((value) => <option key={value} value={value}>{METHOD_LABELS[value]}</option>)}
+                {methodPlanChoices.map((value) => <option key={value} value={value}>{copy.labels[value]}</option>)}
               </select>
             </label>
-            <p className="research-method__hint">{METHOD_DESCRIPTIONS[kind]}</p>
+            <p className="research-method__hint">{copy.descriptions[kind]}</p>
             <label>
-              方法理由
+              {copy.choice.rationale}
               <textarea value={rationale} disabled={isLocked} onChange={(event) => setRationale(event.target.value)} />
             </label>
           </section>
 
           <section className="research-method__card" aria-labelledby="research-method-sections">
             <div className="research-method__card-heading">
-              <div><p className="research-method__eyebrow">02 · 研究设计</p><h2 id="research-method-sections">计划章节</h2></div>
-              <span className="research-method__progress">{userDecisionCount}/{sections.length} 已由用户决定</span>
+              <div><p className="research-method__eyebrow">{copy.sections.eyebrow}</p><h2 id="research-method-sections">{copy.sections.title}</h2></div>
+              <span className="research-method__progress">{copy.sections.progress(userDecisionCount, sections.length)}</span>
             </div>
-            <p className="research-method__hint">系统建议只作为草案提示；每个章节都需要用户编辑并留下“用户决定”标记，才能进入确认。</p>
+            <p className="research-method__hint">{copy.sections.hint}</p>
             <fieldset disabled={isLocked} className="research-method__sections">
-              <legend className="sr-only">方法计划章节</legend>
+              <legend className="sr-only">{copy.sections.legend}</legend>
               {sections.map((section, index) => (
                 <label className="research-method__section" key={section.key}>
                   <span className="research-method__section-title">
                     <span>{section.title}</span>
                     <small className={section.source === 'user' ? 'is-user' : 'is-system'}>
-                      {section.source === 'user' ? '用户决定' : '系统建议'}
+                      {section.source === 'user' ? copy.source.user : copy.source.system}
                     </small>
                   </span>
                   <textarea
@@ -261,30 +248,30 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
               ))}
             </fieldset>
             <div className="research-method__actions">
-              <button className="qx-button qx-button--primary" type="button" disabled={isLocked} onClick={() => void save()}>保存新版本</button>
-              <button className="qx-button" type="button" disabled={!canConfirm || busy} onClick={() => void act(() => confirmMethodPlan(plan.plan_id, { expected_version: plan.version, reason: '用户确认方法计划' }))}>确认计划</button>
+              <button className="qx-button qx-button--primary" type="button" disabled={isLocked} onClick={() => void save()}>{copy.sections.save}</button>
+              <button className="qx-button" type="button" disabled={!canConfirm || busy} onClick={() => void act(() => confirmMethodPlan(plan.plan_id, { expected_version: plan.version, reason: '用户确认方法计划' }))}>{copy.sections.confirm}</button>
             </div>
           </section>
 
           <section className="research-method__card" aria-labelledby="research-method-context">
-            <div className="research-method__card-heading"><div><p className="research-method__eyebrow">03 · 共同依据</p><h2 id="research-method-context">理论、证据与约束</h2></div></div>
+            <div className="research-method__card-heading"><div><p className="research-method__eyebrow">{copy.context.eyebrow}</p><h2 id="research-method-context">{copy.context.title}</h2></div></div>
             <dl className="research-method__context">
-              <div><dt>理论摘要</dt><dd>{plan.theory_summary}</dd></div>
-              <div><dt>理论概念</dt><dd>{plan.theory_concepts.join('；') || '当前框架未列出'}</dd></div>
-              <div><dt>证据引用</dt><dd>{plan.evidence_ref_ids.join('、') || '当前框架未列出'}</dd></div>
-              <div><dt>材料约束</dt><dd>{plan.material_constraints.join('；') || '未记录'}</dd></div>
-              <div><dt>伦理约束</dt><dd>{plan.ethical_constraints.join('；') || '未记录'}</dd></div>
-              <div><dt>知识发布版本</dt><dd>{plan.knowledge_release_id || '未记录'}</dd></div>
+              <div><dt>{copy.context.theorySummary}</dt><dd>{plan.theory_summary}</dd></div>
+              <div><dt>{copy.context.theoryConcepts}</dt><dd>{plan.theory_concepts.join('；') || copy.context.notListed}</dd></div>
+              <div><dt>{copy.context.evidence}</dt><dd>{plan.evidence_ref_ids.join('、') || copy.context.notListed}</dd></div>
+              <div><dt>{copy.context.materials}</dt><dd>{plan.material_constraints.join('；') || copy.context.notRecorded}</dd></div>
+              <div><dt>{copy.context.ethics}</dt><dd>{plan.ethical_constraints.join('；') || copy.context.notRecorded}</dd></div>
+              <div><dt>{copy.context.release}</dt><dd>{plan.knowledge_release_id || copy.context.notRecorded}</dd></div>
             </dl>
             {plan.shared_context?.length ? (
-              <div className="research-method__shared-context" aria-label="已固定的上游依据">
-                <h3>已固定的上游依据</h3>
+              <div className="research-method__shared-context" aria-label={copy.context.pinned}>
+                <h3>{copy.context.pinned}</h3>
                 {plan.shared_context.map((item) => (
                   <article key={item.key}>
                     <strong>{item.title}</strong>
                     <p>{item.content}</p>
                     {item.evidence_refs.length ? (
-                      <small>证据定位：{item.evidence_refs.map((ref) => ref.evidence_ref_id).join('、')}</small>
+                      <small>{copy.context.evidenceLocation(item.evidence_refs.map((ref) => ref.evidence_ref_id).join('、'))}</small>
                     ) : null}
                   </article>
                 ))}
@@ -295,24 +282,24 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
 
         <aside className="research-method__aside">
           <section className="research-method__card research-method__readiness" aria-labelledby="research-method-readiness">
-            <p className="research-method__eyebrow">CHECK · 确认门槛</p>
-            <h2 id="research-method-readiness">确认前检查</h2>
+            <p className="research-method__eyebrow">{copy.readiness.eyebrow}</p>
+            <h2 id="research-method-readiness">{copy.readiness.title}</h2>
             <ul>
-              <li className={missingDecisionCount === 0 ? 'is-ready' : ''}>{missingDecisionCount === 0 ? '所有章节已由用户决定' : `还有 ${missingDecisionCount} 个章节保留为系统建议`}</li>
-              <li className={pendingReviewCount === 0 ? 'is-ready' : ''}>{pendingReviewCount === 0 ? '没有未处理的阻断审校' : `有 ${pendingReviewCount} 条阻断审校待处理`}</li>
-              <li className={plan.status === 'stale' ? 'is-warning' : 'is-ready'}>{plan.status === 'stale' ? (plan.stale_reason || '依据版本已变化，请重新建立计划') : '理论与材料依据已固定'}</li>
+              <li className={missingDecisionCount === 0 ? 'is-ready' : ''}>{missingDecisionCount === 0 ? copy.readiness.decisionsComplete : copy.readiness.missingDecisions(missingDecisionCount)}</li>
+              <li className={pendingReviewCount === 0 ? 'is-ready' : ''}>{pendingReviewCount === 0 ? copy.readiness.noBlockingReviews : copy.readiness.pendingBlockingReviews(pendingReviewCount)}</li>
+              <li className={plan.status === 'stale' ? 'is-warning' : 'is-ready'}>{plan.status === 'stale' ? (plan.stale_reason || copy.readiness.stale) : copy.readiness.pinned}</li>
             </ul>
           </section>
 
           <section className="research-method__card" aria-labelledby="research-method-reviews">
-            <div className="research-method__card-heading"><div><p className="research-method__eyebrow">REVIEW · 审校</p><h2 id="research-method-reviews">审校记录</h2></div></div>
+            <div className="research-method__card-heading"><div><p className="research-method__eyebrow">{copy.reviews.eyebrow}</p><h2 id="research-method-reviews">{copy.reviews.title}</h2></div></div>
             <label>
-              审校意见
+              {copy.reviews.note}
               <textarea value={reviewNote} disabled={isLocked} onChange={(event) => setReviewNote(event.target.value)} />
             </label>
             <label className="research-method__review-blocking">
               <input type="checkbox" checked={reviewBlocking} disabled={isLocked} onChange={(event) => setReviewBlocking(event.target.checked)} />
-              阻断确认
+              {copy.reviews.blocking}
             </label>
             <button
               className="qx-button"
@@ -328,32 +315,32 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
                 setReviewBlocking(false)
                 return updated
               })}
-            >提交审校</button>
-            {plan.reviews.length === 0 ? <p className="research-method__muted">尚无审校意见。</p> : plan.reviews.map((review) => (
+            >{copy.reviews.submit}</button>
+            {plan.reviews.length === 0 ? <p className="research-method__muted">{copy.reviews.empty}</p> : plan.reviews.map((review) => (
               <article className="research-method__review" key={review.review_id}>
-                <strong>{review.blocking ? '阻断审校' : '建议'}</strong>
+                <strong>{review.blocking ? copy.reviews.blockingReview : copy.reviews.suggestion}</strong>
                 <p>{review.note}</p>
                 {review.resolved_at
-                  ? <small>已处理</small>
-                  : <button className="qx-button" type="button" disabled={busy || plan.status === 'stale'} onClick={() => void act(() => resolveMethodPlanReview(plan.plan_id, review.review_id, { expected_version: plan.version, reason: '已处理审校意见' }))}>标记已处理</button>}
+                  ? <small>{copy.reviews.resolved}</small>
+                  : <button className="qx-button" type="button" disabled={busy || plan.status === 'stale'} onClick={() => void act(() => resolveMethodPlanReview(plan.plan_id, review.review_id, { expected_version: plan.version, reason: '已处理审校意见' }))}>{copy.reviews.resolve}</button>}
               </article>
             ))}
           </section>
 
           <section className="research-method__card" aria-labelledby="research-method-history">
-            <div className="research-method__card-heading"><div><p className="research-method__eyebrow">HISTORY · 版本</p><h2 id="research-method-history">历史版本</h2></div></div>
+            <div className="research-method__card-heading"><div><p className="research-method__eyebrow">{copy.history.eyebrow}</p><h2 id="research-method-history">{copy.history.title}</h2></div></div>
             <ol className="research-method__history">
               {versions.map((item) => (
                 <li key={`${item.plan_id}-${item.version}`}>
-                  <div><strong>v{item.version}</strong><span>{item.change_summary}</span><small>{item.actor === 'user' ? '用户决定' : '系统记录'}</small></div>
-                  {item.version !== plan.version ? <button className="qx-button" type="button" disabled={busy || plan.status === 'stale'} onClick={() => void act(() => restoreMethodPlan(plan.plan_id, { source_version: item.version, expected_version: plan.version, reason: `恢复版本 ${item.version}` }))}>恢复</button> : null}
+                  <div><strong>v{item.version}</strong><span>{item.change_summary}</span><small>{item.actor === 'user' ? copy.source.user : copy.history.system}</small></div>
+                  {item.version !== plan.version ? <button className="qx-button" type="button" disabled={busy || plan.status === 'stale'} onClick={() => void act(() => restoreMethodPlan(plan.plan_id, { source_version: item.version, expected_version: plan.version, reason: `恢复版本 ${item.version}` }))}>{copy.history.restore}</button> : null}
                 </li>
               ))}
             </ol>
           </section>
         </aside>
       </div>
-      {error ? <p className="research-method__error qx-notice-surface" role="alert">{error}</p> : null}
+      {errorText ? <p className="research-method__error qx-notice-surface" role="alert">{errorText}</p> : null}
     </section>
   )
 }

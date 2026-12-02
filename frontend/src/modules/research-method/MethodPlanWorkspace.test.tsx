@@ -1,6 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { AppLocaleContext, type AppLocale } from '../../i18n/appLocale'
+import { MethodClientError } from './methodClientError'
+
 const api = vi.hoisted(() => ({
   getCurrentMethodPlan: vi.fn(),
   listMethodPlanVersions: vi.fn(),
@@ -26,8 +29,15 @@ const plan = {
   restored_from_version: null, stale_reason: null, confirmed_at: null,
 }
 
+function view(locale: AppLocale) {
+  return <AppLocaleContext.Provider value={{ locale, setLocale: () => {}, text: (zh, en) => locale === 'zh-CN' ? zh : en }}>
+    <MethodPlanWorkspace taskId="task-1" />
+  </AppLocaleContext.Provider>
+}
+
 describe('MethodPlanWorkspace', () => {
   beforeEach(() => {
+    vi.resetAllMocks()
     api.getCurrentMethodPlan.mockResolvedValue(plan)
     api.listMethodPlanVersions.mockResolvedValue([plan])
     api.updateMethodPlan.mockImplementation(async (_id: string, input: typeof plan) => ({ ...plan, ...input, version: 2 }))
@@ -59,6 +69,46 @@ describe('MethodPlanWorkspace', () => {
     expect(api.updateMethodPlan.mock.calls[0][1].sections[0]).toMatchObject({
       key: 'design', content: '解释性个案研究', source: 'user',
     })
+  })
+
+  it('switches only app copy for the same plan, without refetching or changing a section or the save wire body', async () => {
+    const rendered = render(view('zh-CN'))
+    const initial = await screen.findByRole('region', { name: '研究方法计划' })
+    expect(await within(initial).findByLabelText('研究设计')).toHaveValue('原始设计')
+
+    rendered.rerender(view('en-US'))
+    const workspace = screen.getByRole('region', { name: 'Research method plan' })
+    const select = within(workspace).getByRole('combobox', { name: 'Choose a research approach' })
+    expect(within(select).getAllByRole('option').map(option => [option.getAttribute('value'), option.textContent])).toEqual([
+      ['undecided', 'Defer the decision'],
+      ['qualitative', 'Qualitative research'],
+      ['quantitative', 'Quantitative research'],
+      ['mixed', 'Mixed methods'],
+    ])
+    expect(within(workspace).getByLabelText('研究设计')).toHaveValue('原始设计')
+    expect(api.getCurrentMethodPlan).toHaveBeenCalledTimes(1)
+    expect(api.listMethodPlanVersions).toHaveBeenCalledTimes(1)
+    expect(api.updateMethodPlan).not.toHaveBeenCalled()
+    expect(within(workspace).getByRole('button', { name: 'Confirm plan' })).toBeDisabled()
+    fireEvent.change(within(workspace).getByLabelText('研究设计'), { target: { value: '新改动原样' } })
+    fireEvent.click(within(workspace).getByRole('button', { name: 'Save a new version' }))
+    await waitFor(() => expect(api.updateMethodPlan).toHaveBeenCalledWith('plan-1', {
+      expected_version: 1, method_kind: 'qualitative', rationale: '系统建议',
+      change_summary: '用户编辑方法计划',
+      sections: [{ key: 'design', title: '研究设计', content: '新改动原样', source: 'user' }],
+    }))
+  })
+
+  it('localizes internally identified fallback messages only, not identical server text', async () => {
+    api.getCurrentMethodPlan
+      .mockRejectedValueOnce(new MethodClientError('requestFailed'))
+      .mockRejectedValueOnce(new Error('方法计划请求失败。'))
+    render(view('en-US'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The method plan request failed.')
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('方法计划请求失败。')
+    expect(api.getCurrentMethodPlan).toHaveBeenCalledTimes(2)
+    expect(api.updateMethodPlan).not.toHaveBeenCalled()
   })
 
   it('submits the researcher review note and blocking choice', async () => {

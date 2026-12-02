@@ -1,10 +1,29 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { createMethodPlan, getCurrentMethodPlan } from './researchMethodApi'
+import { MethodClientError } from './methodClientError'
+import { createMethodPlan, getCurrentMethodPlan, getMethodPlanPrerequisites } from './researchMethodApi'
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('research method API', () => {
+  it('classifies only client-generated failures while keeping original message and service error untouched', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ current_framework_id: null }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'failure' } }), { status: 503, headers: { 'Content-Type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'forbidden', message: '请先确认研究框架与理论方案。' } }), { status: 403, headers: { 'Content-Type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    const missing = await getMethodPlanPrerequisites('task-1').catch((error: unknown) => error)
+    expect(missing).toBeInstanceOf(MethodClientError)
+    expect(missing).toMatchObject({ issue: 'prerequisites', message: '请先确认研究框架与理论方案。' })
+    const generic = await getCurrentMethodPlan('task-1').catch((error: unknown) => error)
+    expect(generic).toBeInstanceOf(MethodClientError)
+    expect(generic).toMatchObject({ issue: 'requestFailed', message: '方法计划请求失败。' })
+    const denied = await getCurrentMethodPlan('task-1').catch((error: unknown) => error)
+    expect(denied).toBeInstanceOf(Error)
+    expect(denied).not.toBeInstanceOf(MethodClientError)
+    expect(denied).toMatchObject({ message: '请先确认研究框架与理论方案。' })
+  })
+
   it('loads the current plan and creates a deferred method choice', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(String(input), init)
