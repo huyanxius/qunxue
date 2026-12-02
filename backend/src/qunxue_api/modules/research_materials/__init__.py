@@ -33,8 +33,10 @@ from qunxue_api.modules.research_materials.literature_exchange import (
 from qunxue_api.modules.research_materials.ports import (
     MaterialAnchorKey,
     MaterialAnchorSource,
+    MaterialAudioRange,
     MaterialListBoundary,
     MaterialListSource,
+    ResearchMaterialAudioRangeReader,
     ResearchMaterialRepository,
     ResearchMaterialSearchRepository,
 )
@@ -72,6 +74,7 @@ __all__ = [
     "DoiMetadataUnavailable",
     "MaterialAnchorKey",
     "MaterialAnchorSource",
+    "MaterialAudioRange",
     "MaterialBlock",
     "MaterialDeleted",
     "MaterialFormat",
@@ -91,6 +94,7 @@ __all__ = [
     "ParsedMaterial",
     "MaterialVersionConflict",
     "ResearchMaterial",
+    "ResearchMaterialAudioRangeReader",
     "ResearchMaterialError",
     "ResearchMaterialRepository",
     "ResearchMaterialSearchRepository",
