@@ -84,7 +84,7 @@ it.each([
   const { transcriptScroll, sends, close } = mount(reduced)
   try {
     expect(await screen.findByText(originalAnswer)).toBeVisible()
-    expect(transcriptScroll).toHaveBeenLastCalledWith({ behavior, block: 'nearest' })
+    await waitFor(() => expect(transcriptScroll).toHaveBeenLastCalledWith({ behavior, block: 'nearest' }))
     expect(sends).toEqual([])
   } finally {
     close()
