@@ -508,9 +508,11 @@ class SqliteFrontierStore:
     def list_records(self) -> list[dict]:
         with self.database.session() as session:
             return [
-                deepcopy(row.structured_json)
-                for row in session.scalars(
-                    select(FrontierRecordRow).where(FrontierRecordRow.is_current.is_(True))
+                deepcopy(record)
+                for record in session.scalars(
+                    select(FrontierRecordRow.structured_json).where(
+                        FrontierRecordRow.is_current.is_(True)
+                    )
                 )
             ]
 
