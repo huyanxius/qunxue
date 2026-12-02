@@ -21,6 +21,23 @@ vi.mock('@paper-design/shaders-react', () => ({
   ShaderMount: () => null,
   Warp: () => null,
 }))
+vi.mock('./KnowledgeGraphIntegration', () => ({
+  KnowledgeGraphIntegration: ({
+    releaseId,
+    onSelectKnowledge,
+  }: {
+    releaseId: string
+    onSelectKnowledge: (knowledgeId: string) => void
+  }) => (
+    <section aria-label="集成知识图谱">
+      <span>{releaseId}</span>
+      <button type="button" onClick={() => onSelectKnowledge('D1:C002')}>
+        图谱中打开条目二
+      </button>
+    </section>
+  ),
+}))
+
 
 function json(body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -355,5 +372,106 @@ describe('KnowledgeRoutes history hygiene and scroll round-trip', () => {
       window.requestAnimationFrame(resolve)
     })
     expect(mockScrollTo).not.toHaveBeenCalled()
+  })
+
+  it('restores scroll when navigating A -> filter B -> browser Back to A without unmounting list', async () => {
+    saveKnowledgeListScroll({ releaseId: 'release-a', query: '概念' }, 540)
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input)
+      if (url.pathname === '/api/knowledge/directory') {
+        return json(directoryPayload())
+      }
+      const query = url.searchParams.get('query')
+      return json({
+        entries: [makeSummary('D1:C001', query === '理论' ? '理论条目' : '概念条目')],
+        knowledge_release_id: 'release-a',
+        next_cursor: null,
+        stable_order: ['D1:C001'],
+        total_count: 1,
+      })
+    }))
+
+    renderKnowledgeApp(['/knowledge?knowledge_release_id=release-a&query=%E6%A6%82%E5%BF%B5'])
+
+    expect(await screen.findByRole('button', { name: '打开 概念条目' })).toBeVisible()
+    await waitFor(() => {
+      expect(mockScrollTo).toHaveBeenCalledTimes(1)
+      expect(mockScrollTo).toHaveBeenLastCalledWith({ top: 540, behavior: 'auto' })
+    })
+
+    const searchInput = screen.getByRole('searchbox', { name: '搜索理论、概念或方法' })
+    fireEvent.change(searchInput, { target: { value: '理论' } })
+    fireEvent.submit(screen.getByRole('form', { name: '搜索知识库' }))
+    expect(await screen.findByRole('button', { name: '打开 理论条目' })).toBeVisible()
+
+    mockScrollTo.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: '后退一步' }))
+
+    expect(await screen.findByRole('button', { name: '打开 概念条目' })).toBeVisible()
+    await waitFor(() => {
+      expect(mockScrollTo).toHaveBeenCalledWith({ top: 540, behavior: 'auto' })
+    })
+  })
+
+  it('preserves list context and restores scroll when opening integrated graph -> detail -> returning to library', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input)
+      if (url.pathname === '/api/knowledge/directory') {
+        return json(directoryPayload())
+      }
+      if (url.pathname === '/api/knowledge/entries') {
+        const cursor = url.searchParams.get('cursor')
+        if (cursor === 'cursor-2') {
+          return json({
+            entries: [makeSummary('D1:C002', '条目二')],
+            knowledge_release_id: 'release-a',
+            next_cursor: null,
+            stable_order: ['D1:C002'],
+            total_count: 2,
+          })
+        }
+        return json({
+          entries: [makeSummary('D1:C001', '条目一')],
+          knowledge_release_id: 'release-a',
+          next_cursor: 'cursor-2',
+          stable_order: ['D1:C001'],
+          total_count: 2,
+        })
+      }
+      return json(detailPayload('D1:C002', '条目二'))
+    }))
+
+    renderKnowledgeApp(['/knowledge?knowledge_release_id=release-a&query=%E6%A6%82%E5%BF%B5'])
+
+    fireEvent.click(await screen.findByRole('button', { name: '继续加载 1 条未显示' }))
+    expect(await screen.findByRole('button', { name: '打开 条目二' })).toBeVisible()
+    await waitFor(() => {
+      expect(screen.getByTestId('route-location')).toHaveTextContent(
+        '/knowledge?knowledge_release_id=release-a&query=%E6%A6%82%E5%BF%B5&loaded_pages=2',
+      )
+    })
+
+    mockScrollY = 680
+    fireEvent.click(screen.getByRole('button', { name: '打开知识图谱' }))
+    expect(readKnowledgeListScroll({ releaseId: 'release-a', query: '概念' })).toBe(680)
+
+    fireEvent.click(await screen.findByRole('button', { name: '图谱中打开条目二' }))
+    expect(await screen.findByText('一段真实条目正文。')).toBeVisible()
+    expect(screen.getByTestId('route-location')).toHaveTextContent(
+      '/knowledge/D1%3AC002?knowledge_release_id=release-a&query=%E6%A6%82%E5%BF%B5&loaded_pages=2',
+    )
+
+    mockScrollY = 0
+    mockScrollTo.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: '返回知识库' }))
+
+    expect(await screen.findByRole('button', { name: '打开 条目二' })).toBeVisible()
+    expect(screen.getByTestId('route-location')).toHaveTextContent(
+      '/knowledge?knowledge_release_id=release-a&query=%E6%A6%82%E5%BF%B5&loaded_pages=2',
+    )
+    await waitFor(() => {
+      expect(mockScrollTo).toHaveBeenCalledWith({ top: 680, behavior: 'auto' })
+    })
   })
 })

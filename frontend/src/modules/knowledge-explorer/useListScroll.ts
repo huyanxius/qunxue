@@ -46,7 +46,7 @@ export function useListScroll({
 }: UseListScrollInput): { flushScroll: () => void } {
   const latestStateRef = useRef(state)
   const readyRef = useRef(readyToRestore)
-  const handledLocationKeysRef = useRef<Set<string>>(new Set())
+  const handledLocationKeyRef = useRef<string | undefined>(undefined)
   const controllerRef = useRef<ScrollController | undefined>(undefined)
   const contextKey = knowledgeListContextKey(state)
 
@@ -105,12 +105,15 @@ export function useListScroll({
       window.scrollTo({ top, behavior: 'auto' })
     }
 
+    if (handledLocationKeyRef.current !== locationKey) {
+      handledLocationKeyRef.current = undefined
+    }
+
     const initialScrollY = currentScrollY()
     const targetY = shouldRestore &&
-      !handledLocationKeysRef.current.has(locationKey)
+      handledLocationKeyRef.current !== locationKey
       ? readKnowledgeListScroll(latestStateRef.current)
       : undefined
-
     let waiting = targetY !== undefined
 
     function cancelRestoreFrame() {
@@ -133,7 +136,7 @@ export function useListScroll({
 
     function finishRestore() {
       waiting = false
-      handledLocationKeysRef.current.add(locationKey)
+      handledLocationKeyRef.current = locationKey
       cancelRestoreFrame()
       removeInterruptListeners()
     }

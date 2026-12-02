@@ -292,10 +292,16 @@ export function useKnowledgeEntries({
           if (next === previous) return
 
           if (manual) {
-            onLoadedPagesChangeRef.current(
-              next.loadedPages,
-              expectedQueryKey,
-            )
+            // 若当前仍低于 URL 目标页数（多页恢复中途失败后的原位重试），
+            // 不降级 URL 的 loaded_pages，交由后续恢复循环继续补齐剩余页。
+            if (next.loadedPages >= targetPagesRef.current) {
+              // 该回写守卫依赖「详情页为独立路由组件，离开列表时会卸载」：
+              // 若未来改为同页抽屉展示详情，需在此额外校验详情未打开或由路由层拦截。
+              onLoadedPagesChangeRef.current(
+                next.loadedPages,
+                expectedQueryKey,
+              )
+            }
             return
           }
         } catch (error) {

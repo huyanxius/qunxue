@@ -118,6 +118,8 @@ export function KnowledgeExplorerPage({
       const latestState = latestStateRef.current
       if (knowledgeQueryKey(latestState) !== expectedQueryKey) return
 
+      // 前提：详情页与列表页分属不同路由组件，进入详情会卸载本组件。
+      // 若将来改为同页抽屉，需在此额外校验未处于详情态。
       onStateChangeRef.current(
         withKnowledgeLoadedPages(latestState, loadedPages),
         { replace: true },

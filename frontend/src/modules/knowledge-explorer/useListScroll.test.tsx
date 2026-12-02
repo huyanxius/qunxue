@@ -179,7 +179,7 @@ describe('useListScroll', () => {
     expect(frames.pending()).toBe(0)
   })
 
-  it('restores each locationKey at most once across pagination, readiness and context changes', () => {
+  it('restores at most once per active locationKey, and restores again when revisiting that locationKey via history', () => {
     const props = input({ readyToRestore: true })
     saveKnowledgeListScroll(props.state, 400)
 
@@ -190,6 +190,7 @@ describe('useListScroll', () => {
 
     frames.runFrame()
     expect(scrollTo).toHaveBeenCalledTimes(1)
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 400, behavior: 'auto' })
 
     rerender({
       ...props,
@@ -216,10 +217,13 @@ describe('useListScroll', () => {
     })
     frames.runFrame()
     expect(scrollTo).toHaveBeenCalledTimes(2)
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 700, behavior: 'auto' })
 
+    // 浏览器后退回到 location-a（组件未卸载）时，应再次恢复 location-a 的滚动位置
     rerender(props)
-    frames.runFrames(10)
-    expect(scrollTo).toHaveBeenCalledTimes(2)
+    frames.runFrame()
+    expect(scrollTo).toHaveBeenCalledTimes(3)
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 400, behavior: 'auto' })
   })
 
   it.each(['wheel', 'touchstart', 'keydown'])(

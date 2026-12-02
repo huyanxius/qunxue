@@ -1278,4 +1278,54 @@ describe('knowledge pages', () => {
     })
   })
 
+  it('多页恢复第 2 页失败后手动重试，不降级 URL loaded_pages 并继续补齐目标第 3 页', async () => {
+    const page1 = entriesFor('第1页', 0)
+    const page2 = entriesFor('第2页', 20)
+    const page3 = entriesFor('第3页', 40)
+    let page2Attempts = 0
+
+    installFetch((url) => {
+      const cursor = url.searchParams.get('cursor')
+      if (!cursor) {
+        return Promise.resolve(json(resultPage(page1, 'cursor-20', 60)))
+      }
+      if (cursor === 'cursor-20') {
+        page2Attempts += 1
+        if (page2Attempts === 1) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ detail: '第2页网络抖动' }), {
+              status: 503,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          )
+        }
+        return Promise.resolve(json(resultPage(page2, 'cursor-40', 60)))
+      }
+      return Promise.resolve(json(resultPage(page3, null, 60)))
+    })
+
+    const onStateChange = vi.fn()
+
+    render(
+      <KnowledgeExplorerPage
+        state={{ releaseId: 'release-a', query: '概念', loadedPages: 3 }}
+        onOpenEntry={vi.fn()}
+        onReleaseResolved={vi.fn()}
+        onStateChange={onStateChange}
+        shouldRestoreScroll={false}
+      />,
+    )
+
+    expect(await screen.findByText('下一批条目没有成功载入')).toBeVisible()
+    expect(screen.getByText('已显示 20 条，共 60 条')).toBeVisible()
+    expect(onStateChange).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: '重试加载' }))
+
+    await screen.findByText('已显示 60 条，共 60 条')
+    expectEntries([...page1, ...page2, ...page3])
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(onStateChange).not.toHaveBeenCalled()
+  })
+
 })
