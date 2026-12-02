@@ -133,31 +133,31 @@ def test_public_cache_etag_and_cross_store_invalidation(store):
     app.state.frontier_store = store
     app.state.frontier_service = FrontierService(store)
     app.include_router(router)
-    client = TestClient(app)
-    url = "/api/frontier/summaries?as_of=2026-10-02&limit=2"
-    first = client.get(url)
-    assert first.status_code == 200
-    assert first.headers["cache-control"] == "public, max-age=0, must-revalidate"
-    etag = first.headers["etag"]
-    with patch.object(store, "search_records", side_effect=AssertionError("cache missed")):
-        assert client.get(url).json() == first.json()
-        assert client.get(url, headers={"If-None-Match": etag}).status_code == 304
-    # A separate writer instance invalidates the process-local response cache.
-    writer = SqliteFrontierStore(store.database)
-    assert writer.withdraw(first.json()["items"][0]["id"])
-    second = client.get(url, headers={"If-None-Match": etag})
-    assert second.status_code == 200
-    assert second.headers["etag"] != etag
-    assert second.json()["total"] == first.json()["total"] - 1
-    changed = deepcopy(SEED)
-    changed["records"] = [changed["records"][-1]]
-    changed["records"][0]["title"] += " 新版本"
-    revision = writer.read_revision()
-    writer.import_seed(changed)
-    assert writer.read_revision() > revision
-    # Detail and personalized knowledge links are deliberately not public-cached.
-    detail = client.get("/api/frontier/records/" + second.json()["items"][0]["id"])
-    assert "cache-control" not in detail.headers
+    with TestClient(app) as client:
+        url = "/api/frontier/summaries?as_of=2026-10-02&limit=2"
+        first = client.get(url)
+        assert first.status_code == 200
+        assert first.headers["cache-control"] == "public, max-age=0, must-revalidate"
+        etag = first.headers["etag"]
+        with patch.object(store, "search_records", side_effect=AssertionError("cache missed")):
+            assert client.get(url).json() == first.json()
+            assert client.get(url, headers={"If-None-Match": etag}).status_code == 304
+        # A separate writer instance invalidates the process-local response cache.
+        writer = SqliteFrontierStore(store.database)
+        assert writer.withdraw(first.json()["items"][0]["id"])
+        second = client.get(url, headers={"If-None-Match": etag})
+        assert second.status_code == 200
+        assert second.headers["etag"] != etag
+        assert second.json()["total"] == first.json()["total"] - 1
+        changed = deepcopy(SEED)
+        changed["records"] = [changed["records"][-1]]
+        changed["records"][0]["title"] += " 新版本"
+        revision = writer.read_revision()
+        writer.import_seed(changed)
+        assert writer.read_revision() > revision
+        # Detail and personalized knowledge links are deliberately not public-cached.
+        detail = client.get("/api/frontier/records/" + second.json()["items"][0]["id"])
+        assert "cache-control" not in detail.headers
 
 
 def test_light_topics_retain_sparklines_without_large_evidence(store):

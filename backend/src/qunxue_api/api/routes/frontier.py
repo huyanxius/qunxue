@@ -18,7 +18,10 @@ from qunxue_api.api.contracts.frontier import (
     FrontierStatusResponse,
     FrontierTopicPageResponse,
 )
-from qunxue_api.api.frontier_cache import FrontierPublicReadRoute
+from qunxue_api.api.frontier_cache import (
+    FrontierPublicReadRoute,
+    frontier_public_cache_lifespan,
+)
 from qunxue_api.api.presenters.frontier import public_record
 from qunxue_api.modules.frontier_knowledge import frontier_today
 
@@ -27,6 +30,7 @@ router = APIRouter(
     tags=["frontier"],
     responses={422: {"model": ErrorResponse}},
     route_class=FrontierPublicReadRoute,
+    lifespan=frontier_public_cache_lifespan,
 )
 
 
