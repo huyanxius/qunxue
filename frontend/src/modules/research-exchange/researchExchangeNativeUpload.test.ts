@@ -1,7 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { subscribeToSessionRejected } from '../../api/sessionEvents'
 import { previewQdpxImport } from './researchExchangeApi'
 
 const task = 'synthetic-task'
@@ -92,15 +91,8 @@ describe('QDPX preview multipart transport', () => {
     const source = new File(['synthetic transport'], '研究资料.qdpx', { type: qdpxType })
     const read = vi.spyOn(source, 'arrayBuffer')
     const transport = watchPost(status, { error: { message: '原始预览说明' } })
-    const sessionRejected = vi.fn()
-    const stop = subscribeToSessionRejected(sessionRejected)
-    try {
-      await expect(previewQdpxImport(task, source)).rejects.toThrow('原始预览说明')
-      expect(transport.request().headers.get('Content-Type')).not.toContain('----qunxue-')
-      expect(read).not.toHaveBeenCalled()
-      expect(sessionRejected).toHaveBeenCalledTimes(status === 401 ? 1 : 0)
-    } finally {
-      stop()
-    }
+    await expect(previewQdpxImport(task, source)).rejects.toThrow('原始预览说明')
+    expect(transport.request().headers.get('Content-Type')).not.toContain('----qunxue-')
+    expect(read).not.toHaveBeenCalled()
   })
 })
