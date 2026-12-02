@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useCallback, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -50,6 +50,18 @@ const entries = {
     knowledgeId: 'D4:V154', title: '数据殖民主义', reviewStatus: 'pending',
     directoryPath: [],
   },
+}
+
+const reviewedRelationPage = {
+  relations: [{
+    relation_id: 'relation:reviewed',
+    source_knowledge_id: entries.center.knowledgeId,
+    target_knowledge_id: entries.reviewed.knowledgeId,
+    relation_type: 'supports', direction: 'outbound',
+    description: '社会资本支持互惠规范。', evidence_source_ids: ['source:1'],
+    evidence_grade: 'reviewed', content_version: 1, review_status: 'reviewed',
+  }],
+  nextCursor: 'relations-2', totalCount: 2,
 }
 
 const pathConnection = {
@@ -157,17 +169,7 @@ beforeEach(() => {
     }
     return { connections: [childConnection], nextCursor: 'children-2' }
   })
-  readIncidentRelationPage.mockResolvedValue({
-    relations: [{
-      relation_id: 'relation:reviewed',
-      source_knowledge_id: entries.center.knowledgeId,
-      target_knowledge_id: entries.reviewed.knowledgeId,
-      relation_type: 'supports', direction: 'outbound',
-      description: '社会资本支持互惠规范。', evidence_source_ids: ['source:1'],
-      evidence_grade: 'reviewed', content_version: 1, review_status: 'reviewed',
-    }],
-    nextCursor: 'relations-2', totalCount: 2,
-  })
+  readIncidentRelationPage.mockResolvedValue(reviewedRelationPage)
   readIncidentCandidatePage.mockResolvedValue({
     candidates: [{
       candidate_id: 'candidate:pending',
@@ -378,21 +380,14 @@ it('loads each local layer without exposing review workflow language', async () 
   })
 })
 
-it('ignores an older center response after the user selects another result', async () => {
-  let releaseOldPath: ((value: { connections: (typeof pathConnection)[] }) => void) | undefined
-  const oldPath = new Promise<{ connections: (typeof pathConnection)[] }>((resolve) => {
-    releaseOldPath = resolve
+it('keeps the newer center on screen when a real older relation response finishes', async () => {
+  let finishOlderPage: (() => void) | undefined
+  const olderPage = new Promise<typeof reviewedRelationPage>((resolve) => {
+    finishOlderPage = () => resolve(reviewedRelationPage)
   })
-  let firstDimensionRead = true
-  readStructuralConnectionPage.mockImplementation(async ({ sourceNodeId }) => {
-    if (sourceNodeId === 'D1' && firstDimensionRead) {
-      firstDimensionRead = false
-      return oldPath
-    }
-    if (sourceNodeId === 'D1') return { connections: [pathConnection] }
-    if (sourceNodeId === 'D1:C001') return { connections: [centerConnection, siblingConnection] }
-    return { connections: [] }
-  })
+  readIncidentRelationPage
+    .mockReturnValueOnce(olderPage)
+    .mockResolvedValueOnce({ relations: [], totalCount: 0 })
 
   renderPage()
   fireEvent.change(screen.getByRole('searchbox', { name: '搜索真实条目' }), {
@@ -400,14 +395,36 @@ it('ignores an older center response after the user selects another result', asy
   })
   fireEvent.click(screen.getByRole('button', { name: '搜索' }))
   fireEvent.click(await screen.findByRole('button', { name: /社会资本/ }))
-  fireEvent.click(screen.getByRole('button', { name: /关系资源/ }))
+  await waitFor(() => expect(readIncidentRelationPage).toHaveBeenNthCalledWith(1, {
+    releaseId: 'release-a',
+    knowledgeId: entries.center.knowledgeId,
+  }))
+  expect(screen.queryByLabelText('当前中心')).not.toBeInTheDocument()
 
+  fireEvent.click(screen.getByRole('button', { name: /关系资源/ }))
   expect(await screen.findByRole('heading', { name: '关系资源' })).toBeVisible()
-  releaseOldPath?.({ connections: [pathConnection] })
-  await waitFor(() => {
-    const focused = cytoscapeMock.mock.calls.at(-1)?.[0].elements.find(
+  expect(readIncidentRelationPage).toHaveBeenNthCalledWith(2, {
+    releaseId: 'release-a',
+    knowledgeId: entries.second.knowledgeId,
+  })
+  const focusedGraph = await waitFor(() => {
+    const options = cytoscapeMock.mock.calls.at(-1)?.[0]
+    const selectedNode = options.elements.find(
       (element: { data: { focus?: boolean } }) => element.data.focus,
     )
-    expect(focused?.data.id).toBe(entries.second.knowledgeId)
+    expect(selectedNode?.data.id).toBe(entries.second.knowledgeId)
+    return options
   })
+
+  await act(async () => { finishOlderPage?.() })
+  // This hydration only occurs once the original center's relation response is consumed.
+  expect(readKnowledgeGraphFocusEntry).toHaveBeenCalledWith({
+    releaseId: 'release-a',
+    knowledgeId: entries.reviewed.knowledgeId,
+  })
+  const center = within(screen.getByLabelText('当前中心'))
+  expect(center.getByRole('heading')).toHaveTextContent(entries.second.title)
+  expect(center.getByRole('link', { name: '查看完整条目' }))
+    .toHaveAttribute('href', '/knowledge/' + encodeURIComponent(entries.second.knowledgeId))
+  expect(cytoscapeMock.mock.calls.at(-1)?.[0]).toBe(focusedGraph)
 })
