@@ -11,6 +11,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 
+from qunxue_api.api.agent_stream_response import AgentEventStreamResponse
 from qunxue_api.api.billing_errors import AGENT_FAILURE_MESSAGE, billing_error
 from qunxue_api.api.contracts.agent import (
     AgentCanvasNodeEditRequest,
@@ -413,9 +414,10 @@ def stream_agent_turn(
     current: CurrentSessionDependency,
     idempotency_key: IdempotencyKey,
 ) -> StreamingResponse:
+    cancel_event = threading.Event()
+
     async def events() -> AsyncIterator[str]:
         event_queue: queue.Queue[tuple[str, object]] = queue.Queue()
-        cancel_event = threading.Event()
         user_id = current.user.user_id
         deadline = time.monotonic() + _AGENT_TURN_TIMEOUT_SECONDS
         runtime_mode = _effective_agent_runtime_mode(request)
@@ -515,9 +517,9 @@ def stream_agent_turn(
 
         worker = threading.Thread(target=run_agent, daemon=True)
         worker.start()
-        yield _event("agent_status", {"status": "thinking"})
         streamed_answer = False
         try:
+            yield _event("agent_status", {"status": "thinking"})
             while True:
                 if time.monotonic() >= next_heartbeat:
                     if await asyncio.to_thread(heartbeat):
@@ -675,11 +677,7 @@ def stream_agent_turn(
             # signal before starting another model or tool operation.
             cancel_event.set()
 
-    return StreamingResponse(
-        events(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return AgentEventStreamResponse(events(), cancel_event=cancel_event)
 
 
 @router.post(
