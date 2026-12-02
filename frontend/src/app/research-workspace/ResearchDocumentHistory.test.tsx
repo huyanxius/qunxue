@@ -1,8 +1,9 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { Fragment, type ReactNode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { AppLocaleContext, type AppLocale } from '../../i18n/appLocale'
 import { PrivateQuerySessionContext } from '../../query/privateQueryKey'
 import { ResearchDocumentWorkbench } from './ResearchDocumentWorkbench'
 
@@ -53,15 +54,17 @@ function setup() {
     return Promise.resolve(Response.json({ items: [] }))
   }))
   const context = vi.fn()
-  const view = (id: string, refreshKey = 0, sessionId = 'fixture-session-a') => (
-    <PrivateQuerySessionContext.Provider value={{ sessionId, user: { userId: 'fixture-user' } }}>
-      <MemoryRouter initialEntries={['/research/fixture-task/workspace/writing']}>
-        <Routes><Route path="/research/:task_id/workspace/writing" element={<ResearchDocumentWorkbench
-          embedded workspaceMode="framework" focusDocument initialDocumentId={id} refreshKey={refreshKey}
-          onWorkspaceContextChange={context}
-        />} /></Routes>
-      </MemoryRouter>
-    </PrivateQuerySessionContext.Provider>
+  const view = (id: string, refreshKey = 0, sessionId = 'fixture-session-a', locale: AppLocale = 'zh-CN') => (
+    <AppLocaleContext.Provider value={{ locale, setLocale: () => {}, text: (zh, en) => locale === 'en-US' ? en : zh }}>
+      <PrivateQuerySessionContext.Provider value={{ sessionId, user: { userId: 'fixture-user' } }}>
+        <MemoryRouter initialEntries={['/research/fixture-task/workspace/writing']}>
+          <Routes><Route path="/research/:task_id/workspace/writing" element={<ResearchDocumentWorkbench
+            embedded workspaceMode="framework" focusDocument initialDocumentId={id} refreshKey={refreshKey}
+            onWorkspaceContextChange={context}
+          />} /></Routes>
+        </MemoryRouter>
+      </PrivateQuerySessionContext.Provider>
+    </AppLocaleContext.Provider>
   )
   const ui = render(view(a.document_id))
   async function request(id: string, index: number) {
@@ -78,7 +81,7 @@ function setup() {
     return [...panel.querySelectorAll('li')].map((row) =>
       row.querySelector('span')?.textContent + ' | ' + row.querySelector('button')?.textContent)
   }
-  return { a, b, ui, view, request, complete, visibleRows, context, unexpectedWrites }
+  return { a, b, ui, view, request, complete, visibleRows, context, requestHistory, unexpectedWrites }
 }
 
 it('never renders or offers to restore another document’s history while switching equal numbered revisions', async () => {
@@ -136,5 +139,48 @@ it('scopes reads to the actual account session, even with the same user and sele
   await f.complete(previous, [f.a, document(f.a.document_id, 1, 'agent')])
   expect(previous.request.signal.aborted).toBe(true)
   expect(f.visibleRows()).toEqual(['v3 · user | 当前版本', 'v2 · user | 恢复'])
+  expect(f.unexpectedWrites).toEqual([])
+})
+
+it('changes toolbar and history copy with the interface locale without changing the document or its requests', async () => {
+  const f = setup()
+  const pending = await f.request(f.a.document_id, 0)
+  const history = f.ui.container.querySelector<HTMLDetailsElement>('.document-versions')!
+  history.open = true
+  expect(within(history).getByRole('status')).toHaveTextContent('正在读取历史版本…')
+
+  f.ui.rerender(f.view(f.a.document_id, 0, 'fixture-session-a', 'en-US'))
+  const doc = screen.getByRole('region', { name: 'Research document' })
+  const toolbar = doc.querySelector('.research-document-node__topbar') as HTMLElement
+  const menu = toolbar.querySelector<HTMLDetailsElement>('.document-export-menu')!
+  expect(menu.querySelector('summary')).toHaveAccessibleName('Export research document')
+  menu.open = true
+  expect(within(menu).getAllByRole('button').map(button => button.textContent)).toEqual([
+    'Download Markdown', 'Download DOCX', 'Print or save as PDF', 'Download audit JSON',
+  ])
+  expect(within(toolbar).getByRole('button', { name: 'Confirm version' })).toBeEnabled()
+  expect(within(doc).getByRole('combobox', { name: '引用语言' })).toHaveValue('zh-CN')
+  expect(within(doc).getByText('fixture-a 合成正文')).toBeVisible()
+  expect(within(history).getByRole('status')).toHaveTextContent('Loading version history…')
+  expect(f.visibleRows()).toEqual(['v3 · user | Current version'])
+
+  await f.complete(pending, [f.a, document(f.a.document_id, 2, 'agent')])
+  expect(within(history).getByText('Version history (2)')).toBeVisible()
+  expect(within(history).getByRole('button', { name: 'Current version' })).toBeDisabled()
+  expect(within(history).getByRole('button', { name: 'Restore' })).toBeEnabled()
+  expect(f.visibleRows()).toEqual(['v3 · user | Current version', 'v2 · agent | Restore'])
+  expect(f.requestHistory).toHaveLength(1)
+  expect(f.unexpectedWrites).toEqual([])
+})
+
+it('localizes unavailable history without offering a restore that was never loaded', async () => {
+  const f = setup()
+  const pending = await f.request(f.a.document_id, 0)
+  f.ui.rerender(f.view(f.a.document_id, 0, 'fixture-session-a', 'en-US'))
+  await act(async () => pending.respond(Response.json({ error: { code: 'UNAVAILABLE' } }, { status: 503 })))
+  expect(f.visibleRows()).toEqual(['v3 · user | Current version'])
+  const history = f.ui.container.querySelector<HTMLDetailsElement>('.document-versions')!
+  expect(within(history).getByRole('status')).toHaveTextContent('Could not load version history.')
+  expect(within(history).queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument()
   expect(f.unexpectedWrites).toEqual([])
 })
