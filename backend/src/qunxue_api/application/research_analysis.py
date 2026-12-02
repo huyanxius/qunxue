@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Protocol, cast
 from uuid import UUID, uuid4
@@ -83,6 +83,13 @@ class AnalysisMaterialReader(Protocol):
         user_id: UUID,
         task_id: UUID,
     ) -> MaterialBlock | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class _AgentCodingRows:
+    annotations: tuple[AnalysisAnnotation, ...]
+    codes: tuple[AnalysisCode, ...]
+    plans: tuple[AnalysisCodingPlan, ...]
 
 
 class ResearchAnalysisApplication:
@@ -589,10 +596,17 @@ class ResearchAnalysisApplication:
     ) -> tuple[dict[str, object], ...]:
         self._require_task(user_id=user_id, task_id=task_id)
         if for_model:
-            snapshot = self.get_for_agent(user_id=user_id, task_id=task_id)
-            code_items = cast(tuple[AnalysisCode, ...], snapshot["codes"])
-            annotation_items = cast(tuple[AnalysisAnnotation, ...], snapshot["annotations"])
-            plans = cast(tuple[AnalysisCodingPlan, ...], snapshot["coding_plans"])
+            # A coded-segment lookup never consumes the memo or comparison bodies.
+            coding = self._model_visible_coding_rows(
+                user_id=user_id,
+                task_id=task_id,
+                rows=_AgentCodingRows(
+                    annotations=self._analysis.list_annotations(user_id=user_id, task_id=task_id),
+                    codes=self._analysis.list_codes(user_id=user_id, task_id=task_id),
+                    plans=self._analysis.list_coding_plans(user_id=user_id, task_id=task_id),
+                ),
+            )
+            code_items, annotation_items, plans = coding.codes, coding.annotations, coding.plans
         else:
             code_items = self._analysis.list_codes(user_id=user_id, task_id=task_id)
             annotation_items = self._analysis.list_annotations(user_id=user_id, task_id=task_id)
@@ -814,10 +828,50 @@ class ResearchAnalysisApplication:
     def get_for_agent(self, *, user_id: UUID, task_id: UUID) -> dict[str, object]:
         self._require_task(user_id=user_id, task_id=task_id)
         snapshot = self._analysis.snapshot(user_id=user_id, task_id=task_id)
-        annotations = cast(tuple[AnalysisAnnotation, ...], snapshot["annotations"])
-        plans = cast(tuple[AnalysisCodingPlan, ...], snapshot["coding_plans"])
-        material_ids = {item.material_id for item in annotations} | {
-            item.material_id for plan in plans for item in plan.items
+        coding = self._model_visible_coding_rows(
+            user_id=user_id,
+            task_id=task_id,
+            rows=_AgentCodingRows(
+                annotations=cast(tuple[AnalysisAnnotation, ...], snapshot["annotations"]),
+                codes=cast(tuple[AnalysisCode, ...], snapshot["codes"]),
+                plans=cast(tuple[AnalysisCodingPlan, ...], snapshot["coding_plans"]),
+            ),
+        )
+        annotation_ids = {item.annotation_id for item in coding.annotations}
+        code_ids = {item.code_id for item in coding.codes}
+
+        # A comparison or memo can summarize any of its sources in a free-text field.
+        # If one dependency is unavailable, the whole record must stay out of the prompt.
+        return {
+            "schema_version": snapshot["schema_version"],
+            "annotations": coding.annotations,
+            "codes": coding.codes,
+            "memos": tuple(
+                item
+                for item in cast(tuple[AnalysisMemo, ...], snapshot["memos"])
+                if (item.annotation_ids or item.code_ids)
+                and annotation_ids.issuperset(item.annotation_ids)
+                and code_ids.issuperset(item.code_ids)
+            ),
+            "comparisons": tuple(
+                item
+                for item in cast(tuple[CaseComparison, ...], snapshot["comparisons"])
+                if (anchors := {key for finding in item.findings for key in finding.annotation_ids})
+                and annotation_ids.issuperset(anchors)
+            ),
+            "coding_plans": coding.plans,
+        }
+
+    def _model_visible_coding_rows(
+        self,
+        *,
+        user_id: UUID,
+        task_id: UUID,
+        rows: _AgentCodingRows,
+    ) -> _AgentCodingRows:
+        # Both Agent views reuse the same source and current-consent rule.
+        material_ids = {item.material_id for item in rows.annotations} | {
+            item.material_id for plan in rows.plans for item in plan.items
         }
         allowed_materials = {
             material_id
@@ -829,7 +883,7 @@ class ResearchAnalysisApplication:
         # Keep the existing consent check and its model-access revocation
         # tracking above. Only fetch anchors for already admitted materials.
         eligible_annotations = tuple(
-            item for item in annotations if item.material_id in allowed_materials
+            item for item in rows.annotations if item.material_id in allowed_materials
         )
         keys = tuple(
             (item.material_id, item.parse_id, item.segment_id) for item in eligible_annotations
@@ -845,39 +899,22 @@ class ResearchAnalysisApplication:
         annotation_ids = {item.annotation_id for item in allowed_annotations}
         codes = tuple(
             item
-            for item in cast(tuple[AnalysisCode, ...], snapshot["codes"])
+            for item in rows.codes
             if item.annotation_ids and annotation_ids.issuperset(item.annotation_ids)
         )
         code_ids = {item.code_id for item in codes}
-
-        # A comparison or memo can summarize any of its sources in a free-text field.
-        # If one dependency is unavailable, the whole record must stay out of the prompt.
-        return {
-            "schema_version": snapshot["schema_version"],
-            "annotations": allowed_annotations,
-            "codes": codes,
-            "memos": tuple(
-                item
-                for item in cast(tuple[AnalysisMemo, ...], snapshot["memos"])
-                if (item.annotation_ids or item.code_ids)
-                and annotation_ids.issuperset(item.annotation_ids)
-                and code_ids.issuperset(item.code_ids)
-            ),
-            "comparisons": tuple(
-                item
-                for item in cast(tuple[CaseComparison, ...], snapshot["comparisons"])
-                if (anchors := {key for finding in item.findings for key in finding.annotation_ids})
-                and annotation_ids.issuperset(anchors)
-            ),
-            "coding_plans": tuple(
+        return _AgentCodingRows(
+            annotations=allowed_annotations,
+            codes=codes,
+            plans=tuple(
                 plan
-                for plan in plans
+                for plan in rows.plans
                 if all(
                     item.material_id in allowed_materials and item.code_id in code_ids
                     for item in plan.items
                 )
             ),
-        }
+        )
 
     def configure_codebook_entry(
         self,
