@@ -89,6 +89,16 @@ class SqliteMatchRunRepository:
         row = self._session.get(MatchRunRow, str(match_run_id))
         return _snapshot_from_row(row) if row is not None else None
 
+    def statuses_for_runs(self, match_run_ids: tuple[UUID, ...]) -> dict[UUID, MatchRunStatus]:
+        if not match_run_ids:
+            return {}
+        rows = self._session.execute(
+            select(MatchRunRow.match_run_id, MatchRunRow.status).where(
+                MatchRunRow.match_run_id.in_(tuple(map(str, match_run_ids)))
+            )
+        )
+        return {UUID(run_id): MatchRunStatus(status) for run_id, status in rows}
+
     def delete(self, match_run_id: UUID) -> None:
         self._session.execute(
             delete(MatchRunRow).where(MatchRunRow.match_run_id == str(match_run_id))
