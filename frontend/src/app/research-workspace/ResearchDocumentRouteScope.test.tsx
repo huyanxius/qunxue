@@ -1,0 +1,229 @@
+import type { Editor } from '@tiptap/core'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Fragment, type ReactNode } from 'react'
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { PrivateQuerySessionContext } from '../../query/privateQueryKey'
+import { ResearchDocumentWorkbench } from './ResearchDocumentWorkbench'
+import { ResearchProjectWorkspacePage } from './ResearchProjectWorkspacePage'
+
+vi.mock('../agent/ResearchAgentConversationPage', () => ({ ResearchAgentConversationPage: () => null }))
+vi.mock('./M5ResearchDeliveryController', () => ({ M5ResearchDeliveryController: () => null }))
+vi.mock('./ResearchMapCanvas', () => ({
+  ResearchMapCanvas: ({ expandedNodeContent }: { expandedNodeContent: Record<string, ReactNode> }) => (
+    <>{Object.entries(expandedNodeContent).map(([id, child]) => <Fragment key={id}>{child}</Fragment>)}</>
+  ),
+}))
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  window.localStorage.clear()
+})
+
+const taskId = 'two-documents'
+const workspace = '/research/' + taskId + '/workspace/'
+const taskPath = '/api/research-tasks/' + taskId
+
+function LocationProbe() {
+  const { pathname, search } = useLocation()
+  return <output aria-label="当前地址">{pathname}{search}</output>
+}
+
+function document(id: string, plan: string) {
+  return {
+    document_id: id, task_id: taskId, theory_plan_id: plan, knowledge_release_id: 'fixture-release',
+    revision_id: id + '-3', version: 3, title: id, status: 'draft', actor: 'user',
+    change_summary: '合成稿', restored_from_version: null, confirmed_at: null, research_analysis: null,
+    created_at: '2026-01-01T00:00:00Z',
+    sections: [{ section_id: 'research_question', key: 'research_question', title: '研究问题',
+      content: id + ' 合成正文', status: 'reviewed', evidence_refs: [], citation_refs: [] }],
+    formatting: { template_id: 'chinese-social-science', csl_style_id: 'china-national-standard-gb-t-7714-2015-author-date', locale: 'zh-CN' },
+  }
+}
+
+function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitialProposals = false) {
+  const a = document('draft-a', 'theory-a')
+  const b = document('draft-b', 'theory-b')
+  const task = {
+    task_id: taskId, entry_mode: 'existing_research', entry_type: 'direct_input', last_central_tool: 'framework',
+    lifecycle_status: 'active', project_title: '合成项目', status: 'framework_draft', version: 1, allowed_actions: [],
+  }
+  const nav = {
+    ...task, allowed_actions: [], current_match_run_id: null, current_theory_plan_id: b.theory_plan_id,
+    current_framework_id: a.document_id, knowledge_release_id: a.knowledge_release_id, resume_path: '/research/' + taskId + '/framework',
+  }
+  const items = { items: [a, b] }
+  let reads = 0
+  let held = 0
+  let gate: Promise<void> | null = null
+  const mutations: string[] = []
+  let heldProposalRead = false
+  let releaseProposals!: (value: Response) => void
+  const pendingProposals = new Promise<Response>(resolve => { releaseProposals = resolve })
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const request = input instanceof Request ? input : new Request(input)
+    const path = new URL(request.url).pathname
+    if (request.method !== 'GET') {
+      mutations.push(request.method + ' ' + path)
+      return Response.json({ error: { code: 'fixture_read_only' } }, { status: 405 })
+    }
+    if (path === taskPath) return Response.json(task)
+    if (path === taskPath + '/navigation') return Response.json(nav)
+    if (path === taskPath + '/research-document-proposals' && holdInitialProposals && !heldProposalRead) {
+      heldProposalRead = true
+      return pendingProposals
+    }
+    if (path === taskPath + '/research-documents') {
+      reads += 1
+      if (gate) { held += 1; await gate }
+      return Response.json(items)
+    }
+    return Response.json({ items: [] })
+  }))
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const app = (sessionId: string) => (
+    <PrivateQuerySessionContext.Provider value={{ sessionId, user: { userId: 'fixture-user' } }}>
+      <QueryClientProvider client={query}>
+        <MemoryRouter initialEntries={[workspace + initialTool + '?document_id=' + (initialTool === 'writing' ? a.document_id : b.document_id) + '&section_id=research_question&version=3']}>
+          <Routes>
+            <Route path="/research/:task_id/workspace/:tool" element={standalone
+              ? <ResearchDocumentWorkbench embedded workspaceMode="framework" focusDocument initialDocumentId={a.document_id} userId="fixture-user" />
+              : <ResearchProjectWorkspacePage userId="fixture-user" />} />
+          </Routes>
+          <Link to={workspace + 'writing?document_id=draft-b&section_id=research_question&version=3'}>乙稿测试深链</Link>
+          <LocationProbe />
+        </MemoryRouter>
+      </QueryClientProvider>
+    </PrivateQuerySessionContext.Provider>
+  )
+  const view = render(app('fixture-session'))
+  const address = () => screen.getByLabelText('当前地址').textContent
+  const routeDoc = () => new URL(address() ?? '', 'http://localhost').searchParams.get('document_id')
+  const hold = () => {
+    let resume!: () => void
+    gate = new Promise<void>(resolve => { resume = resolve })
+    return async () => { await act(async () => { gate = null; resume() }) }
+  }
+  const awaitReady = async () => {
+    await screen.findByRole('heading', { name: '研究文档正文' }, { timeout: 4000 })
+  }
+  return {
+    address, routeDoc, hold, awaitReady, rotateSession: () => view.rerender(app('fixture-new-session')),
+    reads: () => reads, held: () => held, mutations, heldProposalRead: () => heldProposalRead, releaseProposals,
+  }
+}
+
+it.each([
+  ['writing', '理论', 'theory', 'draft-b'],
+  ['theory', '文稿', 'writing', 'draft-a'],
+] as const)('does not pin the outgoing draft on the %s workspace tool transition', async (start, button, target, draft) => {
+  const f = setup(start)
+  await f.awaitReady()
+  const before = f.reads()
+  const release = f.hold()
+  fireEvent.click(within(screen.getByRole('navigation', { name: '研究中心工具' })).getByRole('link', { name: button }))
+  await waitFor(() => expect(f.held()).toBeGreaterThan(0), { timeout: 4000 })
+  const whilePending = f.address()
+  await release()
+  await f.awaitReady()
+  expect(whilePending).toBe(workspace + target)
+  expect(f.routeDoc()).toBe(draft)
+  expect(screen.getByText(draft + ' 合成正文')).toBeVisible()
+  expect(f.reads() - before).toBeLessThanOrEqual(2)
+  expect(f.mutations).toEqual([])
+})
+
+it('keeps an explicit deep link authoritative while the outgoing same-mode draft is mounted', async () => {
+  const f = setup('writing')
+  await f.awaitReady()
+  const before = f.reads()
+  const release = f.hold()
+  fireEvent.click(screen.getByRole('link', { name: '乙稿测试深链' }))
+  await waitFor(() => expect(f.held()).toBeGreaterThan(0), { timeout: 4000 })
+  const whilePending = f.routeDoc()
+  await release()
+  await f.awaitReady()
+  expect(whilePending).toBe('draft-b')
+  expect(f.routeDoc()).toBe('draft-b')
+  expect(screen.getByText('draft-b 合成正文')).toBeVisible()
+  expect(f.reads() - before).toBe(1)
+  expect(f.mutations).toEqual([])
+})
+
+function activeEditor() {
+  return waitFor(() => {
+    const node = globalThis.document.querySelector<HTMLElement & { editor?: Editor }>('.tiptap')
+    if (!node?.editor) throw new Error('The real editor has not attached')
+    return node.editor
+  }, { timeout: 4000 })
+}
+
+it('preserves the same resolved editor and its Undo, but never borrows Undo from another document', async () => {
+  const f = setup('writing')
+  await f.awaitReady()
+  fireEvent.click(screen.getByRole('button', { name: '编辑本节' }))
+  const a = await activeEditor()
+  await act(async () => { a.commands.insertContent('甲稿自己的临时编辑') })
+  expect(a.getMarkdown()).toContain('甲稿自己的临时编辑')
+
+  const tools = within(screen.getByRole('navigation', { name: '研究中心工具' }))
+  // The actual tool link temporarily drops the ID; the reloaded identity is still A.
+  fireEvent.click(tools.getByRole('link', { name: '文稿' }))
+  await waitFor(() => expect(f.routeDoc()).toBe('draft-a'), { timeout: 4000 })
+  expect(await activeEditor()).toBe(a)
+  expect(a.getMarkdown()).toContain('甲稿自己的临时编辑')
+  await act(async () => { expect(a.commands.undo()).toBe(true) })
+  expect(a.getMarkdown()).toBe('draft-a 合成正文')
+
+  fireEvent.click(tools.getByRole('link', { name: '理论' }))
+  await waitFor(() => expect(f.routeDoc()).toBe('draft-b'), { timeout: 4000 })
+  const b = await activeEditor()
+  expect(b).not.toBe(a)
+  expect(b.getMarkdown()).toBe('draft-b 合成正文')
+  await act(async () => { expect(b.commands.undo()).toBe(false) })
+  expect(b.getMarkdown()).toBe('draft-b 合成正文')
+  expect(f.mutations).toEqual([])
+})
+
+it('drops Undo and staged editor state when the same user has a new private session', async () => {
+  const f = setup('writing', true)
+  await f.awaitReady()
+  fireEvent.click(screen.getByRole('button', { name: '编辑本节' }))
+  const originalWorkbench = globalThis.document.querySelector('main.research-document-workbench')
+  const first = await activeEditor()
+  await act(async () => { first.commands.insertContent('上一会话的临时编辑') })
+  expect(first.getMarkdown()).toContain('上一会话的临时编辑')
+
+  f.rotateSession()
+  const next = await waitFor(async () => {
+    const editor = await activeEditor()
+    expect(editor).not.toBe(first)
+    return editor
+  }, { timeout: 4000 })
+  expect(globalThis.document.querySelector('main.research-document-workbench')).toBe(originalWorkbench)
+  expect(next.getMarkdown()).toBe('draft-a 合成正文')
+  await act(async () => { expect(next.commands.undo()).toBe(false) })
+  expect(f.mutations).toEqual([])
+})
+
+it('ignores the initial proposal response after another document route has settled', async () => {
+  const f = setup('writing', false, true)
+  await f.awaitReady()
+  await waitFor(() => expect(f.heldProposalRead()).toBe(true), { timeout: 4000 })
+  fireEvent.click(within(screen.getByRole('navigation', { name: '研究中心工具' })).getByRole('link', { name: '理论' }))
+  await waitFor(() => expect(f.routeDoc()).toBe('draft-b'), { timeout: 4000 })
+  await f.awaitReady()
+
+  await act(async () => {
+    f.releaseProposals(Response.json({ items: [
+      { proposal_id: 'old-a-proposal', document_id: 'draft-a', status: 'pending', kind: 'revise_section',
+        base_document_version: 3, rationale: '只属于甲的迟到建议', proposed_sections: [] },
+    ] }))
+  })
+  expect(screen.getByText('draft-b 合成正文')).toBeVisible()
+  expect(screen.queryByText('只属于甲的迟到建议')).not.toBeInTheDocument()
+  expect(f.mutations).toEqual([])
+})
