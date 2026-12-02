@@ -4,7 +4,7 @@ import type { FormEvent } from 'react'
 import { MagnifyingGlassIcon } from '@phosphor-icons/react'
 
 import './FullscreenKnowledgeGraph.css'
-import { ObsidianKnowledgeGraph } from './ObsidianKnowledgeGraph'
+import { ObsidianKnowledgeGraph } from './LazyGraphRenderers'
 import {
   mergeDirectoryPath,
   mergeGraphEntries,

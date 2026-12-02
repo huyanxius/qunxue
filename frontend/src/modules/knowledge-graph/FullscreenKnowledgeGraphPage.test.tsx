@@ -189,10 +189,18 @@ beforeEach(() => {
 
 afterEach(cleanup)
 
-it('does not run an internal transition in the fullscreen graph', () => {
+async function firstCanvasOptions() {
+  return waitFor(() => {
+    const options = cytoscapeMock.mock.calls[0]?.[0]
+    expect(options).toBeDefined()
+    return options
+  })
+}
+
+it('does not run an internal transition in the fullscreen graph', async () => {
   renderPage()
 
-  const options = cytoscapeMock.mock.calls[0]?.[0]
+  const options = await firstCanvasOptions()
   expect(options.layout.animate).toBe(false)
   for (const selector of ['node', 'edge']) {
     expect(options.style.find((rule: { selector: string }) => rule.selector === selector))
@@ -211,6 +219,7 @@ it('opens a dimension node as one bounded directory page', async () => {
     nextCursor: undefined,
   })
   renderPage()
+  await firstCanvasOptions()
 
   const nodeTap = cores[0]?.on.mock.calls.find(
     ([event, selector]) => event === 'tap' && selector === 'node',
@@ -237,10 +246,10 @@ it('opens a dimension node as one bounded directory page', async () => {
 it('searches a real entry and builds a bounded structural and reviewed neighborhood', async () => {
   renderPage()
 
-  expect(cytoscapeMock.mock.calls[0]?.[0].elements.filter(
+  const initialOptions = await firstCanvasOptions()
+  expect(initialOptions.elements.filter(
     (element: { data: { source?: string } }) => !element.data.source,
   )).toHaveLength(7)
-  const initialOptions = cytoscapeMock.mock.calls[0]?.[0]
   expect(initialOptions.style).toEqual(expect.arrayContaining([
     expect.objectContaining({
       selector: 'node',
@@ -274,9 +283,9 @@ it('searches a real entry and builds a bounded structural and reviewed neighborh
   expect(await screen.findByRole('heading', { name: '社会资本' })).toBeVisible()
   expect(screen.queryByText('没有找到匹配的真实条目。')).not.toBeInTheDocument()
   expect(within(screen.getByLabelText('当前中心')).getByText('本体论 / 社会关系')).toBeVisible()
-  expect(screen.getByRole('button', { name: '加载更多直接子级' })).toBeVisible()
-  expect(screen.getByRole('button', { name: '加载更多同父条目' })).toBeVisible()
-  expect(screen.getByRole('button', { name: '加载更多正式关系' })).toBeVisible()
+  expect(await screen.findByRole('button', { name: '加载更多直接子级' })).toBeVisible()
+  expect(await screen.findByRole('button', { name: '加载更多同父条目' })).toBeVisible()
+  expect(await screen.findByRole('button', { name: '加载更多正式关系' })).toBeVisible()
   expect(readIncidentCandidatePage).not.toHaveBeenCalled()
 
   // The sidebar can commit before the canvas effect replaces the overview.

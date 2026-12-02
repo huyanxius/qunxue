@@ -1,7 +1,7 @@
 import { BrandLoading } from '../../ui/BrandLoading'
 import { useEffect, useMemo, useState } from 'react'
 
-import { KnowledgeGraph } from './KnowledgeGraph'
+import { KnowledgeGraph } from './LazyGraphRenderers'
 import {
   mergeRelationCandidates,
   mergeReviewedRelations,
