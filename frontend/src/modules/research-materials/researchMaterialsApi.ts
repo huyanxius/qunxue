@@ -263,6 +263,7 @@ export async function uploadResearchMaterial(
   file: File,
   materialKind: ResearchMaterialKind,
   signal?: AbortSignal,
+  uploadRequestKey?: string,
 ): Promise<ResearchMaterial> {
   signal?.throwIfAborted()
   const multipart = supportsNativeResearchUpload(file) ? undefined : await createMultipartBody([
@@ -275,7 +276,7 @@ export async function uploadResearchMaterial(
     client: apiClient,
     path: { task_id: taskId },
     headers: {
-      'Idempotency-Key': idempotencyKey(),
+      'Idempotency-Key': uploadRequestKey ?? idempotencyKey(),
       ...(multipart && { 'Content-Type': multipart.contentType }),
     },
     body: { file, material_kind: materialKind, defer_processing: true },

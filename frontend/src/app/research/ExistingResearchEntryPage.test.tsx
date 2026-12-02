@@ -175,3 +175,104 @@ it('localizes only browser-owned unsupported-file copy, without creating a task'
   expect(screen.getByRole('alert')).toHaveTextContent(name + ' 不是可导入的 PDF、DOCX、TXT 或 Markdown 文件。')
   expect(fetch).not.toHaveBeenCalled()
 })
+
+function captureInitialUploadRetry() {
+  const taskId = 'existing-resume-fixture'
+  const records: Array<{ name: string; bytes: string; key: string | null }> = []
+  const created: Array<{ payload: unknown; key: string | null }> = []
+  let rejectNextDifferent = true
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init)
+    const path = new URL(request.url).pathname
+    if (request.method !== 'POST') return Response.json({})
+    if (path === '/api/research-tasks') {
+      created.push({ payload: await request.json(), key: request.headers.get('Idempotency-Key') })
+      return Response.json({
+        task_id: taskId, entry_type: 'material_input', entry_mode: 'existing_research',
+        lifecycle_status: 'in_progress', project_title: '原样项目', project_stage: '材料整理',
+        last_central_tool: 'materials', status: 'draft', version: 1,
+        allowed_actions: [], seed_theory_id: null, seed_theory_name: null,
+        created_at: '2026-08-31T00:00:00Z', updated_at: '2026-08-31T00:00:00Z',
+      }, { status: 201 })
+    }
+    if (path === `/api/research-tasks/${taskId}/materials`) {
+      const form = await parseMultipartRequest(request)
+      const file = form.get('file') as File
+      const bytes = await file.text()
+      records.push({ name: file.name, bytes, key: request.headers.get('Idempotency-Key') })
+      expect(form.get('material_kind')).toBe('other')
+      expect(form.get('defer_processing')).toBe('true')
+      if (bytes === '不同原文 B' && rejectNextDifferent) {
+        rejectNextDifferent = false
+        return Response.json({ error: { code: 'synthetic', message: '原样合成上传拒绝' } }, { status: 409 })
+      }
+      return Response.json({
+        material_id: 'material-'+records.length, task_id: taskId, filename: file.name,
+        media_type: file.type, material_kind: 'other', size_bytes: file.size, status: 'ready',
+        version: 1, parse_version: 1, segment_count: 1,
+        created_at: '2026-08-31T00:00:00Z', updated_at: '2026-08-31T00:00:00Z',
+      }, { status: 201 })
+    }
+    throw new Error('Unplanned synthetic mutation ' + path)
+  }))
+  return { taskId, records, created }
+}
+
+const editableRetryForm = (
+  <MemoryRouter initialEntries={['/research/existing']}>
+    <ExistingResearchEntryPage />
+    <LocationProbe />
+  </MemoryRouter>
+)
+const selectionFile = (name:string, bytes:string) => new File([bytes], name, { type: 'text/plain' })
+
+it('skips acknowledged selections, reuses the failed selection key, and respects removal', async () => {
+  const { taskId, records, created } = captureInitialUploadRetry()
+  const name = '同名不同文件.txt'
+  render(editableRetryForm)
+  fireEvent.change(screen.getByRole('textbox', { name: '项目名称' }), { target: { value: '原样项目' } })
+  fireEvent.change(screen.getByLabelText('选择初始材料'), {
+    target: { files: [
+      selectionFile(name, '已确认原文 A'), selectionFile(name, '不同原文 B'),
+      selectionFile('不要上传.txt', '不应发出 C'),
+    ] },
+  })
+  const submit = screen.getByRole('button', { name: '建立项目并导入材料' })
+  fireEvent.click(submit)
+  expect(await screen.findByRole('alert')).toHaveTextContent('原样合成上传拒绝')
+  expect(records.map(({ name, bytes }) => [name,bytes])).toEqual([[name,'已确认原文 A'],[name,'不同原文 B']])
+  expect(records[0].key).toBeTruthy()
+  expect(records[1].key).toBeTruthy()
+  expect(records[1].key).not.toBe(records[0].key)
+
+  fireEvent.click(screen.getByRole('button', { name: '移除 不要上传.txt' }))
+  expect(screen.queryByRole('button', { name: '移除 不要上传.txt' })).not.toBeInTheDocument()
+  fireEvent.click(submit)
+  await waitFor(() => expect(screen.getByLabelText('当前路径')).toHaveTextContent(`/research/${taskId}/workspace/materials`))
+  expect(records).toEqual([records[0], records[1], records[1]])
+  expect(created).toHaveLength(1)
+})
+
+it('treats an expressly reselected identical file as a new upload intent, with the same task', async () => {
+  const { taskId, records, created } = captureInitialUploadRetry()
+  const name = '合成原名.txt'
+  render(editableRetryForm)
+  fireEvent.change(screen.getByRole('textbox', { name: '项目名称' }), { target: { value: '原样项目' } })
+  const fileInput = screen.getByLabelText('选择初始材料')
+  fireEvent.change(fileInput, {
+    target: { files: [selectionFile(name, '已确认原文 A'), selectionFile('原失效.txt', '不同原文 B')] },
+  })
+  const submit = screen.getByRole('button', { name: '建立项目并导入材料' })
+  fireEvent.click(submit)
+  expect(await screen.findByRole('alert')).toHaveTextContent('原样合成上传拒绝')
+  fireEvent.change(fileInput, {
+    target: { files: [selectionFile(name, '已确认原文 A'), selectionFile('新选.txt', '新选 C')] },
+  })
+  fireEvent.click(submit)
+  await waitFor(() => expect(screen.getByLabelText('当前路径')).toHaveTextContent(`/research/${taskId}/workspace/materials`))
+  expect(records.map(({ name }) => name)).toEqual([name, '原失效.txt', name, '新选.txt'])
+  expect(records[2].bytes).toBe(records[0].bytes)
+  expect(records[2].key).not.toBe(records[0].key)
+  expect(new Set(records.map(({ key }) => key)).size).toBe(4)
+  expect(created).toHaveLength(1)
+})
