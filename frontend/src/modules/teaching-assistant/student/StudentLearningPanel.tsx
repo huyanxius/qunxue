@@ -63,10 +63,12 @@ function StudentWorkspace({ course, onDirtyChange, historyKey: initialHistoryKey
   const [uploading, setUploading] = useState(false)
   const loading = history.isFetching
   const [error, setError] = useState('')
+  const [pollingError, setPollingError] = useState('')
+  const failedDetailReads = useRef(new Map<string, number>())
   const [dismissedHistoryError, setDismissedHistoryError] = useState<Error | null>(null)
   const [dirty, setDirty] = useState(false)
   useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false) }, [dirty, onDirtyChange])
-  const visibleError = error || (history.error !== dismissedHistoryError ? history.error?.message : '')
+  const visibleError = error || pollingError || (history.error !== dismissedHistoryError ? history.error?.message : '')
   const lock = useRef(false)
   const mounted = useRef(true)
   const requestKeys = useRef(new Map<string, string>())
@@ -80,6 +82,7 @@ function StudentWorkspace({ course, onDirtyChange, historyKey: initialHistoryKey
   }, [dirty])
   function accept(record: Activity, wrote = false) {
     if (!mounted.current || !queryClient.getQueryState(historyKey)) return
+    failedDetailReads.current.delete(record.id)
     selectedId.current = record.id; setSelected(record)
     const entry = toStudentHistoryRecord(record)
     if (!entry) return
@@ -98,7 +101,7 @@ function StudentWorkspace({ course, onDirtyChange, historyKey: initialHistoryKey
     requestKeys.current.delete(signature)
     return result
   }
-  function clearError() { setError(''); setDismissedHistoryError(history.error) }
+  function clearError() { setError(''); setPollingError(''); setDismissedHistoryError(history.error) }
   async function action(work: () => Promise<void>) {
     if (lock.current) return
     lock.current = true; setBusy(true); clearError()
@@ -107,24 +110,62 @@ function StudentWorkspace({ course, onDirtyChange, historyKey: initialHistoryKey
   }
   async function refreshRecords() {
     if (selected) accept(await getTeachingActivity(selected.id))
+    failedDetailReads.current.clear()
     if (mounted.current && queryClient.getQueryState(historyKey)) void history.refetch()
   }
   useEffect(() => {
     const pending = records.filter((record) => record.state === 'running' || (record.kind === 'assignment_review' && record.state !== 'published'))
-    if (!pending.length || busy) return
-    let active = true
-    const timer = window.setTimeout(() => {
-      void Promise.all(pending.map((record) => getTeachingActivity(record.id))).then((updated) => {
-        if (!active || !mounted.current) return
-        queryClient.setQueryData<StudentHistoryRecord[]>(historyKey, (current) => current?.map((record) => {
-          const next = updated.find((activity) => activity.id === record.id)
-          return (next && toStudentHistoryRecord(next)) || record
-        }))
-        const current = updated.find((a) => a.id === selectedId.current)
-        if (current) setSelected(current)
-      }).catch((e: Error) => { if (active && mounted.current) setError(e.message) })
-    }, 2500)
-    return () => { active = false; window.clearTimeout(timer) }
+    if (busy) return
+    const failures = failedDetailReads.current
+    for (const id of failures.keys()) {
+      if (!pending.some((record) => record.id === id)) failures.delete(id)
+    }
+    if (!failures.size) setPollingError('')
+    const canPoll = (record: StudentHistoryRecord) => (failures.get(record.id) ?? 0) < 2
+    if (!pending.some(canPoll)) return
+
+    const controller = new AbortController()
+    const { signal } = controller
+    let timer: number
+    const isCurrent = () => !signal.aborted && mounted.current && !lock.current
+    const schedule = () => { timer = window.setTimeout(() => { void poll() }, 2500) }
+
+    async function poll() {
+      if (!isCurrent()) return
+      // Each record can recover independently. A failed read must not hide
+      // successful sibling results or keep its own polling alive indefinitely.
+      const results = await Promise.all(pending.filter(canPoll).map(async (record) => {
+        try {
+          const activity = await getTeachingActivity(record.id, signal)
+          if (isCurrent()) failures.delete(record.id)
+          return activity
+        } catch (cause) {
+          if (isCurrent()) {
+            failures.set(record.id, (failures.get(record.id) ?? 0) + 1)
+            setPollingError(cause instanceof Error ? cause.message : '教学记录暂时无法读取，请重试。')
+          }
+          return null
+        }
+      }))
+      if (!isCurrent()) return
+      const updated = new Map(results.flatMap((activity) => activity ? [[activity.id, activity] as const] : []))
+      if (!failures.size) setPollingError('')
+      if (!updated.size) {
+        if (pending.some(canPoll)) schedule()
+        return
+      }
+      // Updating the private summary starts the next round only for records
+      // that are still pending and have not spent their one automatic retry.
+      queryClient.setQueryData<StudentHistoryRecord[]>(historyKey, (current) => current?.map((record) => {
+        const next = updated.get(record.id)
+        return (next && toStudentHistoryRecord(next)) || record
+      }))
+      const selected = selectedId.current ? updated.get(selectedId.current) : undefined
+      if (selected) setSelected(selected)
+    }
+
+    schedule()
+    return () => { window.clearTimeout(timer); controller.abort() }
   }, [records, busy, historyKey, queryClient])
   function leave() { return !dirty || window.confirm('还有未保存的输入，离开会丢失。继续吗？') }
   function fresh(nextKind: typeof kind, source: Activity | null = null) {
