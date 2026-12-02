@@ -71,9 +71,13 @@ it('keeps one pending confirmation when the app language changes and localizes i
   expect(pending).toBeDisabled()
   fireEvent.click(pending)
   complete()
-  expect(await screen.findByRole('button', { name: '研究已完成' })).toBeDisabled()
+  expect(await screen.findByRole('button', { name: '等待最新检查' })).toBeDisabled()
+  expect(screen.getByRole('status')).toHaveTextContent('正在等待本版的最新完成检查。')
 
   rerender(view('en-US', props))
+  expect(screen.getByRole('status')).toHaveTextContent('Waiting for the latest delivery checks for this version.')
+  const resolved = { ...props, version: 4, completed: true }
+  rerender(view('en-US', resolved))
   expect(screen.getByRole('status')).toHaveTextContent('Research is complete. You can now export the final package.')
   expect(screen.getByRole('region', { name: 'Delivery requirements' })).toHaveAttribute('aria-busy', 'false')
   expect(onConfirm).toHaveBeenCalledTimes(1)
@@ -95,3 +99,61 @@ it('localizes an unknown failure but does not translate a supplied error', async
   expect(screen.getByRole('button', { name: 'Complete research' })).toBeEnabled()
   expect(onConfirm).toHaveBeenCalledTimes(2)
 })
+
+it.each([
+  {
+    locale: 'zh-CN',
+    confirmedLabel: '文稿版本已确认',
+    completedLabel: '研究已完成',
+    blocked: '文稿版本已确认。完成其余检查后，才可导出正式成果包。',
+    checking: '正在等待本版的最新完成检查。',
+    saving: '正在保存当前修改，保存完成后才能提交。',
+    unsaved: '请先保存当前修改，再检查完成条件。',
+    done: '研究已完成，正式成果包现已可以导出。',
+  },
+  {
+    locale: 'en-US',
+    confirmedLabel: 'Document version confirmed',
+    completedLabel: 'Research complete',
+    blocked: 'The document version is confirmed. Finish the remaining checks before exporting the final package.',
+    checking: 'Waiting for the latest delivery checks for this version.',
+    saving: 'Saving your changes. You can complete the research once they are saved.',
+    unsaved: 'Save your changes before checking the completion requirements.',
+    done: 'Research is complete. You can now export the final package.',
+  },
+] as const)('only promises export after current confirmed checks pass ($locale)', ({
+  locale, confirmedLabel, completedLabel, blocked, checking, saving, unsaved, done,
+}) => {
+  const onConfirm = vi.fn()
+  const props = { gate: readyGate, saveState: 'saved' as const, version: 14, completed: true, onConfirm }
+  const blockedGate = {
+    ready: false,
+    checks: [{ code: 'delivery_package', label: '服务端成果检查', passed: false }],
+    blockers: ['服务端要求确认方法计划。'],
+  }
+  const { rerender } = render(view(locale, { ...props, gate: blockedGate }))
+  expect(screen.getByRole('status')).toHaveTextContent(blocked)
+  expect(screen.getByText('服务端要求确认方法计划。')).toBeVisible()
+  expect(screen.getByRole('button', { name: confirmedLabel })).toBeDisabled()
+  expect(screen.queryByText(done)).not.toBeInTheDocument()
+
+  for (const [stageProps, expected] of [
+    [{ version: null }, checking],
+    [{ busy: true }, checking],
+    [{ saveState: 'saving' }, saving],
+    [{ saveState: 'unsaved' }, unsaved],
+    [{ error: rawError }, rawError],
+  ] as const) {
+    rerender(view(locale, { ...props, ...stageProps }))
+    expect(screen.getByRole('status')).toHaveTextContent(expected)
+    expect(screen.queryByText(done)).not.toBeInTheDocument()
+    const button = screen.getByRole('button', { name: confirmedLabel })
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+  }
+  rerender(view(locale, props))
+  expect(screen.getByRole('status')).toHaveTextContent(done)
+  expect(screen.getByRole('button', { name: completedLabel })).toBeDisabled()
+  expect(onConfirm).not.toHaveBeenCalled()
+})
+

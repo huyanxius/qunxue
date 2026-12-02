@@ -439,7 +439,9 @@ class ResearchDocumentApplication:
                 else None
             )
             gate = self._completion_gate_with_package(
-                user_id=user_id, current=_with_analysis_availability(current, analysis_handoff)
+                user_id=user_id,
+                current=_with_analysis_availability(current, analysis_handoff),
+                confirming_framework=True,
             )
             if not gate.ready:
                 raise ValueError("completion gate blocked: " + " ".join(gate.blockers))
@@ -540,7 +542,11 @@ class ResearchDocumentApplication:
         return gate
 
     def _completion_gate_with_package(
-        self, *, user_id: UUID, current: ResearchDocumentSnapshot
+        self,
+        *,
+        user_id: UUID,
+        current: ResearchDocumentSnapshot,
+        confirming_framework: bool = False,
     ) -> ResearchDocumentCompletionGate:
         document_id = current.document_id
         gate = self._documents.completion_gate(
@@ -548,6 +554,7 @@ class ResearchDocumentApplication:
             pending_proposal_count=self._pending_proposal_count(current),
         )
         package_ready = False
+        prior_method_deferred = False
         package_blocker = "完整研究成果包暂时无法生成，请重新加载后再试。"
         try:
             plan = self.get_theory_plan_for_agent(
@@ -557,15 +564,24 @@ class ResearchDocumentApplication:
             match_run = self._get_match_run(plan.match_run_id)
             if match_run is None:
                 raise LookupError(plan.match_run_id)
+            proposals = self._document_proposals(current)
+            versions = self._documents.list_version_audit(document_id)
+            method, prior_method_deferred = self._resolve_document_method_plan(
+                current,
+                theory_plan=plan,
+                prior_confirmed_versions=frozenset(
+                    revision.version
+                    for revision in versions
+                    if revision.status is ResearchDocumentStatus.CONFIRMED
+                ),
+            )
             manifest = _export_manifest(
                 document=current,
                 plan=plan,
                 match_run=match_run,
-                proposals=self._document_proposals(current),
-                versions=self._documents.list_version_audit(document_id),
-                method_plan=self._method_plan_for_export(
-                    current, theory_plan=plan
-                ),
+                proposals=proposals,
+                versions=versions,
+                method_plan=method,
             )
             method_plan = manifest.get("method_plan")
             if (
@@ -577,27 +593,40 @@ class ResearchDocumentApplication:
             else:
                 package_ready = True
             json.dumps(manifest, ensure_ascii=False, sort_keys=True)
+            if prior_method_deferred and not confirming_framework:
+                package_ready = False
+                package_blocker = (
+                    "旧方法计划基于旧版框架。请在文稿顶栏确认本版框架，"
+                    "再重建并确认方法计划，最后导出成果包。"
+                )
         except (LookupError, TypeError, ValueError):
             package_ready = False
+        checks = gate.checks
+        package_check = ResearchDocumentCompletionCheck(
+            code="delivery_package",
+            label="完整成果包可生成",
+            passed=package_ready,
+            detail=(
+                "Markdown 与机器可读 manifest 均可从当前版本生成。"
+                if package_ready
+                else package_blocker
+            ),
+        )
+        if prior_method_deferred and not confirming_framework:
+            # Public readiness and export stay blocked while only the framework can be approved.
+            checks = tuple(
+                replace(check, passed=False, detail=package_blocker)
+                if check.code == "exportable"
+                else check
+                for check in checks
+            )
         return replace(
             gate,
             ready=gate.ready and package_ready,
             blockers=(
                 gate.blockers if package_ready else (*gate.blockers, package_blocker)
             ),
-            checks=(
-                *gate.checks,
-                ResearchDocumentCompletionCheck(
-                    code="delivery_package",
-                    label="完整成果包可生成",
-                    passed=package_ready,
-                    detail=(
-                        "Markdown 与机器可读 manifest 均可从当前版本生成。"
-                        if package_ready
-                        else package_blocker
-                    ),
-                ),
-            ),
+            checks=(*checks, package_check),
         )
 
     def export_markdown(
@@ -679,20 +708,40 @@ class ResearchDocumentApplication:
         formal M5 package.
         """
 
+        method_plan, _ = self._resolve_document_method_plan(document, theory_plan=theory_plan)
+        return method_plan
+
+    def _resolve_document_method_plan(
+        self,
+        document: ResearchDocumentSnapshot,
+        *,
+        theory_plan: ConfirmedTheoryPlanSnapshot,
+        prior_confirmed_versions: frozenset[int] = frozenset(),
+    ) -> tuple[MethodPlanSnapshot | None, bool]:
         if self._get_method_plan is None:
-            return None
+            return None, False
         method_plan = self._get_method_plan(document.task_id)
         if method_plan is None:
-            return None
+            return None, False
         if (
             method_plan.task_id != document.task_id
             or method_plan.framework_id != document.document_id
-            or method_plan.framework_version != document.version
             or method_plan.theory_plan_id != theory_plan.theory_plan_id
             or method_plan.theory_plan_version != theory_plan.version
         ):
             raise ValueError("method plan does not match the exported framework and theory")
-        return method_plan
+        if method_plan.framework_version == document.version:
+            return method_plan, False
+        if (
+            document.status is ResearchDocumentStatus.DRAFT
+            and method_plan.status is MethodPlanStatus.STALE
+            and method_plan.framework_version < document.version
+            and method_plan.framework_version in prior_confirmed_versions
+        ):
+            # Method creation requires an already confirmed framework. A retired plan
+            # tied to an older revision cannot be required to confirm this draft.
+            return None, True
+        raise ValueError("method plan does not match the exported framework and theory")
 
     def _with_live_analysis_availability(
         self,
