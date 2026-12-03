@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { AppLocaleProvider } from '../../i18n/AppLocaleProvider'
+import { useAppLocale, type AppLocale } from '../../i18n/appLocale'
 import { ResearchMaterialsPage } from './ResearchMaterialsPage'
 
 const task = {
@@ -33,10 +35,13 @@ const startError = {
   error: { code: 'research_material_not_found', message: 'internal fixture marker', trace_id: 'unused' },
 }
 const savedAudio = '文件已保存，本次批量编码未启动。请在研究材料中查看文件，先生成或导入文字稿。'
+const savedAudioEn = 'Original file saved. Batch coding did not start. Generate or import a transcript in Research Materials, then retry batch coding.'
+const savedTextEn = 'Original file saved. Batch coding did not start. Check its processing status in Research Materials.'
 
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  window.localStorage.removeItem('qunxue.interface-locale')
 })
 
 function json(body: unknown, status = 200) {
@@ -48,8 +53,14 @@ function LocationProbe() {
   return <output>{location.pathname}{location.search}</output>
 }
 
+function LocaleProbe() {
+  const { setLocale } = useAppLocale()
+  return <button type="button" onClick={() => setLocale('zh-CN')}>Switch fixture to Chinese</button>
+}
+
 async function openBatchEntry({
   first = false,
+  locale = 'zh-CN',
   uploaded = audio,
   listed = uploaded,
   batchCode = startError.error.code,
@@ -58,6 +69,7 @@ async function openBatchEntry({
   selection = 'single',
 }: {
   first?: boolean
+  locale?: AppLocale
   uploaded?: typeof audio
   listed?: typeof audio
   batchCode?: string
@@ -100,18 +112,22 @@ async function openBatchEntry({
     return json({}, 404)
   }))
 
+  window.localStorage.setItem('qunxue.interface-locale', locale)
   const { container } = render(
-    <MemoryRouter initialEntries={['/research/materials?entry=batch-coding']}>
-      <LocationProbe />
-      <ResearchMaterialsPage />
-    </MemoryRouter>,
+    <AppLocaleProvider>
+      <MemoryRouter initialEntries={['/research/materials?entry=batch-coding']}>
+        <LocationProbe />
+        <LocaleProbe />
+        <ResearchMaterialsPage />
+      </MemoryRouter>
+    </AppLocaleProvider>,
   )
   let input: HTMLInputElement | null
   if (first) {
-    await screen.findByRole('button', { name: '导入研究材料' })
+    await screen.findByRole('button', { name: /^(导入研究材料|Import research materials)$/ })
     input = container.querySelector('input[type=file][multiple]')
   } else {
-    const dialog = await screen.findByRole('dialog', { name: '添加材料' })
+    const dialog = await screen.findByRole('dialog', { name: /^(添加材料|Add material)$/ })
     input = dialog.querySelector('input[type=file]')
   }
   expect(input).not.toBeNull()
@@ -206,5 +222,50 @@ describe('batch coding uploads from the research library', () => {
     })
     expect(await screen.findByText('/research/batch-task/workspace/materials?material_id=batch-material&batch_run_id=batch-run')).toBeVisible()
     expect(posts(requests)).toEqual([uploadPath, batchPath + audio.material_id])
+  })
+})
+
+
+describe('saved material feedback from the batch coding entry', () => {
+  it.each([false, true])('explains the next transcript step in English without changing requests (first project = %s)', async first => {
+    const requests = await openBatchEntry({ first, locale: 'en-US' })
+    expect(await screen.findByRole('alert')).toHaveTextContent(savedAudioEn)
+    expect(screen.queryByText(savedAudio)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Batch-code a file' })).toBeVisible()
+    if (!first) {
+      const dialog = screen.getByRole('dialog', { name: 'Add material' })
+      expect(dialog).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Choose file' })).toBeVisible()
+      expect(screen.getByRole('combobox', { name: 'Research project for this material' })).toHaveTextContent('合成研究')
+    }
+    expect(posts(requests)).toEqual([
+      ...(first ? ['/api/research-tasks'] : []), uploadPath, batchPath + audio.material_id,
+    ])
+    expect(screen.queryByText('internal fixture marker')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch fixture to Chinese' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(savedAudio)
+    expect(screen.getByRole('button', { name: '选择材料并批量编码' })).toBeVisible()
+    expect(posts(requests)).toEqual([
+      ...(first ? ['/api/research-tasks'] : []), uploadPath, batchPath + audio.material_id,
+    ])
+  })
+
+  it('describes a saved document without incorrectly asking for its transcript', async () => {
+    const requests = await openBatchEntry({
+      locale: 'en-US',
+      uploaded: { ...audio, filename: '合成记录.txt', media_type: 'text/plain' },
+    })
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(savedTextEn)
+    expect(alert).not.toHaveTextContent('transcript')
+    expect(posts(requests)).toEqual([uploadPath, batchPath + audio.material_id])
+  })
+
+  it('does not say an original was saved when an English-entry upload actually failed', async () => {
+    const requests = await openBatchEntry({ locale: 'en-US', uploadStatus: 404 })
+    const alert = await screen.findByRole('alert')
+    expect(alert).not.toHaveTextContent(/Original file saved|文件已保存/)
+    expect(posts(requests)).toEqual([uploadPath])
   })
 })

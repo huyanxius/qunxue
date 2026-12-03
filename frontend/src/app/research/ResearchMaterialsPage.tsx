@@ -3,6 +3,7 @@ import { ArrowLeftIcon, ArrowUpRightIcon, FolderSimpleIcon, CheckCircleIcon, Fil
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 
+import { useAppLocale } from '../../i18n/appLocale'
 import { listMyResearchViaApi, type MyResearchItem } from '../../modules/account'
 import {
   addResearchLibraryMaterial,
@@ -20,6 +21,7 @@ import {
 } from '../../modules/research-materials'
 import { createMaterialFirstResearchProject } from '../../modules/socio-match-workspace'
 import { PageContent, PageShell } from '../ui/PageShell'
+import { getResearchBatchEntryCopy, type ResearchBatchSavedNotice } from './researchBatchEntryCopy'
 import { ResearchLibraryBot } from './ResearchLibraryBot'
 import { ResearchMaterialsShader } from './ResearchMaterialsShader'
 import { researchLibraryPreview } from './researchLibraryPreview'
@@ -30,6 +32,22 @@ import './research-materials-page.css'
 const ProjectMaterialDelete = lazy(() => import('./ProjectMaterialDelete'))
 
 type LibraryMaterial = { material: ResearchMaterial; research: MyResearchItem }
+
+class BatchMaterialSavedNotice extends Error {
+  readonly notice: ResearchBatchSavedNotice
+
+  constructor(notice: ResearchBatchSavedNotice) {
+    super(notice)
+    this.notice = notice
+  }
+}
+
+type LibraryUploadFeedback = string | BatchMaterialSavedNotice
+
+function uploadFailure(cause: unknown, fallback: string): LibraryUploadFeedback {
+  if (cause instanceof BatchMaterialSavedNotice) return cause
+  return cause instanceof Error ? cause.message : fallback
+}
 
 function researchTitle(item: MyResearchItem) {
   return (item.projectTitle !== '未命名研究' ? item.projectTitle : '') || (item.phenomenonSummary !== '尚未确认现象' ? item.phenomenonSummary : '') || '未命名研究'
@@ -59,9 +77,7 @@ async function startBatchAfterUpload(
         upload.taskId === taskId && upload.materialId === material.materialId && upload.parseVersion === null)
     if (!wasSavedWithoutParse || !isBatchCodingMaterialUnavailable(cause)) throw cause
     const media = material.mediaType.startsWith('audio/') || material.mediaType.startsWith('video/')
-    throw new Error(media
-      ? '文件已保存，本次批量编码未启动。请在研究材料中查看文件，先生成或导入文字稿。'
-      : '文件已保存，本次批量编码未启动。请在研究材料中查看处理状态。')
+    throw new BatchMaterialSavedNotice(media ? 'needsTranscript' : 'checkProcessing')
   }
 }
 
@@ -71,6 +87,10 @@ async function startBatchAfterUpload(
  */
 export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: string | null }) {
   const navigate = useNavigate()
+  const { locale } = useAppLocale()
+  const batchCopy = getResearchBatchEntryCopy(locale)
+  const feedbackText = (feedback: LibraryUploadFeedback) => typeof feedback === 'string'
+    ? feedback : batchCopy.savedNotices[feedback.notice]
   const emptyUploadInputRef = useRef<HTMLInputElement>(null)
   const firstBatchFileChosen = useRef(false)
   const uploadInputRef = useRef<HTMLInputElement>(null)
@@ -102,10 +122,10 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
   const [uploadOpen, setUploadOpen] = useState(false)
   const [uploadTaskId, setUploadTaskId] = useState(selectedTaskId ?? '')
   const [uploading, setUploading] = useState(false)
-  const [uploadError, setUploadError] = useState<string | null>(null)
+  const [uploadError, setUploadError] = useState<LibraryUploadFeedback | null>(null)
   const [uploadNotice, setUploadNotice] = useState<string | null>(null)
   const [emptyUploading, setEmptyUploading] = useState(false)
-  const [emptyUploadError, setEmptyUploadError] = useState<string | null>(null)
+  const [emptyUploadError, setEmptyUploadError] = useState<LibraryUploadFeedback | null>(null)
 
   useEffect(() => {
     let active = true
@@ -289,7 +309,7 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
         navigate(`/research/materials?task_id=${encodeURIComponent(taskId)}`, { replace: true })
       }
     } catch (cause: unknown) {
-      setEmptyUploadError(cause instanceof Error ? cause.message : '材料暂时无法导入，请重试。')
+      setEmptyUploadError(uploadFailure(cause, '材料暂时无法导入，请重试。'))
     } finally {
       setEmptyUploading(false)
     }
@@ -305,7 +325,7 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
       const run = await startBatchAfterUpload(targetTaskId, material, [material])
       navigate(`/research/materials?task_id=${encodeURIComponent(targetTaskId)}&material_id=${encodeURIComponent(material.materialId)}&batch_run_id=${encodeURIComponent(run.runId)}`, { replace: true })
     } catch (cause: unknown) {
-      setUploadError(cause instanceof Error ? cause.message : '批量编码启动失败，请重试。')
+      setUploadError(uploadFailure(cause, '批量编码启动失败，请重试。'))
     } finally {
       setUploading(false)
     }
@@ -367,12 +387,14 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
           <section className="research-hub__panel research-hub__panel--scroll material-files" onScroll={(event) => event.currentTarget.style.setProperty('--scroll-fade', `${Math.min(36, event.currentTarget.scrollTop)}px`)} role="tabpanel" id="research-panel-files" aria-labelledby="research-tab-files" hidden={activeTab !== 'files'}>
             <ResearchHubToolbar query={query} onQueryChange={setQuery} searchLabel="搜索研究材料" placeholder={selectedResearch ? '搜索项目内的材料' : '搜索文件或研究名称'}>
       <div className="material-files__upload-anchor" ref={uploadPopoverRef}>
-      <button type="button" className="research-hub__new" aria-expanded={uploadOpen} aria-controls="research-materials-upload-popover" disabled={previewFiles || uploading || emptyUploading} onClick={() => research.length ? setUploadOpen((open) => !open) : emptyUploadInputRef.current?.click()}><PlusIcon size={17} aria-hidden="true" />{uploading || emptyUploading ? '正在导入…' : batchCodingEntry ? '选择材料并批量编码' : '添加材料'}</button>
-        {uploadOpen && research.length ? <div id="research-materials-upload-popover" className="qx-popover-surface research-materials-page__upload" role="dialog" aria-label="添加材料">
-          {!selectedResearch ? <label>保存到研究<select aria-label="材料所属研究" value={uploadTaskId} onChange={(event) => setUploadTaskId(event.target.value)}>{research.map((item) => <option key={item.taskId} value={item.taskId}>{researchTitle(item)}</option>)}</select></label> : <span>添加到「{researchTitle(selectedResearch)}」</span>}
-          <button type="button" disabled={uploading} onClick={() => uploadInputRef.current?.click()}>选择文件</button>
+      <button type="button" className="research-hub__new" aria-expanded={uploadOpen} aria-controls="research-materials-upload-popover" disabled={previewFiles || uploading || emptyUploading} onClick={() => research.length ? setUploadOpen((open) => !open) : emptyUploadInputRef.current?.click()}><PlusIcon size={17} aria-hidden="true" />{uploading || emptyUploading
+        ? (batchCodingEntry ? batchCopy.importing : '正在导入…')
+        : (batchCodingEntry ? batchCopy.chooseMaterial : '添加材料')}</button>
+        {uploadOpen && research.length ? <div id="research-materials-upload-popover" className="qx-popover-surface research-materials-page__upload" role="dialog" aria-label={batchCodingEntry ? batchCopy.addDialog : '添加材料'}>
+          {!selectedResearch ? <label>{batchCodingEntry ? batchCopy.saveToStudy : '保存到研究'}<select aria-label={batchCodingEntry ? batchCopy.studyLabel : '材料所属研究'} value={uploadTaskId} onChange={(event) => setUploadTaskId(event.target.value)}>{research.map((item) => <option key={item.taskId} value={item.taskId}>{researchTitle(item)}</option>)}</select></label> : <span>{batchCodingEntry ? batchCopy.addToStudy(researchTitle(selectedResearch)) : '添加到「' + researchTitle(selectedResearch) + '」'}</span>}
+          <button type="button" disabled={uploading} onClick={() => uploadInputRef.current?.click()}>{batchCodingEntry ? batchCopy.chooseFile : '选择文件'}</button>
           <input ref={uploadInputRef} hidden type="file" accept={RESEARCH_MATERIAL_ACCEPT} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void (batchCodingEntry ? addBatchMaterial(file) : addMaterial(file)) }} />
-          {uploadError ? <span role="alert">{uploadError}</span> : null}
+          {uploadError ? <span role="alert">{feedbackText(uploadError)}</span> : null}
         </div> : null}
       </div>
             </ResearchHubToolbar>
@@ -386,7 +408,7 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
               {loading || currentLibraryLoading ? <BrandLoading compact message="正在读取研究材料…" /> : null}
               {failedProjects.length ? <p className="research-hub__notice" role="alert">{selectedTaskId ? '当前项目的文件暂时无法读取。' : `${failedProjects.length} 个项目的文件暂时无法读取。`}<button type="button" onClick={() => setMaterialReload(value => value + 1)}>重试</button></p> : null}
               {materialActionError ? <p className="research-hub__notice" role="alert">{materialActionError}</p> : null}
-              {emptyUploadError ? <p className="research-hub__notice" role="alert">{emptyUploadError}</p> : null}
+              {emptyUploadError ? <p className="research-hub__notice" role="alert">{feedbackText(emptyUploadError)}</p> : null}
               {uploadNotice ? <p className="research-hub__notice" role="status">{uploadNotice}</p> : null}
       {!loading && visibleMaterials.length ? <div className="material-files__table-scroll"><table aria-label="研究材料文件列表"><thead><tr><th scope="col">文件名称</th><th scope="col">所属研究</th><th scope="col">最近修改</th><th scope="col">大小</th><th scope="col">状态</th><th scope="col" className="material-files__actions-heading"><span className="research-hub__accessible-title">文件操作</span></th></tr></thead><tbody>{visibleMaterials.map(({ material, research: owner }) => <tr key={material.materialId}>
         <td><Link className="material-files__filename" to={`/research/${encodeURIComponent(material.taskId)}/workspace/materials?material_id=${encodeURIComponent(material.materialId)}`} aria-label={`打开材料 ${material.filename}`} aria-disabled={previewFiles || undefined} onClick={previewFiles ? (event) => event.preventDefault() : undefined}><span className="material-files__file-icon" aria-hidden="true"><MaterialTypeIcon material={material} /></span><span className="material-files__file-copy"><strong>{material.filename}</strong></span><ArrowUpRightIcon className="material-files__open-icon" size={15} aria-hidden="true" /></Link></td>
@@ -402,7 +424,9 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
           )}
         </td>
       </tr>)}</tbody></table></div> : null}
-      {!loading && !currentLibraryLoading && !failedProjects.length && !visibleMaterials.length ? <div className="material-files__empty" role="region" aria-label={!research.length ? '还没有研究' : '材料列表为空'}><FileTextIcon size={34} aria-hidden="true" /><h2>{query || ownerFilter ? '没有匹配的材料' : '从材料开始研究'}</h2><p>{query || ownerFilter ? '调整搜索词或分类，材料仍保存在所属研究中。' : '导入文档、访谈录音或视频，打开文件即可阅读和编码。'}</p>{!research.length ? <button type="button" className="qx-button" disabled={emptyUploading} onClick={() => emptyUploadInputRef.current?.click()}>{emptyUploading ? '正在导入…' : '导入研究材料'}</button> : null}</div> : null}
+      {!loading && !currentLibraryLoading && !failedProjects.length && !visibleMaterials.length ? <div className="material-files__empty" role="region" aria-label={!research.length ? '还没有研究' : '材料列表为空'}><FileTextIcon size={34} aria-hidden="true" /><h2>{query || ownerFilter ? '没有匹配的材料' : '从材料开始研究'}</h2><p>{query || ownerFilter ? '调整搜索词或分类，材料仍保存在所属研究中。' : '导入文档、访谈录音或视频，打开文件即可阅读和编码。'}</p>{!research.length ? <button type="button" className="qx-button" disabled={emptyUploading} onClick={() => emptyUploadInputRef.current?.click()}>{emptyUploading
+        ? (batchCodingEntry ? batchCopy.importing : '正在导入…')
+        : (batchCodingEntry ? batchCopy.importResearchMaterials : '导入研究材料')}</button> : null}</div> : null}
             </div>
       <input ref={emptyUploadInputRef} hidden type="file" multiple accept={RESEARCH_MATERIAL_ACCEPT} onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ''; void startFromMaterials(files) }} />
           </section>
