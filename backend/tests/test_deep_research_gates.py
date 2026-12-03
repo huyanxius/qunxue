@@ -1,5 +1,6 @@
 """Research execution requires a server-held plan, not a client action string."""
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -150,7 +151,17 @@ def test_confirmed_research_resumes_with_the_same_plan():
     assert "寻找反例和替代解释" in runner.prompts[1][0]
 
 
-def test_a_new_request_supersedes_the_previous_pending_plan():
+@pytest.mark.parametrize("same_timestamp", [False, True])
+def test_a_new_request_supersedes_the_previous_pending_plan(monkeypatch, same_timestamp):
+    if same_timestamp:
+        instant = datetime.now(UTC)
+
+        class FrozenClock:
+            @staticmethod
+            def now(_tz=None):
+                return instant
+
+        monkeypatch.setattr("qunxue_api.modules.agent_conversation.service.datetime", FrozenClock)
     app, runner = setup()
     original = turn(app)
     revised = app.run_turn(user_id=UUID(int=1),
