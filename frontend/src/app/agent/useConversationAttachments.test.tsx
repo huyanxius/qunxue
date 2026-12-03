@@ -69,14 +69,26 @@ function list(filename: string, materialId: string) {
   })
 }
 
-interface DelayedList {
+interface DelayedResponse {
   signal: AbortSignal
   url: string
   respond: (response: Response) => void
 }
 
-function fakeTransport(surface: Surface = 'personal') {
-  const pending: DelayedList[] = []
+interface DelayedUpload extends DelayedResponse {
+  body: string
+  requestKey: string | null
+}
+
+const FIRST_TASK = 'attachment-task-original'
+const NEXT_TASK = 'attachment-task-new'
+const NEXT_CONVERSATION = 'attachment-conversation-new'
+const UPLOAD_ERROR = '这份上传的材料为空'
+
+function fakeTransport(surface: Surface = 'personal', deferOriginalContext = false) {
+  const pending: DelayedResponse[] = []
+  const pendingContexts: DelayedResponse[] = []
+  const pendingUploads: DelayedUpload[] = []
   const submitted: string[] = []
   const writes: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -87,6 +99,20 @@ function fakeTransport(surface: Surface = 'personal') {
       // The delayed adapter intentionally ignores abort, so stale-write safety
       // does not depend on the transport stopping a response already queued.
       return new Promise<Response>(respond => pending.push({ signal: request.signal, url: url.pathname + url.search, respond }))
+    }
+    if (url.pathname === '/api/agent/material-context' && request.method === 'POST') {
+      const { conversation_id } = await request.json()
+      if (conversation_id === FIRST && deferOriginalContext) {
+        return new Promise<Response>(respond => pendingContexts.push({ signal: request.signal, url: url.pathname, respond }))
+      }
+      return json(conversation_id === FIRST
+        ? { conversation_id: FIRST, task_id: FIRST_TASK }
+        : { conversation_id: NEXT_CONVERSATION, task_id: NEXT_TASK })
+    }
+    if (url.pathname.startsWith('/api/research-tasks/') && url.pathname.endsWith('/materials') && request.method === 'POST') {
+      const body = await request.text()
+      const requestKey = request.headers.get('Idempotency-Key')
+      return new Promise<Response>(respond => pendingUploads.push({ signal: request.signal, url: url.pathname, body, requestKey, respond }))
     }
     if (url.pathname === '/api/agent/conversations') {
       const current = conversation(undefined, surface)
@@ -102,7 +128,7 @@ function fakeTransport(surface: Surface = 'personal') {
     }
     return json({ code: 'not_found' }, 404)
   }))
-  return { pending, submitted, writes }
+  return { pending, pendingContexts, pendingUploads, submitted, writes }
 }
 
 function mount(surface: Surface, userId = 'attachment-fixture-account') {
@@ -126,7 +152,7 @@ async function openPicker() {
   return screen.findByRole('dialog', { name: '选择本轮材料' })
 }
 
-async function emit(request: DelayedList, response: Response) {
+async function emit(request: DelayedResponse, response: Response) {
   await act(async () => request.respond(response))
 }
 
@@ -259,5 +285,154 @@ describe('conversation attachment picker lifecycle', () => {
     if (surface === 'course') expect(payload.reference_knowledge_base_id).toBe(COURSE)
     expect(payload.conversation_id).toBe(scope === 'new-conversation' ? null : FIRST)
     expect(writes).toEqual(['POST /api/agent/turns'])
+  })
+})
+
+function uploadResult(filename: string, materialId: string, taskId: string) {
+  return json({
+    material_id: materialId,
+    task_id: taskId,
+    filename,
+    media_type: 'text/plain',
+    size_bytes: 16,
+    status: 'ready',
+    version: 1,
+    parse_version: 1,
+    segment_count: 1,
+    updated_at: '2026-12-02T00:00:00Z',
+    error_code: null,
+    ingestion_status: 'ready',
+  }, 201)
+}
+
+const addMaterial = () => screen.getByRole('button', { name: '添加研究材料' })
+const sendQuestion = () => screen.getByRole('button', { name: '发送给社会学 Agent' })
+const history = () => within(screen.getByRole('region', { name: 'Agent 对话记录' }))
+
+async function chooseUpload(container: HTMLElement, ...names: string[]) {
+  expect(addMaterial()).toBeEnabled()
+  fireEvent.click(addMaterial())
+  fireEvent.click(await screen.findByRole('menuitem', { name: '上传文件' }))
+  const input = container.querySelector<HTMLInputElement>('.research-agent-composer__file-input')
+  expect(input).not.toBeNull()
+  fireEvent.change(input!, {
+    target: { files: names.map(name => new File(['synthetic field notes'], name, { type: 'text/plain' })) },
+  })
+}
+
+describe('conversation attachment upload lifecycle', () => {
+  it.each(['success', 'failure'] as const)('lets the new conversation upload and send while discarding the old upload %s in its composer', async terminal => {
+    const { pendingUploads, submitted, writes } = fakeTransport()
+    const { container } = mount('personal')
+    await screen.findByText('一段用于选择材料的合成对话。')
+    await chooseUpload(container, 'old-upload.txt', 'old-not-started.txt')
+    await waitFor(() => expect(pendingUploads).toHaveLength(1))
+    expect(screen.getByText('正在上传…')).toBeVisible()
+    expect(addMaterial()).toBeDisabled()
+
+    fireEvent.click(history().getByRole('button', { name: '开始新对话' }))
+    fireEvent.change(screen.getByRole('textbox', { name: '问社会学 Agent' }), {
+      target: { value: '请根据新对话的附件整理要点。' },
+    })
+    expect(addMaterial()).toBeEnabled()
+    expect(sendQuestion()).toBeEnabled()
+    expect(screen.queryByText('正在上传…')).not.toBeInTheDocument()
+
+    await chooseUpload(container, 'new-upload.txt')
+    await waitFor(() => expect(pendingUploads).toHaveLength(2))
+    const [original, current] = pendingUploads
+    expect(original.body).toContain('old-upload.txt')
+    expect(current.body).toContain('new-upload.txt')
+    expect(original.signal.aborted).toBe(false)
+    expect(original.requestKey).toBeTruthy()
+    expect(current.requestKey).toBeTruthy()
+    expect(current.requestKey).not.toBe(original.requestKey)
+    await emit(original, terminal === 'success'
+      ? uploadResult('old-upload.txt', 'old-upload', FIRST_TASK)
+      : json({ code: 'no_extractable_text', message: UPLOAD_ERROR }, 422))
+
+    expect(screen.getByText('正在上传…')).toBeVisible()
+    expect(addMaterial()).toBeDisabled()
+    expect(sendQuestion()).toBeDisabled()
+    expect(screen.queryByText('old-upload.txt')).not.toBeInTheDocument()
+    expect(screen.queryByText(UPLOAD_ERROR)).not.toBeInTheDocument()
+    expect(pendingUploads).toHaveLength(2)
+
+    await emit(current, uploadResult('new-upload.txt', 'only-new-upload', NEXT_TASK))
+    expect(await screen.findByText('new-upload.txt')).toBeVisible()
+    expect(sendQuestion()).toBeEnabled()
+    fireEvent.click(sendQuestion())
+    await waitFor(() => expect(submitted).toHaveLength(1))
+    expect(JSON.parse(submitted[0])).toMatchObject({
+      conversation_id: NEXT_CONVERSATION, material_ids: ['only-new-upload'],
+    })
+    expect(writes).toEqual([
+      'POST /api/agent/material-context', 'POST /api/research-tasks/' + FIRST_TASK + '/materials',
+      'POST /api/agent/material-context', 'POST /api/research-tasks/' + NEXT_TASK + '/materials',
+      'POST /api/agent/turns',
+    ])
+  })
+
+  it('does not accept an upload from a previous visit to the same saved conversation', async () => {
+    const { pendingUploads } = fakeTransport()
+    const { container } = mount('personal')
+    await screen.findByText('一段用于选择材料的合成对话。')
+    await chooseUpload(container, 'previous-visit.txt')
+    await waitFor(() => expect(pendingUploads).toHaveLength(1))
+    fireEvent.click(history().getByRole('button', { name: '开始新对话' }))
+    fireEvent.click(history().getByRole('button', { name: '文件选择测试' }))
+    await screen.findByText('一段用于选择材料的合成对话。')
+    expect(addMaterial()).toBeEnabled()
+    await emit(pendingUploads[0], uploadResult('previous-visit.txt', 'previous-visit', FIRST_TASK))
+    expect(screen.queryByText('previous-visit.txt')).not.toBeInTheDocument()
+    await chooseUpload(container, 'current-visit.txt')
+    await waitFor(() => expect(pendingUploads).toHaveLength(2))
+    await emit(pendingUploads[1], uploadResult('current-visit.txt', 'current-visit', FIRST_TASK))
+    expect(await screen.findByText('current-visit.txt')).toBeVisible()
+    expect(pendingUploads[0].url).toBe(pendingUploads[1].url)
+  })
+
+  it('does not start the old file upload when context preparation returns after the switch', async () => {
+    const { pendingContexts, pendingUploads, writes } = fakeTransport('personal', true)
+    const { container } = mount('personal')
+    await screen.findByText('一段用于选择材料的合成对话。')
+    await chooseUpload(container, 'old-not-started.txt')
+    await waitFor(() => expect(pendingContexts).toHaveLength(1))
+    expect(pendingUploads).toHaveLength(0)
+    fireEvent.click(history().getByRole('button', { name: '开始新对话' }))
+    await chooseUpload(container, 'new-upload.txt')
+    await waitFor(() => expect(pendingUploads).toHaveLength(1))
+    await emit(pendingContexts[0], json({ conversation_id: FIRST, task_id: FIRST_TASK }))
+    expect(screen.getByText('正在上传…')).toBeVisible()
+    expect(pendingContexts[0].signal.aborted).toBe(false)
+    expect(writes).toEqual([
+      'POST /api/agent/material-context',
+      'POST /api/agent/material-context',
+      'POST /api/research-tasks/' + NEXT_TASK + '/materials',
+    ])
+    await emit(pendingUploads[0], uploadResult('new-upload.txt', 'new-upload', NEXT_TASK))
+    expect(await screen.findByText('new-upload.txt')).toBeVisible()
+  })
+
+  it('still shows a current upload error and permits an explicit same-file retry', async () => {
+    const { pendingUploads, writes } = fakeTransport()
+    const { container } = mount('personal')
+    await screen.findByText('一段用于选择材料的合成对话。')
+    await chooseUpload(container, 'retry-upload.txt')
+    await waitFor(() => expect(pendingUploads).toHaveLength(1))
+    await emit(pendingUploads[0], json({ code: 'no_extractable_text', message: UPLOAD_ERROR }, 422))
+    expect(await screen.findByText(UPLOAD_ERROR)).toBeVisible()
+    expect(addMaterial()).toBeEnabled()
+    expect(pendingUploads).toHaveLength(1)
+    await chooseUpload(container, 'retry-upload.txt')
+    await waitFor(() => expect(pendingUploads).toHaveLength(2))
+    await emit(pendingUploads[1], uploadResult('retry-upload.txt', 'retry-upload', FIRST_TASK))
+    expect(await screen.findByText('retry-upload.txt')).toBeVisible()
+    expect(screen.queryByText(UPLOAD_ERROR)).not.toBeInTheDocument()
+    expect(writes).toEqual([
+      'POST /api/agent/material-context',
+      'POST /api/research-tasks/' + FIRST_TASK + '/materials',
+      'POST /api/research-tasks/' + FIRST_TASK + '/materials',
+    ])
   })
 })
