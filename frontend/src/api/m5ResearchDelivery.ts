@@ -167,6 +167,11 @@ export type M5ResearchDeliveryState = Readonly<{
 
 export type M5DeliveryDetails = Pick<M5ResearchDeliveryState, 'document' | 'proposals' | 'versions'>
 
+export type M5InitialHistoryReader = (
+  document: Pick<M5ResearchDocument, 'documentId' | 'taskId' | 'theoryPlanId' | 'revisionId' | 'version'>,
+  signal?: AbortSignal,
+) => Promise<readonly M5ResearchDocument[] | null>
+
 type DeliverySectionSource = Readonly<{
   section_id: string
   key: string
@@ -360,6 +365,7 @@ export async function loadM5ResearchDelivery(input: {
   confirmedTheoryPlanId: string
   signal?: AbortSignal
   onDetails?: (details: M5DeliveryDetails) => void
+  readInitialHistory?: M5InitialHistoryReader
 }): Promise<M5ResearchDeliveryState> {
   const { signal } = input
   const [documentsResult, proposalsResult] = await Promise.all([
@@ -396,13 +402,20 @@ export async function loadM5ResearchDelivery(input: {
     }
   }
 
-  const [historyResult, completionResult] = await Promise.allSettled([
-    listVersionsRequest(withClient({ path: { document_id: document.documentId }, signal })).then(result => {
+  async function readHistory(selected: M5ResearchDocument) {
+    let versions = input.readInitialHistory ? await input.readInitialHistory(selected, signal) : null
+    signal?.throwIfAborted()
+    if (!versions) {
+      const result = await listVersionsRequest(withClient({ path: { document_id: selected.documentId }, signal }))
       signal?.throwIfAborted()
-      const versions = requireData(result, '版本历史暂时无法加载。').items.map(mapM5ResearchDocument)
-      input.onDetails?.({ document, proposals, versions })
-      return versions
-    }),
+      versions = requireData(result, '版本历史暂时无法加载。').items.map(mapM5ResearchDocument)
+    }
+    input.onDetails?.({ document: selected, proposals, versions })
+    return versions
+  }
+
+  const [historyResult, completionResult] = await Promise.allSettled([
+    readHistory(document),
     readM5CompletionGate(document, signal),
   ])
   signal?.throwIfAborted()

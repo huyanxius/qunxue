@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
 import {
   loadM5ResearchDelivery,
   readM5CompletionGate,
   type M5CompletionStatus,
   type M5DeliveryDetails,
+  type M5InitialHistoryReader,
   type M5ResearchDeliveryState,
   type M5ResearchDocument,
 } from '../../api/m5ResearchDelivery'
@@ -74,6 +75,7 @@ export function useM5DeliveryReads(
   scope: M5DeliveryScope,
   displayed: DisplayedRevision | null,
   incomingReceipt: M5ConfirmationReceipt | null,
+  readInitialHistory?: M5InitialHistoryReader,
 ) {
   const receipt = incomingReceipt?.scope === scope
     && scope.documentId === incomingReceipt.document.documentId
@@ -109,7 +111,7 @@ export function useM5DeliveryReads(
     }
   }, [receipt])
 
-  const refresh = useCallback(async () => {
+  const load = useCallback(async (initialHistory?: M5InitialHistoryReader) => {
     if (activeScope.current !== scope) return null
     broadRequest.current?.abort()
     const controller = new AbortController()
@@ -122,6 +124,7 @@ export function useM5DeliveryReads(
         taskId: scope.taskId,
         confirmedTheoryPlanId: scope.theoryPlanId,
         signal: controller.signal,
+        readInitialHistory: initialHistory,
         onDetails(details) {
           if (!isCurrent() || (scope.documentId && !details.document)
             || (details.document && !belongsToDocument(details.document, scope))) return
@@ -157,7 +160,11 @@ export function useM5DeliveryReads(
     }
   }, [scope])
 
-  useEffect(() => { void refresh().catch(() => undefined) }, [refresh])
+  // Only the initial broad read can borrow. Post-write and retry callers
+  // always check the live server, including current permission redactions.
+  const loadInitial = useEffectEvent(() => { void load(readInitialHistory).catch(() => undefined) })
+  useEffect(() => { loadInitial() }, [load])
+  const refresh = useCallback(() => load(), [load])
 
   const verify = useCallback(async () => {
     if (!receipt || activeScope.current !== scope || activeReceipt.current !== receipt || gateRequest.current) return
