@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 
 import { useAppLocale } from '../../i18n/appLocale'
+import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { listMyResearchViaApi, type MyResearchItem } from '../../modules/account'
 import {
   addResearchLibraryMaterial,
@@ -27,11 +28,10 @@ import { ResearchMaterialsShader } from './ResearchMaterialsShader'
 import { researchLibraryPreview } from './researchLibraryPreview'
 import { ResearchHubToolbar } from './ResearchHubToolbar'
 import { ResearchMemoryPanel } from './ResearchMemoryPanel'
+import { useResearchLibraryMaterialReads } from './useResearchLibraryMaterialReads'
 import './research-materials-page.css'
 
 const ProjectMaterialDelete = lazy(() => import('./ProjectMaterialDelete'))
-
-type LibraryMaterial = { material: ResearchMaterial; research: MyResearchItem }
 
 class BatchMaterialSavedNotice extends Error {
   readonly notice: ResearchBatchSavedNotice
@@ -85,7 +85,12 @@ async function startBatchAfterUpload(
  * 材料始终属于一个 ResearchTask；页面只负责让用户找到该研究的材料面板。
  * 不在这里复制上传、解析或分析逻辑，避免出现第二套材料系统。
  */
-export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: string | null }) {
+export function ResearchMaterialsPage({ userId = null }: { userId?: string | null }) {
+  const [, account, session] = usePrivateQueryKey()
+  return <ScopedResearchMaterialsPage key={JSON.stringify([account ?? userId, session])} />
+}
+
+function ScopedResearchMaterialsPage() {
   const navigate = useNavigate()
   const { locale } = useAppLocale()
   const batchCopy = getResearchBatchEntryCopy(locale)
@@ -111,11 +116,9 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
   const [ownerFilter, setOwnerFilter] = useState('')
   const [sortBy, setSortBy] = useState<'updated' | 'name'>('updated')
   const [research, setResearch] = useState<MyResearchItem[]>([])
-  const [libraryMaterials, setLibraryMaterials] = useState<LibraryMaterial[]>([])
   const [loading, setLoading] = useState(true)
-  const [libraryLoading, setLibraryLoading] = useState(true)
-  const [materialLoadStates, setMaterialLoadStates] = useState<Record<string, 'loading' | 'ready' | 'error'>>({})
-  const [materialReload, setMaterialReload] = useState(0)
+  const { libraryMaterials, libraryLoading, materialLoadStates, retryCurrentScope, rememberWrite } =
+    useResearchLibraryMaterialReads(research, selectedTaskId, loading)
   const [removingMaterialId, setRemovingMaterialId] = useState<string | null>(null)
   const [materialActionError, setMaterialActionError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -146,34 +149,6 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
       active = false
     }
   }, [])
-
-  useEffect(() => {
-    if (loading) return undefined
-    if (!research.length) {
-      setLibraryLoading(false)
-      return undefined
-    }
-    const controller = new AbortController()
-    let remaining = research.length
-    setLibraryLoading(true)
-    setMaterialLoadStates(Object.fromEntries(research.map(item => [item.taskId, 'loading'])))
-    for (const item of research) {
-      void listResearchLibraryMaterials(item.taskId, controller.signal).then((result) => {
-        if (controller.signal.aborted) return
-        setLibraryMaterials(current => [
-          ...current.filter(({ material }) => material.taskId !== item.taskId),
-          ...result.items.map(material => ({ material, research: item })),
-        ])
-        setMaterialLoadStates(current => ({ ...current, [item.taskId]: 'ready' }))
-      }).catch(() => {
-        if (!controller.signal.aborted) setMaterialLoadStates(current => ({ ...current, [item.taskId]: 'error' }))
-      }).finally(() => {
-        remaining -= 1
-        if (!controller.signal.aborted && !remaining) setLibraryLoading(false)
-      })
-    }
-    return () => controller.abort()
-  }, [loading, research, materialReload])
 
   useEffect(() => {
     const button = removedButtonRef.current
@@ -255,7 +230,7 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
     try {
       const material = await addResearchLibraryMaterial(targetTaskId, file)
       const owner = research.find((item) => item.taskId === targetTaskId)
-      if (owner) setLibraryMaterials((current) => [{ material, research: owner }, ...current])
+      if (owner) rememberWrite(targetTaskId, material.materialId, material)
       setUploadOpen(false)
       setUploadNotice('材料已添加')
     } catch {
@@ -274,7 +249,7 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
     setMaterialActionError(null)
     try {
       await removeResearchLibraryMaterial(material.taskId, material.materialId)
-      setLibraryMaterials(current => current.filter(item => item.material.materialId !== material.materialId))
+      rememberWrite(material.taskId, material.materialId, null)
     } catch {
       setMaterialActionError('文件删除失败，请重试。')
     } finally {
@@ -406,7 +381,7 @@ export function ResearchMaterialsPage({ userId: _userId = null }: { userId?: str
                 <select className="research-hub__sort" aria-label="材料排序" value={sortBy} onChange={(event) => setSortBy(event.target.value as typeof sortBy)}><option value="updated">最近修改</option><option value="name">文件名称</option></select>
               </div>
               {loading || currentLibraryLoading ? <BrandLoading compact message="正在读取研究材料…" /> : null}
-              {failedProjects.length ? <p className="research-hub__notice" role="alert">{selectedTaskId ? '当前项目的文件暂时无法读取。' : `${failedProjects.length} 个项目的文件暂时无法读取。`}<button type="button" onClick={() => setMaterialReload(value => value + 1)}>重试</button></p> : null}
+              {failedProjects.length ? <p className="research-hub__notice" role="alert">{selectedTaskId ? '当前项目的文件暂时无法读取。' : `${failedProjects.length} 个项目的文件暂时无法读取。`}<button type="button" onClick={retryCurrentScope}>重试</button></p> : null}
               {materialActionError ? <p className="research-hub__notice" role="alert">{materialActionError}</p> : null}
               {emptyUploadError ? <p className="research-hub__notice" role="alert">{feedbackText(emptyUploadError)}</p> : null}
               {uploadNotice ? <p className="research-hub__notice" role="status">{uploadNotice}</p> : null}
