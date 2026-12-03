@@ -9,7 +9,7 @@ const zh = {
   exportPending: '正在归档…',
   exportAction: '导出研究归档',
   previewTitle: 'QDPX 导入预览',
-  previewDescription: '按官方 XSD 校验并清点项目内容，不自动合并、重绑或写入当前研究。',
+  previewDescription: '按官方 XSD 校验并清点项目内容。若使用此处导出的完整归档 ZIP，先解压，再选择 data/exchange/project.qdpx。此操作只预览，不合并、重绑或写入当前研究。',
   previewPending: '正在校验…',
   previewAction: '选择 QDPX 文件',
   exportedNotice: (losses: number, blocking: number) =>
@@ -39,7 +39,7 @@ const copyByLocale = {
     exportPending: 'Creating archive…',
     exportAction: 'Export research archive',
     previewTitle: 'QDPX import preview',
-    previewDescription: 'Validate against the official XSD and list the project contents. This does not merge, relink, or write to the current study.',
+    previewDescription: 'Validate against the official XSD and list the project contents. If you exported a full archive here, unzip it and choose data/exchange/project.qdpx. This preview does not merge, relink, or write to the current study.',
     previewPending: 'Validating…',
     previewAction: 'Choose QDPX file',
     exportedNotice: (losses: number, blocking: number) =>
