@@ -1,33 +1,63 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { listResearchDocumentVersions } from '../../api/researchWorkspace'
-import { usePrivateQueryKey } from '../../query/privateQueryKey'
+import { mapM5ResearchDocument, type M5InitialHistoryReader } from '../../api/m5ResearchDelivery'
+import type { M5DeliveryScope } from './useM5DeliveryReads'
 
 type Version = NonNullable<Awaited<ReturnType<typeof listResearchDocumentVersions>>['data']>['items'][number]
-type Scope = { account: string; taskId: string; documentId: string; refreshGeneration: number }
+type Scope = {
+  account: string
+  taskId: string
+  documentId: string
+  theoryPlanId: string | null
+  refreshGeneration: number
+}
+type DeliveryVisit = { scope: M5DeliveryScope; revisionId: string; version: number }
+type InitialRead = {
+  scope: Scope
+  visit: DeliveryVisit | null
+  request: ReturnType<typeof listResearchDocumentVersions> | null
+}
 type ReadStatus = 'pending' | 'ready' | 'unavailable'
 type History = { scope: Scope; status: ReadStatus; fetched: readonly Version[]; known: readonly Version[] }
 const empty: readonly Version[] = []
 
 export function useResearchDocumentVersionHistory(
   taskId: string | undefined,
-  userId: string | null,
+  account: string,
   selectedDocument: Version | null,
   refreshGeneration: number,
+  deliveryScope: M5DeliveryScope | null,
 ) {
   const document = selectedDocument?.task_id === taskId ? selectedDocument : null
-  const account = JSON.stringify(usePrivateQueryKey(userId))
   const documentId = document?.document_id
-  const scope = useMemo(() => taskId && documentId
-    ? { account, taskId, documentId, refreshGeneration }
-    : null, [account, documentId, refreshGeneration, taskId])
-  const active = useRef<Scope | null>(null)
+  const theoryPlanId = document?.theory_plan_id ?? null
+  const revisionId = document?.revision_id
+  const documentVersion = document?.version
+  const scope = useMemo<Scope | null>(() => taskId && documentId
+    ? { account, taskId, documentId, theoryPlanId, refreshGeneration }
+    : null, [account, documentId, refreshGeneration, taskId, theoryPlanId])
+  const visit = useMemo<DeliveryVisit | null>(() =>
+    deliveryScope && scope && revisionId && documentVersion !== undefined && deliveryScope.account === scope.account
+      && deliveryScope.taskId === scope.taskId && deliveryScope.theoryPlanId === scope.theoryPlanId
+      && deliveryScope.documentId === scope.documentId
+      ? { scope: deliveryScope, revisionId, version: documentVersion }
+      : null, [deliveryScope, documentVersion, revisionId, scope])
+  const activeVisit = useRef<DeliveryVisit | null>(null)
+  const initial = useRef<InitialRead | null>(null)
+  useLayoutEffect(() => {
+    activeVisit.current = visit
+    if (initial.current && initial.current.visit !== visit) initial.current.request = null
+    return () => { activeVisit.current = null }
+  }, [visit])
   const [history, setHistory] = useState<History | null>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!scope) return
     const controller = new AbortController()
-    active.current = scope
+    const request = listResearchDocumentVersions({ path: { document_id: scope.documentId }, signal: controller.signal })
+    const opened = activeVisit.current
+    initial.current = { scope, visit: opened, request: opened ? request : null }
     const complete = (rows: readonly Version[] | null) => {
       if (controller.signal.aborted) return
       const fetched = rows?.filter(item => item.document_id === scope.documentId && item.task_id === scope.taskId) ?? empty
@@ -38,17 +68,40 @@ export function useResearchDocumentVersionHistory(
         known: current?.scope === scope ? current.known : empty,
       }))
     }
-    void listResearchDocumentVersions({ path: { document_id: scope.documentId }, signal: controller.signal })
-      .then(({ data }) => complete(data?.items ?? null))
+    void request.then(({ data }) => complete(data?.items ?? null))
       .catch(() => complete(null))
     return () => {
-      active.current = null
+      initial.current = null
       controller.abort()
     }
   }, [scope])
 
+  // An initial M5 read can borrow only the same committed, authenticated visit
+  // and exact displayed revision. Never share across reopens or explicit loads.
+  const readInitialHistory = useCallback<M5InitialHistoryReader>(async (selected, signal) => {
+    signal?.throwIfAborted()
+    const start = initial.current
+    const opened = start?.visit
+    const pending = start?.request
+    if (!start || start.scope !== scope || !pending || !opened || opened !== activeVisit.current
+      || opened.scope.documentId !== selected.documentId || opened.scope.taskId !== selected.taskId
+      || opened.scope.theoryPlanId !== selected.theoryPlanId || opened.revisionId !== selected.revisionId
+      || opened.version !== selected.version) return null
+    start.request = null
+    const result = await pending.catch(() => null)
+    signal?.throwIfAborted()
+    if (initial.current !== start || activeVisit.current !== opened) return null
+    const rows = result?.data?.items
+    const latest = rows?.[0]
+    // Failure, a concurrently advanced version or a row from outside this
+    // document/theory is never offered. M5 can still request its own live list.
+    return latest?.version === selected.version && latest.revision_id === selected.revisionId
+      && rows?.every(row => row.document_id === selected.documentId && row.task_id === selected.taskId
+        && row.theory_plan_id === selected.theoryPlanId) ? rows.map(mapM5ResearchDocument) : null
+  }, [scope])
+
   function rememberVersion(version: Version) {
-    if (!scope || active.current !== scope || version.document_id !== scope.documentId || version.task_id !== scope.taskId) return
+    if (!scope || initial.current?.scope !== scope || version.document_id !== scope.documentId || version.task_id !== scope.taskId) return
     setHistory(current => ({
       scope,
       status: current?.scope === scope ? current.status : 'pending',
@@ -71,5 +124,5 @@ export function useResearchDocumentVersionHistory(
     return [document, ...[...prior.values()].sort((a, b) => b.version - a.version)]
   }, [document, history, scope])
   const status = scope && history?.scope === scope ? history.status : 'pending'
-  return { versions, rememberVersion, status }
+  return { versions, rememberVersion, status, readInitialHistory }
 }

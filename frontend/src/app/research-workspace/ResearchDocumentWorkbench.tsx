@@ -283,7 +283,6 @@ export function ResearchDocumentWorkbench({
   const [historyRefreshGeneration, setHistoryRefreshGeneration] = useState(0)
   const [restoreNotice, setRestoreNotice] = useState<RestoreNotice | null>(null)
   const [confirmationNotice, setConfirmationNotice] = useState<ConfirmationNotice | null>(null)
-  const { versions, rememberVersion, status: historyStatus } = useResearchDocumentVersionHistory(taskId, userId, document, historyRefreshGeneration)
   const [rebasedProposalIds, setRebasedProposalIds] = useState<Set<string>>(() => new Set())
   const [formattingDraft, setFormattingDraft] = useState<FormattingDraft>({
     template_id: 'chinese-social-science',
@@ -357,6 +356,12 @@ export function ResearchDocumentWorkbench({
   const m5Displayed = document && m5Scope && document.document_id === m5Scope.documentId
     && document.task_id === m5Scope.taskId && document.theory_plan_id === m5Scope.theoryPlanId
     ? { revisionId: document.revision_id, version: document.version } : null
+  const historyDocument = document && settledDocumentLoad?.status === 'ready'
+    && ownsDocumentRoute(settledDocumentLoad.request, routeDocumentRequest, document.document_id)
+    ? document : null
+  const { versions, rememberVersion, status: historyStatus, readInitialHistory } = useResearchDocumentVersionHistory(
+    taskId, account, historyDocument, historyRefreshGeneration, principal && m5Displayed ? m5Scope : null,
+  )
   const activeEditorSession = useRef<DocumentEditorSession | null>(editorSession)
   const activeRouteDocumentRequest = useRef<typeof routeDocumentRequest | null>(routeDocumentRequest)
   const confirmationRouteEpoch = useRef({ route: routeDocumentRequest, number: 0 })
@@ -1195,6 +1200,7 @@ export function ResearchDocumentWorkbench({
               scope={m5Scope}
               displayed={m5Displayed}
               receipt={m5ConfirmationReceipt}
+              readInitialHistory={readInitialHistory}
               conversationId={navigation.conversation_id}
               saveState={cannotUseSavedActions ? 'unsaved' : saveState}
               onChanged={() => { void refreshDocumentState() }}

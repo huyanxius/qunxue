@@ -8,6 +8,7 @@ import {
   restoreM5ResearchDocument,
   serializeM5ResearchExport,
   type M5ExportFormat,
+  type M5InitialHistoryReader,
   type M5ResearchDocument,
 } from '../../api/m5ResearchDelivery'
 import { streamAgentTurn, type AgentEvent } from '../../modules/research-agent'
@@ -20,6 +21,7 @@ type Props = {
   scope: M5DeliveryScope
   displayed: Pick<M5ResearchDocument, 'revisionId' | 'version'> | null
   receipt: M5ConfirmationReceipt | null
+  readInitialHistory?: M5InitialHistoryReader
   conversationId: string | null
   saveState: 'saved' | 'saving' | 'unsaved'
   onChanged(): void
@@ -42,12 +44,13 @@ export function M5ResearchDeliveryController({
   scope,
   displayed,
   receipt,
+  readInitialHistory,
   conversationId,
   saveState,
   onChanged,
 }: Props) {
   const { taskId, theoryPlanId } = scope
-  const { state, verification, historyPending, failure, refresh, retry } = useM5DeliveryReads(scope, displayed, receipt)
+  const { state, verification, historyPending, failure, refresh, retry } = useM5DeliveryReads(scope, displayed, receipt, readInitialHistory)
   const documentId = state?.document?.documentId
   const revisionId = state?.document?.revisionId
   const version = state?.document?.version
