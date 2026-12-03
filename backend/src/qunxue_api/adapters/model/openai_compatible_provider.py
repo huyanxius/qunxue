@@ -8,7 +8,7 @@ from http.client import HTTPException
 from typing import Literal, TypeVar
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import Request
 from uuid import UUID
 
 import httpx
@@ -21,6 +21,7 @@ from qunxue_api.adapters.model.types import (
     ModelProviderResult,
     ModelScenario,
 )
+from qunxue_api.adapters.provider_http import urlopen
 from qunxue_api.modules.billing import BillingFailure
 from qunxue_api.modules.research_framework import (
     AuditFindingDraft,
