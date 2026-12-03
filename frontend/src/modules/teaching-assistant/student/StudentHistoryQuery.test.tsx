@@ -261,3 +261,70 @@ it.each([[401, 1], [403, 0]] as const)('preserves the current source %s and its 
   expect(reads[0]).toMatchObject({ method: 'GET', credentials: 'include' })
   expect(reads[0].signal.aborted).toBe(false)
 })
+
+const acceptedWork = activity('shared-draft', {
+  kind: 'assignment_review',
+  state: 'draft',
+  shared_with_teacher: true,
+  input: { title: '提交状态对照', requirements: '比较两个观点', submission_text: '合成作业正文' },
+})
+
+function historyBadge(name: string) {
+  return historyArea().getByRole('button', { name: new RegExp(name) }).querySelector('.classroom-state')
+}
+
+it('labels a newly acknowledged assignment as submitted without changing its API state', async () => {
+  const http = vi.fn(async (request: Request) =>
+    request.method === 'POST' ? json(acceptedWork, 201) : json({ items: [] }))
+  vi.stubGlobal('fetch', http)
+  renderPanel()
+  await waitFor(() => expect(http).toHaveBeenCalledTimes(1))
+  fireEvent.click(screen.getByRole('button', { name: '提交作业' }))
+  const submit = screen.getByRole('button', { name: '提交给课程教师' })
+  fireEvent.change(screen.getByLabelText('作业标题'), { target: { value: acceptedWork.input.title } })
+  fireEvent.change(screen.getByLabelText('作业要求'), { target: { value: '比较两个观点' } })
+  fireEvent.change(screen.getByLabelText('作业内容'), { target: { value: '合成作业正文' } })
+  expect(submit).toBeDisabled()
+  fireEvent.click(screen.getByLabelText(/同意将本次作业/))
+  expect(submit).toBeEnabled()
+  fireEvent.click(submit)
+  expect(await screen.findByText('本次作业及所选材料已提交给课程教师。')).toBeVisible()
+  expect(screen.getByText('已提交作业')).toHaveTextContent('1份')
+  const writes = http.mock.calls.map(([request]) => request).filter((request) => request.method !== 'GET')
+  expect(writes).toHaveLength(1)
+  expect(writes[0].method).toBe('POST')
+  expect(new URL(writes[0].url).pathname).toBe('/api/shared-knowledge-bases/course-a/teaching-activities')
+  expect(writes[0].headers.get('Idempotency-Key')).toBeTruthy()
+  expect(await writes[0].json()).toMatchObject({ kind: 'assignment_review', shared_with_teacher: true })
+  const badge = historyBadge(acceptedWork.input.title)
+  expect(badge).toHaveAttribute('data-state', 'draft')
+  expect(badge).toHaveTextContent(/^已提交$/)
+})
+
+it('derives submitted only from a shared assignment draft after the generated history GET', async () => {
+  const controls = [
+    ['私有学习草稿', 'learning_check', 'draft', false, '已保存'],
+    ['分享的学习记录', 'learning_check', 'draft', true, '已保存'],
+    ['私有作业草稿', 'assignment_review', 'draft', false, '已保存'],
+    ['等待批改的作业', 'assignment_review', 'ready', true, '可继续'],
+    ['已完成复核的作业', 'assignment_review', 'reviewed', true, '已复核'],
+    ['反馈已发布的作业', 'assignment_review', 'published', true, '已发布'],
+    ['生成失败的作业', 'assignment_review', 'failed', true, '生成失败'],
+  ] as const
+  const rows = controls.map(([title, kind, state, shared_with_teacher], i) =>
+    activity('control-' + i, { kind, state, shared_with_teacher, input: { title } }))
+  const http = vi.fn(async () => json({ items: [acceptedWork, ...rows] }))
+  vi.stubGlobal('fetch', http)
+  const { client } = renderPanel()
+  expect(await historyArea().findByRole('button', { name: /提交状态对照/ })).toBeVisible()
+  for (const [title, , state, , label] of controls) {
+    expect(historyBadge(title)).toHaveAttribute('data-state', state)
+    expect(historyBadge(title)).toHaveTextContent(new RegExp('^' + label + '$'))
+  }
+  expect(client.getQueryData(historyKey)).toContainEqual({
+    id: acceptedWork.id, kind: 'assignment_review', state: 'draft', title: acceptedWork.input.title,
+    objectives: '', sharedWithTeacher: true, sourceActivityId: null,
+  })
+  expect(historyBadge(acceptedWork.input.title)).toHaveAttribute('data-state', 'draft')
+  expect(historyBadge(acceptedWork.input.title)).toHaveTextContent(/^已提交$/)
+})

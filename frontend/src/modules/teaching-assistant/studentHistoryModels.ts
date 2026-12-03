@@ -1,7 +1,7 @@
 import type { TeachingActivity } from './teachingApi'
 
 // Keep the public projection independent while checking every service state at compile time.
-export const studentHistoryStateLabels = {
+const studentHistoryStateLabels = {
   draft: '已保存',
   running: '生成中',
   ready: '可继续',
@@ -19,6 +19,17 @@ export type StudentHistoryRecord = {
   objectives: string
   sharedWithTeacher: boolean
   sourceActivityId: string | null
+}
+
+export function isSubmittedAssignment(record: StudentHistoryRecord): boolean {
+  return record.kind === 'assignment_review' && record.sharedWithTeacher
+}
+
+export function studentHistoryStateLabel(record: StudentHistoryRecord): string {
+  // Draft is the review's workflow state; sharing separately confirms submission.
+  return record.state === 'draft' && isSubmittedAssignment(record)
+    ? '已提交'
+    : studentHistoryStateLabels[record.state]
 }
 
 export function toStudentHistoryRecord(activity: TeachingActivity): StudentHistoryRecord | null {
