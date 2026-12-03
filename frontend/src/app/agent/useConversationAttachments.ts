@@ -35,9 +35,17 @@ export function useConversationAttachments({
   const uploadTaskId = useRef<string | null>(null)
   const [attachedMaterials, setAttachedMaterials] = useState<ResearchMaterial[]>([])
   const [materialUploading, setMaterialUploading] = useState(false)
+  const uploadRequest = useRef<{ generation: number } | null>(null)
   const materialFileInputRef = useRef<HTMLInputElement>(null)
 
   const clearAttachedMaterials = useCallback(() => setAttachedMaterials([]), [])
+
+  const releaseMaterialUpload = useCallback(() => {
+    // Only release the composer; a dispatched upload still belongs to its original task.
+    uploadRequest.current = null
+    setMaterialUploading(false)
+    if (materialFileInputRef.current) materialFileInputRef.current.value = ''
+  }, [])
 
   const abortMaterialPickerRequest = useCallback(() => {
     const request = pickerRequest.current
@@ -58,7 +66,11 @@ export function useConversationAttachments({
     if (request && request.generation !== conversationLoadGeneration.current) {
       closeMaterialAttachmentPicker()
     }
-  }, [closeMaterialAttachmentPicker, conversationId, conversationLoadGeneration, taskId])
+    const upload = uploadRequest.current
+    if (upload && upload.generation !== conversationLoadGeneration.current) {
+      releaseMaterialUpload()
+    }
+  }, [closeMaterialAttachmentPicker, conversationId, conversationLoadGeneration, releaseMaterialUpload, taskId])
 
   function removeAttachedMaterial(materialId: string) {
     setAttachedMaterials((current) => current.filter((item) => item.materialId !== materialId))
@@ -68,6 +80,7 @@ export function useConversationAttachments({
     clearAttachedMaterials()
     setAvailableMaterials([])
     closeMaterialAttachmentPicker()
+    releaseMaterialUpload()
     uploadTaskId.current = null
     materialContextKey.current = null
   }
@@ -113,8 +126,8 @@ export function useConversationAttachments({
   }
 
   async function uploadComposerMaterials(files: File[]) {
-    if (!files.length || materialUploading) return
     const generation = conversationLoadGeneration.current
+    if (!files.length || uploadRequest.current?.generation === generation) return
     const unsupported = files.find((file) => !isSupportedResearchMaterialFile(file))
     if (unsupported) {
       setError(errorCopy.unsupportedFormat(unsupported.name))
@@ -125,6 +138,10 @@ export function useConversationAttachments({
       setError(errorCopy.limit)
       return
     }
+    const request = { generation }
+    uploadRequest.current = request
+    const ownsUpload = () => uploadRequest.current === request
+      && request.generation === conversationLoadGeneration.current
     setMaterialUploading(true)
     setError(null)
     try {
@@ -133,22 +150,21 @@ export function useConversationAttachments({
         const context = await prepareAgentMaterialContext(
           conversationId ?? pendingConversationId.current, materialContextKey.current ??= crypto.randomUUID(),
         )
-        if (generation !== conversationLoadGeneration.current) return
+        if (!ownsUpload()) return
         pendingConversationId.current = context.conversation_id
         uploadTaskId.current = context.task_id
         destinationTaskId = context.task_id
       }
       for (const file of files) {
         const material = await addResearchLibraryMaterial(destinationTaskId, file)
-        if (generation !== conversationLoadGeneration.current) return
+        if (!ownsUpload()) return
         setAttachedMaterials((current) => [...current.filter((item) => item.materialId !== material.materialId), material])
         setAvailableMaterials((current) => [material, ...current.filter((item) => item.materialId !== material.materialId)])
       }
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : errorCopy.uploadFailed)
+      if (ownsUpload()) setError(cause instanceof Error ? cause.message : errorCopy.uploadFailed)
     } finally {
-      setMaterialUploading(false)
-      if (materialFileInputRef.current) materialFileInputRef.current.value = ''
+      if (uploadRequest.current === request) releaseMaterialUpload()
     }
   }
   const pendingAttachedMaterials = attachedMaterials
