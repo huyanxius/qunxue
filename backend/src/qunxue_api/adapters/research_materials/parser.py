@@ -23,6 +23,10 @@ from zipfile import BadZipFile, ZipFile, ZipInfo
 from markdown_it import MarkdownIt
 from pypdf import PageObject, PdfReader
 
+from qunxue_api.adapters.research_materials.upload_screen import (
+    reject_xml_declarations,
+    screen_course_upload,
+)
 from qunxue_api.modules.research_materials import (
     MaterialBlock,
     MaterialFormat,
@@ -101,6 +105,7 @@ def parse_material(
     material_format = _format_for(filename=filename, media_type=media_type)
     if not content:
         raise MaterialParseError("empty_material", "材料为空，无法解析。")
+    screen_course_upload(filename, content, inspect_xml=False)
     blocks = _MaterialBlocks(material_id or UUID(int=0), parse_id or uuid4())
     if material_format is MaterialFormat.TXT:
         full_text, structure = _parse_text(content, blocks)
@@ -255,7 +260,10 @@ def _check_zip_expansion(members: list[ZipInfo], message: str) -> None:
 
 def _read_zip_member(archive: ZipFile, info: ZipInfo) -> bytes:
     with archive.open(info) as member:
-        return member.read(info.file_size + 1)
+        data = member.read(info.file_size + 1)
+    if info.filename.lower().endswith((".xml", ".rels")):
+        reject_xml_declarations(data)
+    return data
 
 
 def _parse_docx(content: bytes, blocks: _MaterialBlocks) -> tuple[str, dict[str, Any]]:
