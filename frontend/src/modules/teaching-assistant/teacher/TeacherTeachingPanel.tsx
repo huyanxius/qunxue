@@ -2,7 +2,7 @@ import { BrandLoading } from '../../../ui/BrandLoading'
 import lessonArtwork from '../../../assets/classroom/humanist-seminar.webp'
 import assignmentArtwork from '../../../assets/classroom/civic-observation.webp'
 import { ArrowUpRightIcon, BookOpenIcon, FilesIcon, SlidersHorizontalIcon, ClipboardTextIcon, ChartBarIcon, ClockIcon, CheckCircleIcon } from '@phosphor-icons/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { usePrivateQueryKey } from '../../../query/privateQueryKey'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -28,7 +28,11 @@ const message = (error: unknown) => error instanceof Error ? error.message : '�
 
 type PanelProps = { course: SharedCourse; onDirtyChange?: (dirty: boolean) => void }
 type ActivityCursor = Pick<TeachingActivity, 'id' | 'state' | 'version'>
+type RecordEntry = 'history' | 'revision' | 'evidence'
 type RecordOpening = { id: string; controller: AbortController }
+type SourceRead = { controller: AbortController }
+type SourceIntent = { entry: RecordEntry } | { segmentId: string; showSourceTab: boolean }
+type ActivitySource = { id: string; content: TeachingSource; segmentId: string | null }
 type PollLease = { id: string; signal: AbortSignal; cancel: () => void }
 type MaterialRead = { state: 'idle' | 'loading' | 'ready' } | { state: 'error'; message: string }
 
@@ -53,12 +57,14 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
   const [materialRead, setMaterialRead] = useState<MaterialRead>({ state: 'idle' })
   const [materialRetry, retryMaterials] = useState(0)
   const materialsLoaded = useRef(false)
-  const [source, setSource] = useState<TeachingSource | null>(null)
-  const [selectedSource, setSelectedSource] = useState<string | null>(null)
+  const [source, setSource] = useState<ActivitySource | null>(null)
+  const currentSource = source?.id === active?.id ? source : null
   const [scores, setScores] = useState<TeachingScore[]>([])
   const [feedback, setFeedback] = useState('')
   const [loading, setLoading] = useState(true)
-  const [busy, setBusy] = useState(false)
+  const [actionBusy, setActionBusy] = useState(false)
+  const [citationBusy, setCitationBusy] = useState(false)
+  const busy = actionBusy || citationBusy
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
   const [settingsError, setSettingsError] = useState('')
@@ -75,15 +81,28 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
   const overviewReadVersion = useRef(0)
   const invalidateOverviewRead = useCallback(() => { ++overviewReadVersion.current }, [])
   // Request ownership here is synchronous: React may batch a new selection and an old poll result.
-  const record = useRef<{ active: ActivityCursor | null; opening: RecordOpening | null; poll: PollLease | null }>({
-    active: null, opening: null, poll: null,
+  const record = useRef<{ active: ActivityCursor | null; opening: RecordOpening | null; poll: PollLease | null; sourceRead: SourceRead | null }>({
+    active: null, opening: null, poll: null, sourceRead: null,
   })
+  const cancelSourceRead = useCallback(() => {
+    const work = record.current
+    const previous = work.sourceRead
+    work.sourceRead = null
+    previous?.controller.abort()
+  }, [])
+  // Stop scoped reads on the commit that removes the course/account, before passive cleanup.
+  useLayoutEffect(() => cancelSourceRead, [cancelSourceRead])
   const setActive = useCallback((next: TeachingActivity | null) => {
     const work = record.current
+    if (next?.id !== work.active?.id) {
+      cancelSourceRead()
+      setCitationBusy(false)
+      setSource(null)
+    }
     if (!next && work.opening) {
       work.opening.controller.abort()
       work.opening = null
-      setBusy(false)
+      setActionBusy(false)
     }
     if (work.poll && (next?.id !== work.poll.id || next.state !== 'running')) work.poll.cancel()
     if (next && work.active?.id === next.id) {
@@ -93,7 +112,7 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
       work.active = next ? { id: next.id, state: next.state, version: next.version } : null
     }
     showActive(next)
-  }, [])
+  }, [cancelSourceRead])
   const canManage = course.access === 'owner'
   const reload = useCallback(async (showAsOverviewError = false, signal?: AbortSignal) => {
     const version = ++overviewReadVersion.current
@@ -211,7 +230,7 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
   function newForm(nextKind: 'lesson_plan' | 'assignment_review', activity?: TeachingActivity, improvement = '', improvementIds: string[] = []) {
     if (!leave()) return
     setWorkspaceView(nextKind === 'lesson_plan' ? 'lessons' : 'assignments'); setShowSettings(false);
-    setKind(nextKind); setForm(true); setActive(null); setDirty(false); setSource(null); setError(''); setNotice('')
+    setKind(nextKind); setForm(true); setActive(null); setDirty(false); setError(''); setNotice('')
     setSourceId(activity?.id ?? null)
     requestKey.current = crypto.randomUUID()
     setInput(activity ? { ...activity.input } : { title: '', objectives: settings?.objectives ?? '', duration_minutes: 45,
@@ -222,13 +241,49 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
     setInput((old) => ({ ...old, [name]: value })); setDirty(true)
   }
   async function action(operation: () => Promise<void>) {
-    setBusy(true); setError(''); setNotice('')
-    try { await operation() } catch (reason) { setError(message(reason)) } finally { setBusy(false) }
+    setActionBusy(true); setError(''); setNotice('')
+    try { await operation() } catch (reason) { setError(message(reason)) } finally { setActionBusy(false) }
   }
-  async function openRecord(id: string, entry: 'history' | 'revision' | 'evidence') {
+  async function readActivitySource(id: string, intent: SourceIntent) {
+    const work = record.current
+    const activity = work.active
+    // A visible older record may remain in place while a different one opens.
+    if (!activity || activity.id !== id || (work.opening && work.opening.id !== id)) return
+    cancelSourceRead()
+    const read: SourceRead = { controller: new AbortController() }
+    const { signal } = read.controller
+    const current = generation.current
+    work.sourceRead = read
+    const isCitation = 'segmentId' in intent
+    const stillSelected = () => generation.current === current && work.sourceRead === read
+      && work.active === activity && !signal.aborted
+    if (isCitation) { setCitationBusy(true); setError(''); setNotice('') }
+    try {
+      const content = await getTeachingSource(id, signal)
+      if (!stillSelected()) return
+      setSource((previous) => ({
+        id,
+        content,
+        segmentId: isCitation ? intent.segmentId
+          : intent.entry !== 'history' && previous?.id === id ? previous.segmentId : null,
+      }))
+      if (isCitation && intent.showSourceTab) setTab('source')
+      if (!isCitation && intent.entry === 'evidence') setForm(false)
+    } catch (reason) {
+      if (stillSelected()) setError(message(reason))
+    } finally {
+      if (stillSelected()) {
+        work.sourceRead = null
+        if (isCitation) setCitationBusy(false)
+      }
+    }
+  }
+  async function openRecord(id: string, entry: RecordEntry) {
     if (entry === 'history' && !leave()) return
     const work = record.current
     if (work.opening?.id === id) return
+    cancelSourceRead()
+    setCitationBusy(false)
     work.opening?.controller.abort()
     const opening: RecordOpening = { id, controller: new AbortController() }
     const { signal } = opening.controller
@@ -236,7 +291,7 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
     work.opening = opening
     if (work.poll?.id !== id) work.poll?.cancel()
     const stillOpening = () => generation.current === current && work.opening === opening && !signal.aborted
-    setBusy(true); setError(''); setNotice('')
+    setActionBusy(true); setError(''); setNotice('')
     try {
       const next = await getTeachingActivity(id, signal)
       if (!stillOpening()) return
@@ -246,17 +301,13 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
       if (entry === 'history') {
         setShowSettings(false); setForm(false); setDirty(false); setInput(next.input)
       }
-      const nextSource = await getTeachingSource(next.id, signal)
-      if (!stillOpening()) return
-      setSource(nextSource)
-      if (entry === 'history') setSelectedSource(null)
-      if (entry === 'evidence') setForm(false)
+      await readActivitySource(next.id, { entry })
     } catch (reason) {
       if (stillOpening()) setError(message(reason))
     } finally {
       if (stillOpening()) {
         work.opening = null
-        setBusy(false)
+        setActionBusy(false)
         // A failed switch leaves the previous record visible, so resume its status checks.
         if (work.active?.state === 'running' && (work.poll?.id !== work.active.id || work.poll.signal.aborted)) {
           resumePolling((revision) => revision + 1)
@@ -392,20 +443,20 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
         onSave={async (markdown) => { const next = await updateTeachingActivity(active.id, { version: active.version, document_markdown: markdown }); setActive(next); setDirty(false); await reload() }}
         onRevise={async (markdown, instruction, selected) => { const next = await updateTeachingActivity(active.id, { version: active.version, document_markdown: markdown, revision_instruction: instruction, selected_text: selected }); setActive(await runTeachingActivity(next.id, { version: next.version })); setDirty(false) }} />}
       {active.kind === 'lesson_plan' && !!active.result?.citations?.length && <section aria-label="教案资料依据">
-        <h4>资料依据</h4>{active.result.citations.map((cite, i) => <button key={i} className="courses-page__text-button" onClick={() => void action(async () => { setSource(await getTeachingSource(active.id)); setSelectedSource(cite.segment_id) })}>{cite.title} · {cite.quote}</button>)}
-        {selectedSource && <TeacherSources source={source} selected={selectedSource} />}
+        <h4>资料依据</h4>{active.result.citations.map((cite, i) => <button key={i} className="courses-page__text-button" onClick={() => void readActivitySource(active.id, { segmentId: cite.segment_id, showSourceTab: false })}>{cite.title} · {cite.quote}</button>)}
+        {currentSource?.segmentId && <TeacherSources source={currentSource.content} selected={currentSource.segmentId} />}
       </section>}
       {review && active.result && <>
         <div className="teaching-mobile-tabs" role="tablist" aria-label="作业阅读切换"><button role="tab" aria-selected={tab === 'source'} onClick={() => setTab('source')}>作业原文</button><button role="tab" aria-selected={tab === 'feedback'} onClick={() => setTab('feedback')}>反馈复核</button></div>
         <div className="teaching-review" data-tab={tab}>
-          <div className="teaching-review__source"><TeacherSources source={source} selected={selectedSource} /></div>
+          <div className="teaching-review__source"><TeacherSources source={currentSource?.content ?? null} selected={currentSource?.segmentId ?? null} /></div>
           <div className="teaching-review__feedback">
             {(active.result.suggested_scores ?? []).map((suggestion, index) => {
               const dimension = active.input.rubric?.find((d) => d.id === suggestion.dimension_id)
               return <article key={suggestion.dimension_id}>
                 <h4>{dimension?.title} · 建议分 {suggestion.score ?? '需要教师判断'} / {dimension?.max_score}</h4>
                 <p>{suggestion.rationale}</p>
-                {suggestion.citations?.map((cite, i) => <button key={i} type="button" className="courses-page__text-button" onClick={() => void action(async () => { setSource(await getTeachingSource(active.id)); setSelectedSource(cite.segment_id); setTab('source') })}>“{cite.quote}” · 查看原文</button>)}
+                {suggestion.citations?.map((cite, i) => <button key={i} type="button" className="courses-page__text-button" onClick={() => void readActivitySource(active.id, { segmentId: cite.segment_id, showSourceTab: true })}>“{cite.quote}” · 查看原文</button>)}
                 <label>教师确认分<input aria-label={`${dimension?.title}教师确认分`} type="number" min={0} max={dimension?.max_score} disabled={active.state === 'published'} value={scores[index]?.score ?? ''} onChange={(e) => { setScores((old) => old.map((s, j) => j === index ? { ...s, score: e.target.value === '' ? null : Number(e.target.value) } : s)); setDirty(true) }} /></label>
                 <label>教师评价<textarea disabled={active.state === 'published'} value={scores[index]?.rationale ?? ''} onChange={(e) => { setScores((old) => old.map((s, j) => j === index ? { ...s, rationale: e.target.value } : s)); setDirty(true) }} /></label>
               </article>
