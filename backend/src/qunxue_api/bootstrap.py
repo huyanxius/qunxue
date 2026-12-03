@@ -135,6 +135,7 @@ from qunxue_api.api.contracts.common import ErrorCode, ErrorDetail, ErrorRespons
 from qunxue_api.api.contracts.material_pagination import MATERIAL_CURSOR_HEADER
 from qunxue_api.api.contracts.teaching import TeachingResult
 from qunxue_api.api.request_id import REQUEST_ID_HEADER, RequestIdMiddleware, request_id_for
+from qunxue_api.api.resource_limits import ResourceLimitsMiddleware
 from qunxue_api.api.routes.agent import CONVERSATION_CORRELATED_OPERATIONS
 from qunxue_api.api.routes.agent import router as agent_router
 from qunxue_api.api.routes.frameworks import router as frameworks_router
@@ -381,6 +382,13 @@ def create_app(
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Accept", "Content-Type", "Idempotency-Key"],
         expose_headers=[REQUEST_ID_HEADER, "Retry-After", MATERIAL_CURSOR_HEADER],
+    )
+    app.add_middleware(ResourceLimitsMiddleware,
+        json_bytes=resolved_settings.security_json_body_bytes,
+        upload_bytes=resolved_settings.security_upload_body_bytes,
+        body_seconds=resolved_settings.security_body_timeout_seconds,
+        max_active=resolved_settings.security_active_requests,
+        max_uploads=resolved_settings.security_active_uploads,
     )
     app.add_middleware(RequestIdMiddleware)
     app.state.settings = resolved_settings

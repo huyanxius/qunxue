@@ -176,6 +176,11 @@ class Settings(BaseSettings):
         )
 
     session_cookie_name: str = "qunxue_session"
+    security_json_body_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
+    security_upload_body_bytes: int = Field(default=101 * 1024 * 1024, ge=1024)
+    security_body_timeout_seconds: float = Field(default=120, gt=0, le=600)
+    security_active_requests: int = Field(default=32, ge=1, le=1024)
+    security_active_uploads: int = Field(default=4, ge=1, le=64)
     session_ttl_seconds: int = 60 * 60 * 24 * 7
     session_cookie_secure: bool = False
     session_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
