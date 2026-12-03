@@ -105,7 +105,7 @@ it('opens a validated recommendation through the activity source endpoint', asyn
   fireEvent.click(await screen.findByRole('button', { name: /理解社会互动/ }))
   fireEvent.click(await screen.findByRole('button', { name: '查看原文：互动教材' }))
   expect(await screen.findByRole('region', { name: '文档阅读器' })).toHaveTextContent('双方调整行动')
-  expect(api.getTeachingSource).toHaveBeenCalledWith('a1')
+  expect(api.getTeachingSource).toHaveBeenCalledWith('a1', expect.any(AbortSignal))
 })
 it('reuses the create request key after a lost response instead of duplicating the submission', async () => {
   vi.mocked(api.createTeachingActivity).mockRejectedValueOnce(new Error('网络断开')).mockResolvedValueOnce(activity())

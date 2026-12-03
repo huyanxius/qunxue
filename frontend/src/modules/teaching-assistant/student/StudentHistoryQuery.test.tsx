@@ -164,3 +164,100 @@ it('does not start an abandoned course GET after a delayed detail refresh', asyn
   expect(http.mock.calls.filter(([request]) => request.url.endsWith('/course-a/teaching-activities'))).toHaveLength(1)
   expect(historyArea().queryByText('上一门课的记录')).not.toBeInTheDocument()
 })
+
+const sourcePath = (id: string) => '/api/teaching-activities/' + id + '/source'
+const sourceBody = (text: string) => ({
+  items: [{ title: '提交正文', material_id: null, document_id: null, segments: [{ segment_id: 'submission-text', text }] }],
+})
+
+function studentSourceFixture() {
+  const a = activity('record-a', { kind: 'assignment_review', state: 'published', input: { title: '旧作业' } })
+  const b = activity('record-b', { kind: 'assignment_review', state: 'published', input: { title: '同一门课的另一份作业' } })
+  const c = activity('record-c', { course_id: 'course-b', kind: 'assignment_review', state: 'published', input: { title: '第二门课的作业' } })
+  const rows = [a, b, c]
+  return { a, b, c, replyTo(request: Request) {
+    const path = new URL(request.url).pathname
+    if (path === '/api/shared-knowledge-bases/course-a/teaching-activities') return json({ items: [a, b] })
+    if (path === '/api/shared-knowledge-bases/course-b/teaching-activities') return json({ items: [c] })
+    const detail = rows.find((row) => path === '/api/teaching-activities/' + row.id)
+    if (detail) return json(detail)
+    if (path === sourcePath(b.id) || path === sourcePath(c.id)) return json(sourceBody('当前作业原文'))
+    throw Error('unexpected student request: ' + path)
+  } }
+}
+
+async function openStudentRecord(name: string) {
+  fireEvent.click(await historyArea().findByRole('button', { name: new RegExp(name) }))
+  expect(await screen.findByRole('heading', { name })).toBeVisible()
+}
+
+it.each([
+  ['record', 200],
+  ['record', 401],
+  ['course', 401],
+  ['session', 401],
+  ['new form', 401],
+] as const)('cancels the old source GET on %s and ignores a delayed %s', async (move, status) => {
+  const fixture = studentSourceFixture()
+  const delayed = deferredResponse()
+  const http = vi.fn(async (request: Request) => new URL(request.url).pathname === sourcePath(fixture.a.id)
+    ? delayed.promise : fixture.replyTo(request))
+  vi.stubGlobal('fetch', http)
+  const { switchScope } = renderPanel()
+  await openStudentRecord(fixture.a.input.title)
+  fireEvent.click(screen.getByRole('button', { name: '阅读本次材料' }))
+  expect(await screen.findByText('正在读取原文…')).toBeVisible()
+  const findReads = () => http.mock.calls.map(([request]) => request)
+    .filter((request) => new URL(request.url).pathname.endsWith('/source'))
+  await waitFor(() => expect(findReads()).toHaveLength(1))
+  const old = findReads()[0]
+  expect(old).toMatchObject({ method: 'GET', credentials: 'include' })
+  expect(old.signal.aborted).toBe(false)
+  if (move === 'course') switchScope(session, { ...course, id: 'course-b' })
+  if (move === 'session') switchScope({ ...session, sessionId: 'new-session' })
+  if (move === 'new form') {
+    fireEvent.click(screen.getByRole('button', { name: '学习助手' }))
+    fireEvent.change(screen.getByLabelText('学习目标'), { target: { value: '保留新输入' } })
+  } else {
+    await openStudentRecord((move === 'course' ? fixture.c : fixture.b).input.title)
+    fireEvent.click(screen.getByRole('button', { name: '阅读本次材料' }))
+    const reader = await screen.findByRole('region', { name: '文档阅读器' })
+    expect(await within(reader).findByText('当前作业原文')).toBeVisible()
+  }
+  // A custom fetch can still resolve after cancellation. Its stale error must
+  // be ignored even by the shared transport before the component sees it.
+  await act(async () => delayed.resolve(status === 401
+    ? json({ error: { message: '旧请求的会话失效' } }, 401)
+    : json(sourceBody('过期作业原文'))))
+  expect(notifySessionRejected).not.toHaveBeenCalled()
+  expect(old.signal.aborted).toBe(true)
+  expect(screen.queryByText('过期作业原文')).not.toBeInTheDocument()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  if (move === 'new form') {
+    expect(screen.getByLabelText('学习目标')).toHaveValue('保留新输入')
+    expect(findReads()).toHaveLength(1)
+  } else {
+    const current = findReads()[1]
+    expect(current.signal.aborted).toBe(false)
+    expect(new URL(current.url).pathname).toBe(sourcePath(move === 'course' ? fixture.c.id : fixture.b.id))
+    expect(findReads()).toHaveLength(2)
+    expect(within(screen.getByRole('region', { name: '文档阅读器' })).getByText('当前作业原文')).toBeVisible()
+  }
+})
+
+it.each([[401, 1], [403, 0]] as const)('preserves the current source %s and its existing session handling', async (status, rejected) => {
+  const fixture = studentSourceFixture()
+  const http = vi.fn(async (request: Request) => new URL(request.url).pathname === sourcePath(fixture.a.id)
+    ? json({ error: { message: '当前原文不可读' } }, status) : fixture.replyTo(request))
+  vi.stubGlobal('fetch', http)
+  renderPanel()
+  await openStudentRecord(fixture.a.input.title)
+  fireEvent.click(screen.getByRole('button', { name: '阅读本次材料' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('当前原文不可读')
+  expect(notifySessionRejected).toHaveBeenCalledTimes(rejected)
+  const reads = http.mock.calls.map(([request]) => request)
+    .filter((request) => new URL(request.url).pathname === sourcePath(fixture.a.id))
+  expect(reads).toHaveLength(1)
+  expect(reads[0]).toMatchObject({ method: 'GET', credentials: 'include' })
+  expect(reads[0].signal.aborted).toBe(false)
+})
