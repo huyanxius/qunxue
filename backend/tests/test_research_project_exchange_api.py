@@ -192,8 +192,12 @@ def test_slow_qdpx_preview_does_not_block_health(
                 finished.set()
 
         monkeypatch.setattr(research_project_exchange, "import_qdpx", parse)
+
+        async def serve(scope, receive, send):
+            await client.app({**scope, "state": dict(client.app_state)}, receive, send)
+
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=client.app),
+            transport=httpx.ASGITransport(app=serve),
             base_url=str(client.base_url),
             cookies=dict(client.cookies),
         ) as asgi:
@@ -213,7 +217,9 @@ def test_slow_qdpx_preview_does_not_block_health(
                 assert result.status_code == 200
                 assert result.json()["project"]["source_count"] == 1
 
-    asyncio.run(exercise())
+    # Use the already-started app's loop and lifespan state.
+    assert client.portal is not None
+    client.portal.call(exercise)
 
 
 def test_invalid_qdpx_preview_reports_validation_without_restoring(client: TestClient) -> None:
