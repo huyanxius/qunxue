@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { findStyleViolations } from './check-style-tokens.mjs'
 
 const checker = new URL('./check-style-tokens.mjs', import.meta.url)
 
@@ -86,3 +87,92 @@ test('R03 accepts shared declarations, theme overrides and valid fallbacks', () 
   assert.equal(result.status, 0, result.stderr)
 })
 
+const hint = ".hint input[data-slot='input']::placeholder"
+const dialog = '.file-dialog'
+const roleChecks = {
+  tokens: { 'text.supporting': '--support', 'text.primary': '--ink' },
+  files: {
+    'pilot.css': [
+      { selector: hint, property: 'color', role: 'text.supporting' },
+      { selector: dialog, property: 'color', role: 'text.primary' },
+    ],
+  },
+}
+const rootTokens = ':root { --support: #666; --ink: #111; }'
+const activeSlots = `${hint} { color: var(--support); } ${dialog} { color: var(--ink); }`
+
+function requiredRoleFailures(css, requiredRoles = roleChecks) {
+  const fixtureDir = mkdtempSync(join(tmpdir(), 'qunxue-required-style-roles-'))
+  try {
+    const file = join(fixtureDir, 'pilot.css')
+    writeFileSync(file, css)
+    return findStyleViolations([file], {
+      structuralFiles: [], definitionFiles: [], relativeTo: fixtureDir, requiredRoles,
+    }).filter((failure) => failure.requiredRole).map((failure) => failure.message)
+  } finally {
+    rmSync(fixtureDir, { recursive: true, force: true })
+  }
+}
+
+test('rejects a raw declaration or a fallback at a migrated role', () => {
+  for (const value of ['#666', 'var(--support, #666)']) {
+    const failures = requiredRoleFailures(`${rootTokens} ${activeSlots.replace('var(--support)', value)}`)
+    assert.equal(failures.length, 1)
+    assert.match(failures[0], /text\.supporting.+expected var\(--support\)/)
+  }
+})
+
+test('rejects an existing token for a different semantic role', () => {
+  const failures = requiredRoleFailures(`${rootTokens} ${activeSlots.replace('var(--support)', 'var(--ink)')}`)
+  assert.equal(failures.length, 1)
+  assert.match(failures[0], /text\.supporting.+expected var\(--support\)/)
+})
+
+test('rejects a matching selector in a grouped media override and a nested media declaration', () => {
+  const failures = requiredRoleFailures(`
+    ${rootTokens}
+    ${activeSlots}
+    @media (max-width: 40rem) { .other, .hint input[data-slot="input"]::placeholder { CoLoR: red; } }
+    .file-dialog { @media (prefers-color-scheme: dark) { color: var(--support); } }
+  `)
+  assert.equal(failures.length, 2)
+  assert.ok(failures.some((value) => /text\.supporting/.test(value)))
+  assert.ok(failures.some((value) => /text\.primary/.test(value)))
+})
+
+test('rejects removal, rename or media-only replacement of the default declaration', () => {
+  for (const missing of [
+    `${hint} { border-color: var(--support); }`,
+    '.renamed { color: var(--support); }',
+    `@media (max-width: 40rem) { ${hint} { color: var(--support); } }`,
+  ]) {
+    const failures = requiredRoleFailures(`${rootTokens} ${missing} ${dialog} { color: var(--ink); }`)
+    assert.equal(failures.length, 1)
+    assert.match(failures[0], /text\.supporting.+missing unconditional declaration/)
+  }
+})
+
+test('accepts legal local CSS and a compliant override without policing other roles', () => {
+  assert.deepEqual(requiredRoleFailures(`
+    ${rootTokens}
+    @layer components { ${activeSlots} }
+    @media (max-width: 40rem) {
+      .swatch { color: #bb8877; width: 13px; }
+      ${hint} { color: var(--support); }
+      ${dialog}:focus-visible { outline: 2px solid #333; color: pink; }
+    }
+    ${dialog} { border-radius: 6px; max-height: 92svh; }
+  `), [])
+})
+
+test('keeps the role and target when the canonical token is deliberately renamed', () => {
+  const renamed = {
+    ...roleChecks,
+    tokens: { ...roleChecks.tokens, 'text.supporting': '--supporting-copy-color' },
+  }
+  const renamedCss = `${rootTokens} ${activeSlots}`.replaceAll('--support', '--supporting-copy-color')
+  assert.deepEqual(requiredRoleFailures(renamedCss, renamed), [])
+  const failures = requiredRoleFailures(`${rootTokens} ${activeSlots}`, renamed)
+  assert.equal(failures.length, 1)
+  assert.match(failures[0], /text\.supporting.+expected var\(--supporting-copy-color\)/)
+})
