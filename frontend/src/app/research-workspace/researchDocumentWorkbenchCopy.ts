@@ -17,6 +17,11 @@ const zh = {
     bibliographyFailed: '未能加载引用排版组件。请保存修改，刷新页面后重试。',
     confirm: '确认版本',
     confirmed: '已确认',
+    confirmationFailure: {
+      evidence: '未能确认此版本。请检查关键判断的引用，补充可用来源或标明证据缺口；有不可用材料时，请更换来源或移除该引用。',
+      unavailable: '无法确认此版本。请检查登录状态或访问权限后再试。',
+      failed: '未能确认此版本。请查看当前文稿和完成检查后再试。',
+    },
     researchMethods: '制定研究方法',
     collapse: '收起',
   },
@@ -55,6 +60,11 @@ const copyByLocale = {
       bibliographyFailed: 'Could not load the citation formatter. Save your changes, refresh, and try again.',
       confirm: 'Confirm version',
       confirmed: 'Confirmed',
+      confirmationFailure: {
+        evidence: 'Could not confirm this version. Review citations for key claims, add available sources or mark evidence gaps, and replace or remove any unavailable citations.',
+        unavailable: 'Could not confirm this version. Check that you’re signed in and have access, then try again.',
+        failed: 'Could not confirm this version. Review the current document and its completion checks before retrying.',
+      },
       researchMethods: 'Research methods',
       collapse: 'Collapse',
     },

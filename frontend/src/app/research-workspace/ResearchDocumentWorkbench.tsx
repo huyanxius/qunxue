@@ -24,7 +24,7 @@ import {
   readResearchTaskNavigationViaApi,
   updateResearchDocument,
 } from '../../api/researchWorkspace'
-import { mapM5ResearchDocument } from '../../api/m5ResearchDelivery'
+import { mapM5ResearchDocument, readM5CompletionGate } from '../../api/m5ResearchDelivery'
 import { ResearchAgentConversationPage } from '../agent/ResearchAgentConversationPage'
 import { ResearchMapCanvas } from './ResearchMapCanvas'
 import { collapseDocumentNodes, projectFormalResearchCanvas, projectResearchCanvas, type ResearchCanvasProjection, type ResearchCanvasStreamingTurn, type ResearchDiscussion } from '../../modules/research-workspace'
@@ -203,6 +203,11 @@ type RestoreNotice = {
   kind: 'conflict' | 'failed'
 }
 
+type ConfirmationNotice = Omit<RestoreNotice, 'kind'> & {
+  version: number
+  kind: 'evidence' | 'unavailable' | 'failed'
+}
+
 type ResearchEditor = ReturnType<typeof useEditor>
 type DocumentEditorSession = {
   editor: ResearchEditor
@@ -277,6 +282,7 @@ export function ResearchDocumentWorkbench({
   const [proposals, setProposals] = useState<ResearchDocumentProposalResponse[]>([])
   const [historyRefreshGeneration, setHistoryRefreshGeneration] = useState(0)
   const [restoreNotice, setRestoreNotice] = useState<RestoreNotice | null>(null)
+  const [confirmationNotice, setConfirmationNotice] = useState<ConfirmationNotice | null>(null)
   const { versions, rememberVersion, status: historyStatus } = useResearchDocumentVersionHistory(taskId, userId, document, historyRefreshGeneration)
   const [rebasedProposalIds, setRebasedProposalIds] = useState<Set<string>>(() => new Set())
   const [formattingDraft, setFormattingDraft] = useState<FormattingDraft>({
@@ -354,6 +360,9 @@ export function ResearchDocumentWorkbench({
   const activeEditorSession = useRef<DocumentEditorSession | null>(editorSession)
   const activeRouteDocumentRequest = useRef<typeof routeDocumentRequest | null>(routeDocumentRequest)
   const confirmationRouteEpoch = useRef({ route: routeDocumentRequest, number: 0 })
+  const confirmationDocument = useRef(document)
+  const confirmationAttempt = useRef<symbol | null>(null)
+  const confirmationRead = useRef<{ controller: AbortController; isCurrent: () => boolean } | null>(null)
   const activeEditorSection = useRef(activeSectionKey)
   useLayoutEffect(() => { activeEditorSection.current = activeSectionKey }, [activeSectionKey])
   useLayoutEffect(() => {
@@ -369,6 +378,18 @@ export function ResearchDocumentWorkbench({
       activeRouteDocumentRequest.current = null
     }
   }, [editorDocumentId, editorSession, routeDocumentRequest])
+  useLayoutEffect(() => {
+    confirmationDocument.current = document
+    const pending = confirmationRead.current
+    if (pending && !pending.isCurrent()) {
+      pending.controller.abort()
+      confirmationRead.current = null
+    }
+  }, [document, editorSession, m5Scope, routeDocumentRequest])
+  useLayoutEffect(() => () => {
+    confirmationRead.current?.controller.abort()
+    confirmationRead.current = null
+  }, [])
   const selectedTheoryIds = Object.entries(pendingTheoryDecisions).filter(([, value]) => value.action === 'adopt' || value.action === 'combine').map(([candidateId]) => candidateId)
   const multiTheoryRelationReady = selectedTheoryIds.length < 2 || Object.values(relationDraft).every((value) => value.trim())
   const [editedConversation, setEditedConversation] = useState<AgentConversation | null>(null)
@@ -852,12 +873,50 @@ export function ResearchDocumentWorkbench({
     if (!document || loadState !== 'ready' || dormantRecovery || mustResolveDraft || autosavePaused) return
     const routeEpoch = confirmationRouteEpoch.current.number
     const deliveryOrigin = m5Scope
+    const attempt = Symbol()
+    confirmationAttempt.current = attempt
+    confirmationRead.current?.controller.abort()
+    confirmationRead.current = null
+    setConfirmationNotice(null)
+    const isCurrent = () => confirmationRouteEpoch.current.number === routeEpoch && activeEditorSession.current === editorSession
+      && ownsDocumentRoute(routeDocumentRequest, activeRouteDocumentRequest.current, document.document_id)
     await confirmSavedResearchDocument({
       origin: document,
       saveCurrentSection: saveSection,
-      isCurrent: () => confirmationRouteEpoch.current.number === routeEpoch && activeEditorSession.current === editorSession
-        && ownsDocumentRoute(routeDocumentRequest, activeRouteDocumentRequest.current, document.document_id),
+      isCurrent,
       idempotencyKey: key,
+      async onRejected(saved, failure) {
+        const isCurrentRevision = () => {
+          const visible = confirmationDocument.current
+          return isCurrent() && confirmationAttempt.current === attempt && visible?.status === 'draft'
+            && visible.document_id === saved.document_id && visible.task_id === saved.task_id
+            && (visible.version === saved.version || (visible.version < saved.version
+              && editorSession.saveBase?.version === saved.version))
+        }
+        if (!isCurrentRevision()) return
+        const notice = {
+          route: routeDocumentRequest, routeEpoch, lineage: editorSession.draftLineage,
+          documentId: saved.document_id, version: saved.version,
+        }
+        setConfirmationNotice({ ...notice, kind: failure === 'unavailable' ? 'unavailable' : 'failed' })
+        const canRead = () => isCurrentRevision() && Boolean(principal && deliveryOrigin
+          && activeM5Scope.current === deliveryOrigin && deliveryOrigin.documentId === saved.document_id
+          && deliveryOrigin.taskId === saved.task_id && confirmationDocument.current?.theory_plan_id === deliveryOrigin.theoryPlanId)
+        if (failure !== 'check-completion' || !canRead()) return
+        const read = { controller: new AbortController(), isCurrent: canRead }
+        confirmationRead.current = read
+        try {
+          const gate = await readM5CompletionGate({ documentId: saved.document_id, status: 'draft', version: saved.version }, read.controller.signal)
+          if (!read.controller.signal.aborted && canRead() && gate.ready === false
+            && gate.checks.some(check => check.code === 'critical_provenance' && check.passed === false)) {
+            setConfirmationNotice({ ...notice, kind: 'evidence' })
+          }
+        } catch {
+          // Keep the neutral failure; a missing diagnostic is not a source finding.
+        } finally {
+          if (confirmationRead.current === read) confirmationRead.current = null
+        }
+      },
       async onConfirmed(confirmed, expectedVersion) {
         if (deliveryOrigin && (confirmed.status !== 'confirmed' || confirmed.version !== expectedVersion + 1
           || !confirmed.revision_id || confirmed.document_id !== deliveryOrigin.documentId
@@ -1027,6 +1086,12 @@ export function ResearchDocumentWorkbench({
     && ownsDocumentRoute(restoreNotice.route, routeDocumentRequest, restoreNotice.documentId)
     ? restoreNotice.kind === 'conflict' ? historyCopy.restoreConflict : historyCopy.restoreFailed
     : null
+  const confirmationFailure = loadState === 'ready' && document?.status === 'draft'
+    && confirmationNotice?.lineage === editorSession.draftLineage
+    && confirmationNotice.routeEpoch === confirmationRouteEpoch.current.number
+    && document.document_id === confirmationNotice.documentId && document.version === confirmationNotice.version
+    && ownsDocumentRoute(confirmationNotice.route, routeDocumentRequest, confirmationNotice.documentId)
+    ? toolbarCopy.confirmationFailure[confirmationNotice.kind] : null
   const runtimeBoundary = loadState === 'error'
   const statusText = autosavePaused ? toolbarCopy.waitingOnDraft : saveState === 'saving' ? toolbarCopy.saving : saveState === 'unsaved' || dormantRecovery ? toolbarCopy.unsaved : null
   const cannotUseSavedActions = dormantRecovery || mustResolveDraft || autosavePaused
@@ -1048,28 +1113,31 @@ export function ResearchDocumentWorkbench({
 
   const documentNodeContent = (
     <section className="qx-surface research-document-node" aria-label={toolbarCopy.documentRegion}>
-      <div className="research-document-node__topbar">
-        <span className="research-document-node__chapter-status">
-          {activeSection?.status === 'confirmed' || activeSection?.status === 'reviewed' ? <><CheckCircleIcon /> {toolbarCopy.reviewed}</> : null}
-        </span>
-        <div className="research-document-node__actions">
-          {statusText ? <span className={`document-save-status document-save-status--${saveState}`} role="status">{statusText}</span> : null}
-          <details className="document-export-menu">
-            <summary className="qx-tool-control" aria-label={toolbarCopy.exportLabel}><DownloadSimpleIcon /> {toolbarCopy.export}</summary>
-            <div>
-              <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('markdown')}>{toolbarCopy.markdown}</button>
-              <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('docx')}>{toolbarCopy.docx}</button>
-              <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('pdf')}>{toolbarCopy.pdf}</button>
-              <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('audit')}>{toolbarCopy.audit}</button>
-              {exportState.docxFailed ? <p role="alert">{toolbarCopy.docxFailed}</p> : null}
-              {exportState.bibliographyFailed ? <p role="alert">{toolbarCopy.bibliographyFailed}</p> : null}
-            </div>
-          </details>
-          <button className="qx-tool-control" type="button" onClick={() => void confirmDocument()} disabled={!document || loadState !== 'ready' || document.status === 'confirmed' || cannotUseSavedActions}>{document?.status === 'confirmed' ? toolbarCopy.confirmed : toolbarCopy.confirm}</button>
-          {mode === 'framework' && document?.status === 'confirmed' && taskId ? <a href={embedded ? `/research/${taskId}/workspace/method` : `/research/${taskId}/method`}>{toolbarCopy.researchMethods}</a> : null}
-          <button type="button" className="qx-tool-control research-document-node__collapse" onClick={(event) => { event.stopPropagation(); setSelectedMapNodeId(null) }}>{toolbarCopy.collapse}</button>
+      <header>
+        <div className="research-document-node__topbar">
+          <span className="research-document-node__chapter-status">
+            {activeSection?.status === 'confirmed' || activeSection?.status === 'reviewed' ? <><CheckCircleIcon /> {toolbarCopy.reviewed}</> : null}
+          </span>
+          <div className="research-document-node__actions">
+            {statusText ? <span className={`document-save-status document-save-status--${saveState}`} role="status">{statusText}</span> : null}
+            <details className="document-export-menu">
+              <summary className="qx-tool-control" aria-label={toolbarCopy.exportLabel}><DownloadSimpleIcon /> {toolbarCopy.export}</summary>
+              <div>
+                <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('markdown')}>{toolbarCopy.markdown}</button>
+                <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('docx')}>{toolbarCopy.docx}</button>
+                <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('pdf')}>{toolbarCopy.pdf}</button>
+                <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('audit')}>{toolbarCopy.audit}</button>
+                {exportState.docxFailed ? <p role="alert">{toolbarCopy.docxFailed}</p> : null}
+                {exportState.bibliographyFailed ? <p role="alert">{toolbarCopy.bibliographyFailed}</p> : null}
+              </div>
+            </details>
+            <button className="qx-tool-control" type="button" onClick={() => void confirmDocument()} disabled={!document || loadState !== 'ready' || document.status === 'confirmed' || cannotUseSavedActions}>{document?.status === 'confirmed' ? toolbarCopy.confirmed : toolbarCopy.confirm}</button>
+            {mode === 'framework' && document?.status === 'confirmed' && taskId ? <a href={embedded ? `/research/${taskId}/workspace/method` : `/research/${taskId}/method`}>{toolbarCopy.researchMethods}</a> : null}
+            <button type="button" className="qx-tool-control research-document-node__collapse" onClick={(event) => { event.stopPropagation(); setSelectedMapNodeId(null) }}>{toolbarCopy.collapse}</button>
+          </div>
         </div>
-      </div>
+        {confirmationFailure ? <p className="document-boundary" role="alert">{confirmationFailure}</p> : null}
+      </header>
 
       <div className="research-document-node__body" onMouseUp={(event) => capturePassage(event.currentTarget)} onKeyUp={(event) => capturePassage(event.currentTarget)}>
         <nav className="research-manuscript-sections" aria-label="文稿章节">
