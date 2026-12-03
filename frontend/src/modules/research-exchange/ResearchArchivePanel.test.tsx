@@ -93,6 +93,28 @@ function localizedPanel(locale: AppLocale) {
   )
 }
 
+it.each([
+  ['zh-CN', 'QDPX 导入预览', '选择 QDPX 文件',
+    '若使用此处导出的完整归档 ZIP，先解压，再选择 data/exchange/project.qdpx。',
+    '此操作只预览，不合并、重绑或写入当前研究。'],
+  ['en-US', 'QDPX import preview', 'Choose QDPX file',
+    'If you exported a full archive here, unzip it and choose data/exchange/project.qdpx.',
+    'This preview does not merge, relink, or write to the current study.'],
+] as const)('tells readers in %s which file inside a full archive to preview', async (
+  locale, heading, fileLabel, instructions, previewOnly,
+) => {
+  api.listAudit.mockResolvedValueOnce([])
+  render(localizedPanel(locale))
+
+  const preview = screen.getByRole('heading', { name: heading }).closest('article')
+  expect(preview).toHaveTextContent(instructions)
+  expect(preview).toHaveTextContent(previewOnly)
+  expect(screen.getByLabelText(fileLabel)).toHaveAttribute('accept', '.qdpx,application/vnd.qdpx,application/zip')
+  await waitFor(() => expect(api.listAudit).toHaveBeenCalledExactlyOnceWith('task-1', expect.any(AbortSignal)))
+  expect(api.exportArchive).not.toHaveBeenCalled()
+  expect(api.preview).not.toHaveBeenCalled()
+})
+
 it('translates local fallback errors when switching language without fetching audit again', async () => {
   api.listAudit.mockRejectedValueOnce('unavailable')
   const view = render(localizedPanel('en-US'))
