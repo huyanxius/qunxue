@@ -354,3 +354,161 @@ test('revision and evidence commands still load the chosen activity and its sour
   expect(screen.getByRole('heading', { name: '证据作业 · 已复核' })).toBeVisible()
   expect(api.getTeachingSource).toHaveBeenLastCalledWith(assignment.id, expect.any(AbortSignal))
 })
+
+
+function sourceBody(label: string): api.TeachingSource {
+  return { items: [{ title: label + '原文', segments: [
+    { segment_id: 'first', text: label + '第一段正文' },
+    { segment_id: 'second', text: label + '第二段正文' },
+  ] }] }
+}
+
+function citedActivity(id: string, title: string, kind: 'assignment_review' | 'lesson_plan' = 'assignment_review'): api.TeachingActivity {
+  const citations = [
+    { title: id + '资料', quote: id + '第一段引文', segment_id: 'first' },
+    { title: id + '资料', quote: id + '第二段引文', segment_id: 'second' },
+  ]
+  return {
+    ...activity(id, title, 'ready'), kind, input: { title, rubric },
+    result: kind === 'lesson_plan'
+      ? { citations }
+      : { suggested_scores: [{ dimension_id: 'a', score: 25, rationale: '示例反馈', citations }] },
+  }
+}
+
+function pendingSource() {
+  let resolve!: (data: api.TeachingSource) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<api.TeachingSource>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
+}
+
+async function showCitedRecords(first: api.TeachingActivity, second?: api.TeachingActivity) {
+  vi.mocked(api.listTeachingActivities).mockResolvedValue(second ? [first, second] : [first])
+  vi.mocked(api.getTeachingActivity).mockImplementation(async (id) => second && id === second.id ? second : first)
+  const panel = render(teacherPanel())
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(first.input.title!) }))
+  await screen.findByRole('heading', { name: first.input.title + ' · 待复核' })
+  await waitFor(() => expect(screen.queryByText('正在处理教学记录…')).not.toBeInTheDocument())
+  return panel
+}
+
+test('a late assignment citation cannot replace the selected assignment’s original or mobile tab', async () => {
+  const first = citedActivity('甲', '原作业记录')
+  const second = citedActivity('乙', '所选作业记录')
+  const obsolete = pendingSource()
+  vi.mocked(api.getTeachingSource).mockResolvedValueOnce(sourceBody('甲初始')).mockReturnValueOnce(obsolete.promise)
+    .mockResolvedValueOnce(sourceBody('乙当前'))
+  await showCitedRecords(first, second)
+  const button = screen.getByRole('button', { name: /甲第一段引文.*查看原文/ })
+  button.focus()
+  fireEvent.click(button)
+  const oldSignal = vi.mocked(api.getTeachingSource).mock.calls[1][1]
+  fireEvent.click(screen.getByRole('button', { name: /所选作业记录/ }))
+  expect(await screen.findByText('乙当前第一段正文')).toBeVisible()
+  await act(async () => { obsolete.resolve(sourceBody('甲迟到')) })
+
+  expect(screen.getByRole('heading', { name: '所选作业记录 · 待复核' })).toBeVisible()
+  expect(screen.getByText('乙当前第一段正文')).toBeVisible()
+  expect(screen.queryByText('甲迟到第一段正文')).not.toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: '反馈复核' })).toHaveAttribute('aria-selected', 'true')
+  expect(oldSignal?.aborted).toBe(true)
+  expect(api.getTeachingSource).toHaveBeenCalledTimes(3)
+})
+
+test('a switched record never shows the old original, alert or busy completion while its source is pending', async () => {
+  const first = citedActivity('甲', '原作业记录')
+  const second = citedActivity('乙', '所选作业记录')
+  const obsolete = pendingSource()
+  const current = pendingSource()
+  vi.mocked(api.getTeachingSource).mockResolvedValueOnce(sourceBody('甲初始')).mockReturnValueOnce(obsolete.promise)
+    .mockReturnValueOnce(current.promise)
+  await showCitedRecords(first, second)
+  fireEvent.click(screen.getByRole('button', { name: /甲第一段引文.*查看原文/ }))
+  const oldSignal = vi.mocked(api.getTeachingSource).mock.calls[1][1]
+  fireEvent.click(screen.getByRole('button', { name: /所选作业记录/ }))
+  expect(await screen.findByRole('heading', { name: '所选作业记录 · 待复核' })).toBeVisible()
+  expect(screen.queryByText('甲初始第一段正文')).not.toBeInTheDocument()
+  await act(async () => { obsolete.reject(new Error('不再属于所选记录的错误')) })
+  expect(screen.queryByText('不再属于所选记录的错误')).not.toBeInTheDocument()
+  expect(screen.getByText('正在处理教学记录…')).toBeVisible()
+  expect(screen.getByRole('button', { name: '保存反馈' })).toBeDisabled()
+  expect(oldSignal?.aborted).toBe(true)
+
+  await act(async () => { current.reject(new Error('当前作业的原文暂时不可读')) })
+  expect(screen.getByRole('alert')).toHaveTextContent('当前作业的原文暂时不可读')
+  expect(screen.queryByText('甲初始第一段正文')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '保存反馈' })).toBeEnabled()
+  expect(api.getTeachingSource).toHaveBeenCalledTimes(3)
+})
+
+test('a newer lesson citation owns the destination and keeps the focused citation', async () => {
+  const lesson = citedActivity('教案', '已完成的教案记录', 'lesson_plan')
+  const obsolete = pendingSource()
+  const current = pendingSource()
+  vi.mocked(api.getTeachingSource).mockResolvedValueOnce(sourceBody('初始')).mockReturnValueOnce(obsolete.promise)
+    .mockReturnValueOnce(current.promise)
+  await showCitedRecords(lesson)
+  fireEvent.click(screen.getByRole('button', { name: /第一段引文/ }))
+  const oldSignal = vi.mocked(api.getTeachingSource).mock.calls[1][1]
+  const latestButton = screen.getByRole('button', { name: /第二段引文/ })
+  latestButton.focus()
+  fireEvent.click(latestButton)
+  await act(async () => { current.resolve(sourceBody('新')) })
+  expect(screen.getByText('新第二段正文').closest('[data-segment-id]')).toHaveAttribute('aria-current', 'location')
+  await act(async () => { obsolete.resolve(sourceBody('旧')) })
+  expect(screen.getByText('新第二段正文').closest('[data-segment-id]')).toHaveAttribute('aria-current', 'location')
+  expect(screen.queryByText('旧第一段正文')).not.toBeInTheDocument()
+  expect(latestButton).toHaveFocus()
+  expect(oldSignal?.aborted).toBe(true)
+  expect(api.getTeachingSource).toHaveBeenCalledTimes(3)
+})
+
+test('manual citation supersedes unfinished source hydration for the same selected record', async () => {
+  const first = citedActivity('乙', '所选作业记录')
+  const initial = pendingSource()
+  const manual = pendingSource()
+  vi.mocked(api.listTeachingActivities).mockResolvedValue([first])
+  vi.mocked(api.getTeachingActivity).mockResolvedValue(first)
+  vi.mocked(api.getTeachingSource).mockReturnValueOnce(initial.promise).mockReturnValueOnce(manual.promise)
+  render(teacherPanel())
+  fireEvent.click(await screen.findByRole('button', { name: /所选作业记录/ }))
+  const citation = await screen.findByRole('button', { name: /乙第二段引文.*查看原文/ })
+  const firstSignal = vi.mocked(api.getTeachingSource).mock.calls[0][1]
+  fireEvent.click(citation)
+  expect(firstSignal?.aborted).toBe(true)
+  await act(async () => { manual.resolve(sourceBody('手点原文')) })
+  expect(screen.getByText('手点原文第二段正文').closest('[data-segment-id]')).toHaveAttribute('aria-current', 'location')
+  await act(async () => { initial.resolve(sourceBody('默认旧原文')) })
+  expect(screen.queryByText('默认旧原文第一段正文')).not.toBeInTheDocument()
+  expect(screen.getByText('手点原文第二段正文').closest('[data-segment-id]')).toHaveAttribute('aria-current', 'location')
+  expect(screen.getByRole('tab', { name: '作业原文' })).toHaveAttribute('aria-selected', 'true')
+  expect(api.getTeachingSource).toHaveBeenCalledTimes(2)
+})
+
+test('same-user new session retires the source request without showing a late error', async () => {
+  const record = citedActivity('甲', '原作业记录')
+  const obsolete = pendingSource()
+  vi.mocked(api.getTeachingSource).mockResolvedValueOnce(sourceBody('甲初始')).mockReturnValueOnce(obsolete.promise)
+  const panel = await showCitedRecords(record)
+  fireEvent.click(screen.getByRole('button', { name: /甲第一段引文.*查看原文/ }))
+  const oldSignal = vi.mocked(api.getTeachingSource).mock.calls[1][1]
+  panel.rerender(teacherPanel(course, { ...session, sessionId: 'teacher-session-b' }))
+  expect(oldSignal?.aborted).toBe(true)
+  await act(async () => { obsolete.reject(new Error('旧会话失败不应显示')) })
+  expect(screen.queryByLabelText('当前教学活动')).not.toBeInTheDocument()
+  expect(screen.queryByText('旧会话失败不应显示')).not.toBeInTheDocument()
+})
+
+test('an ordinary assignment citation still opens the original tab and anchors the clicked source', async () => {
+  const record = citedActivity('甲', '原作业记录')
+  vi.mocked(api.getTeachingSource).mockResolvedValueOnce(sourceBody('甲初始')).mockResolvedValueOnce(sourceBody('甲当前'))
+  await showCitedRecords(record)
+  const button = screen.getByRole('button', { name: /甲第二段引文.*查看原文/ })
+  button.focus()
+  fireEvent.click(button)
+  expect((await screen.findByText('甲当前第二段正文')).closest('[data-segment-id]')).toHaveAttribute('aria-current', 'location')
+  expect(screen.getByRole('tab', { name: '作业原文' })).toHaveAttribute('aria-selected', 'true')
+  expect(button).toHaveFocus()
+  expect(api.getTeachingSource).toHaveBeenCalledTimes(2)
+})
