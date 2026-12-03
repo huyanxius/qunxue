@@ -4,8 +4,11 @@ from argparse import ArgumentParser
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
+import sys
 import tarfile
 from urllib.parse import quote
 
@@ -157,7 +160,67 @@ def verify_vendor(frontend, vendor, locked):
     return exact
 
 
-def bind_reports(archive, receipt, backend, frontend, vendor, npm_lock_path):
+def bind_project_notices(checkout, revision, files):
+    # Reuse the local trusted packager's reserved paths, never code from the
+    # checkout whose objects are being compared. Import only for strict mode.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deploy'))
+    try:
+        from build_release import NOTICE_ROOT, NOTICE_SOURCES
+    finally:
+        sys.path.pop(0)
+
+    checkout = Path(checkout).resolve()
+    require(GIT_SHA.fullmatch(revision), 'Project notices require the pinned target commit')
+    # Disallow inherited Git overrides, refs replacement and partial-clone
+    # fetches. No worktree filters or worktree file bytes are consulted.
+    env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+    env.update(GIT_ALLOW_PROTOCOL='', GIT_NO_LAZY_FETCH='1', GIT_TERMINAL_PROMPT='0',
+               GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
+    command = ['git', '--no-pager', '--literal-pathspecs', '--no-replace-objects', '--no-optional-locks',
+               '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + os.devnull, '-C', str(checkout)]
+
+    def git(*args, limit=64 * 1024):
+        with subprocess.Popen(command + list(args), env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+            data = process.stdout.read(limit + 1)
+            if len(data) > limit:
+                process.kill()
+            status = process.wait()
+        require(len(data) <= limit, 'Oversized Git output while reading pinned project notices')
+        require(status == 0, 'Could not read the pinned project notices from the trusted Git checkout')
+        return data
+
+    top = os.fsdecode(git('rev-parse', '--show-toplevel').removesuffix(b'\n'))
+    require(Path(top).resolve() == checkout, 'Expected the root of a trusted project notice checkout')
+    require(git('cat-file', '-t', revision) == b'commit\n', 'Project notices require the pinned target commit')
+
+    blobs = {}
+    for entry in git('ls-tree', '-l', '-z', '--full-tree', revision, '--', *NOTICE_SOURCES).split(b'\0'):
+        if not entry:
+            continue
+        fields, path = entry.split(b'\t', 1)
+        mode, kind, oid, size = fields.decode('ascii').split()
+        source = path.decode('utf-8')
+        require(source in NOTICE_SOURCES and source not in blobs
+                and mode in ('100644', '100755') and kind == 'blob' and GIT_SHA.fullmatch(oid),
+                'Expected a committed regular project notice: ' + source)
+        blobs[source] = (oid, int(size))
+
+    rows = []
+    for source in sorted(NOTICE_SOURCES):
+        path = f'{NOTICE_ROOT}/{source}'
+        require(source in blobs, 'Pinned commit lacks a project notice: ' + source)
+        require(path in files, 'Verified release lacks a project notice: ' + path)
+        oid, size = blobs[source]
+        require(0 <= size <= NOTICE_LIMIT, 'Oversized committed project notice: ' + source)
+        data = git('cat-file', 'blob', oid, limit=size)
+        digest = sha(data)
+        require(len(data) == size and files[path] == digest,
+                'Release project notice differs from the pinned commit: ' + path)
+        rows.append({'path': path, 'git_blob': oid, 'size': size, 'sha256': digest})
+    return rows
+
+
+def bind_reports(archive, receipt, backend, frontend, vendor, npm_lock_path, *, notice_checkout=None):
     manifest, recorded_manifest_sha = verified_manifest(archive, receipt['artifact_sha256'])
     files = manifest['files']
     revision = receipt['revision']
@@ -207,16 +270,20 @@ def bind_reports(archive, receipt, backend, frontend, vendor, npm_lock_path):
             require((entry.get('name') or location.split('node_modules/')[-1], entry['version'], entry.get('license'))
                     == (row['name'], row['version'], row['license_identifier']), 'Emitted npm package identity differs from the lock')
         require(row['matching_lock_paths'], 'No exact lock match for emitted npm package')
-    return verify_vendor(frontend, vendor, lock['packages'])
+    originals = verify_vendor(frontend, vendor, lock['packages'])
+    notices = None if notice_checkout is None else bind_project_notices(notice_checkout, revision, files)
+    return originals, notices
 
 
 def build_bom(archive, receipt_path, receipt_pin, backend_path, backend_pin,
-              frontend_path, frontend_pin, vendor_path, vendor_pin, npm_lock):
+              frontend_path, frontend_pin, vendor_path, vendor_pin, npm_lock, *, notice_checkout=None):
     receipt = inspect_json(receipt_path, receipt_pin, 'Release materialization receipt')
     backend = inspect_json(backend_path, backend_pin, 'Backend wheel evidence')
     frontend = inspect_json(frontend_path, frontend_pin, 'Frontend JS evidence')
     vendor = inspect_json(vendor_path, vendor_pin, 'Frontend vendor evidence')
-    originals = bind_reports(archive, receipt, backend, frontend, vendor, npm_lock)
+    originals, project_notices = bind_reports(
+        archive, receipt, backend, frontend, vendor, npm_lock, notice_checkout=notice_checkout,
+    )
     component_rows = sorted(
         [component('pypi', row) for row in backend['wheels']]
         + [component('npm', row, originals[(row['name'], row['version'])]) for row in frontend['packages']],
@@ -244,6 +311,7 @@ def build_bom(archive, receipt_path, receipt_pin, backend_path, backend_pin,
                 'frontend_lock_sha256': frontend['frontend_lock_sha256'],
                 'frontend_compilers': canonical(frontend['build_tools']).decode(),
                 'license_parser_packaging': packaging_version,
+                'project_notices:committed_files': canonical(project_notices).decode() if project_notices is not None else None,
                 'scope:included': 'verified wheels; packages matched to emitted JavaScript; their conventional root notices',
                 'scope:excluded': 'CSS-only dependencies; copied assets; embedded code and nested notices; '
                                   'other vendored code; external/system libraries; full dependency graph; licensing conclusions',
@@ -260,9 +328,12 @@ def main():
     for key in ('receipt', 'backend', 'frontend', 'vendor'):
         parser.add_argument('--' + key, nargs=2, required=True, metavar=('JSON', 'SHA256'))
     parser.add_argument('--npm-lock', type=Path, required=True)
+    parser.add_argument('--notice-checkout', type=Path, metavar='ROOT',
+                        help='Also verify the six release notices against a trusted local Git checkout')
     args = parser.parse_args()
     try:
-        bom = build_bom(args.archive, *args.receipt, *args.backend, *args.frontend, *args.vendor, args.npm_lock)
+        bom = build_bom(args.archive, *args.receipt, *args.backend, *args.frontend, *args.vendor,
+                        args.npm_lock, notice_checkout=args.notice_checkout)
     except (ValueError, KeyError, TypeError, OSError, EOFError, tarfile.TarError) as error:
         parser.exit(1, 'Release BOM export: ' + str(error) + '\n')
     print(json.dumps(bom, indent=2, sort_keys=True))

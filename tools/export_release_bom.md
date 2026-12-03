@@ -33,6 +33,20 @@ rebuild the frontend a second time. It fails without emitting a BOM when an
 input is missing, altered under its expected pin, or disagrees with the
 verified release context.
 
+For releases built with the six project notices, append
+`--notice-checkout /path/to/trusted/qunxue-checkout` to require their
+presence and exact committed bytes. Use a trusted, locally available Git
+checkout containing the receipt's full **target** release commit (not the
+retained frontend/backend revision). The exporter reads raw committed blobs
+rather than the working tree, caps each at 2 MiB, and does not fetch missing
+objects. It checks each reserved notice path against the verified resolved
+manifest, including unchanged notices inherited from a delta's pinned
+baseline.
+The resulting `qunxue:project_notices:committed_files` property records
+release paths, Git blob IDs, byte counts and SHA-256 values, not notice
+contents or licensing conclusions. Without the option the export is
+unchanged.
+
 Compare the sorted `components` arrays to see software and license evidence
 changes independently of the archive and provenance metadata. A Python
 component hash covers the shipped wheel. An npm component hash covers the

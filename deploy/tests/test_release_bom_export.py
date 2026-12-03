@@ -1,19 +1,23 @@
 import base64
+from contextlib import redirect_stdout
 from copy import deepcopy
 from hashlib import sha256, sha512
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'deploy')]
+from build_release import NOTICE_ROOT, NOTICE_SOURCES, package
 from check_release_chain import ArtifactPin, materialize_release, receipt
-from export_release_bom import build_bom
+from export_release_bom import NOTICE_LIMIT, bind_project_notices, build_bom
 
 FULL = 'a' * 40
 DELTA = 'b' * 40
@@ -21,6 +25,7 @@ SOURCE_SHA = 'c' * 64
 BACKEND_SHA = 'd' * 64
 WHEEL = 'wheelhouse/fixture-1.2.3-py3-none-any.whl'
 NOTICE = b'fixture notice\r\n'
+NOTICE_PROPERTY = 'qunxue:project_notices:committed_files'
 NPM_PIN = 'sha512-' + base64.b64encode(sha512(b'locked origin fixture').digest()).decode()
 WHEEL_ROW = {'name': 'fixture', 'version': '1.2.3', 'wheel': WHEEL,
              'metadata_sha256': 'e' * 64, 'license_expression': 'MIT', 'legacy_license': None,
@@ -87,16 +92,16 @@ class ReleaseBomTests(unittest.TestCase):
                 tar.addfile(member, BytesIO(content))
         return ArtifactPin(path, digest(path.read_bytes()), manifest['revision'])
 
-    def evidence(self, pin, bases=()):
+    def evidence(self, pin, bases=(), *, label=None):
         with materialize_release(pin, bases) as (stage, m):
             stock = receipt(stage, m, pin, bases)
         scope = {'schema_version': 1, 'revision': stock['revision'], 'artifact_sha256': pin.sha256,
                  'baseline_artifacts': stock['baseline_archives']}
         browser = {'manifest_sha256': stock['manifest_sha256'],
                    'frontend_revision': m.get('frontend_revision', pin.revision),
-                   'frontend_source_sha256': SOURCE_SHA, 'frontend_lock_sha256': self.lock_sha}
+                   'frontend_source_sha256': m['frontend_source_sha256'], 'frontend_lock_sha256': self.lock_sha}
         pg = {**scope, 'scope': 'backend-python-wheels', 'offline_lock_sha256': m['files']['requirements.lock'],
-              'source_lock_sha256': BACKEND_SHA, 'python': m['python'], 'platform': m['platform'],
+              'source_lock_sha256': m['dependency_lock_sha256'], 'python': m['python'], 'platform': m['platform'],
               'wheels': [dict(WHEEL_ROW, wheel_sha256=m['files'][WHEEL])]}
         js = {**scope, **browser, 'scope': 'vite-js-chunk-license-evidence',
               'build_tools': {'node': 'v22.23.5', 'vite': '8.1.5', 'rolldown': '1.1.5'},
@@ -107,9 +112,194 @@ class ReleaseBomTests(unittest.TestCase):
                   'packages': [{'name': JS_ROW['name'], 'version': JS_ROW['version'],
                                 'matching_lock_paths': JS_ROW['matching_lock_paths'],
                                 'npm_integrity': NPM_PIN, 'notices': [NOTICE_ROW]}]}
-        return [pin.path, *self.json_file(pin.revision + '-receipt', stock),
-                *self.json_file(pin.revision + '-backend', pg), *self.json_file(pin.revision + '-js', js),
-                *self.json_file(pin.revision + '-vendor', vendor), self.npm_lock]
+        label = label or pin.revision
+        return [pin.path, *self.json_file(label + '-receipt', stock),
+                *self.json_file(label + '-backend', pg), *self.json_file(label + '-js', js),
+                *self.json_file(label + '-vendor', vendor), self.npm_lock]
+
+    def git(self, repo, *args):
+        env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+        env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
+        return subprocess.run(['git', '-C', str(repo), *args], env=env, check=True, capture_output=True).stdout
+
+    def stock_notices(self):
+        repo = self.root / 'checkout'
+        for name, body in {
+            **{name: ('fixture for ' + name + '\\r\\n').encode() for name in NOTICE_SOURCES},
+            'frontend/dist/index.html': self.files['frontend/index.html'],
+            'frontend/dist/assets/out.js': self.files['frontend/assets/out.js'],
+            'backend/src/example.py': self.files['backend/src/example.py'],
+            'backend/uv.lock': b'# synthetic lock',
+            'deploy/migration-policy.json': self.files['deploy/migration-policy.json'],
+        }.items():
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(body)
+        self.git(repo, 'init', '-q')
+        self.git(repo, 'config', 'core.fileMode', 'true')
+        (repo / 'NOTICE').chmod(0o755)
+        wheels = self.root / 'wheelhouse'
+        wheels.mkdir()
+        (self.root / WHEEL).write_bytes(self.files[WHEEL])
+        requirements = self.root / 'requirements.lock'
+        requirements.write_bytes(self.files['requirements.lock'])
+
+        def make_release(name, baseline=None):
+            self.git(repo, 'add', '--', 'backend', 'deploy', *NOTICE_SOURCES)
+            self.git(repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                     'commit', '-qm', name)
+            revision = self.git(repo, 'rev-parse', 'HEAD').decode().strip()
+            output = self.root / (name + '.tar.gz')
+            with patch.dict(os.environ, {'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull}, clear=True):
+                with redirect_stdout(StringIO()):
+                    package(repo, wheels, requirements, output, revision, baseline=baseline)
+            return ArtifactPin(output, digest(output.read_bytes()), revision)
+
+        full = make_release('stock-full')
+        baseline = self.root / 'baseline.json'
+        self.assertTrue(self.git(repo, 'ls-tree', full.revision, '--', 'NOTICE').startswith(b'100755 '))
+        with tarfile.open(full.path) as archive:
+            baseline.write_bytes(archive.extractfile('release.json').read())
+        (repo / 'backend/src/example.py').write_bytes(b'# after fixture')
+        changed = 'docs/third-party-notices.md'
+        self.assertIn(changed, NOTICE_SOURCES)
+        (repo / changed).write_bytes(b'new attribution on target commit\\r\\n')
+        return repo, full, make_release('stock-delta', baseline), changed
+
+    def repin(self, pin, label, revised):
+        with tarfile.open(pin.path) as archive:
+            contents = {member.name: archive.extractfile(member).read() for member in archive}
+        manifest = json.loads(contents.pop('release.json'))
+        revised(contents, manifest)
+        contents['release.json'] = json.dumps(manifest, sort_keys=True).encode()
+        output = self.root / (label + '.tar.gz')
+        with tarfile.open(output, 'w:gz') as archive:
+            for name, body in sorted(contents.items()):
+                member = tarfile.TarInfo(name)
+                member.size = len(body)
+                archive.addfile(member, BytesIO(body))
+        return ArtifactPin(output, digest(output.read_bytes()), pin.revision)
+
+    def cli(self, args, checkout=None, *, exporter=ROOT / 'tools/export_release_bom.py'):
+        archive, rec, rsha, wheel, wsha, js, jsha, vd, vsha, lock = args
+        cmd = [sys.executable, '-B', str(exporter), '--archive', str(archive),
+               '--receipt', str(rec), rsha, '--backend', str(wheel), wsha, '--frontend', str(js), jsha,
+               '--vendor', str(vd), vsha, '--npm-lock', str(lock)]
+        if checkout is not None:
+            cmd += ['--notice-checkout', str(checkout)]
+        return subprocess.run(cmd, capture_output=True)
+
+    def test_project_notice_binding_stock_full_and_delta_agrees_with_target_commit(self):
+        repo, full, delta, changed = self.stock_notices()
+        expected_paths = {f'{NOTICE_ROOT}/{name}' for name in NOTICE_SOURCES}
+        changed_path = f'{NOTICE_ROOT}/{changed}'
+        with tarfile.open(delta.path) as archive:
+            manifest = json.load(archive.extractfile('release.json'))
+            self.assertEqual(expected_paths.intersection(archive.getnames()), {changed_path})
+            self.assertEqual(expected_paths.intersection(manifest['payload']), {changed_path})
+            self.assertEqual(expected_paths.intersection(manifest['files']), expected_paths)
+            self.assertEqual(manifest['frontend_revision'], full.revision)
+        for pin, bases in ((full, ()), (delta, (full,))):
+            with self.subTest(revision=pin.revision):
+                args = self.evidence(pin, bases)
+                default, verified = self.cli(args), self.cli(args, repo)
+                self.assertEqual(default.returncode, 0, default.stderr)
+                self.assertEqual(verified.returncode, 0, verified.stderr)
+                self.assertEqual(verified.stdout, self.cli(args, repo).stdout)
+                bom = json.loads(verified.stdout)
+                properties = bom['metadata']['properties']
+                prop = next(row for row in properties if row['name'] == NOTICE_PROPERTY)
+                rows = json.loads(prop['value'])
+                self.assertEqual([row['path'] for row in rows], sorted(expected_paths))
+                for row in rows:
+                    source = row['path'].removeprefix(NOTICE_ROOT + '/')
+                    blob = self.git(repo, 'show', pin.revision + ':' + source)
+                    self.assertEqual(row, {
+                        'path': row['path'],
+                        'git_blob': self.git(repo, 'rev-parse', pin.revision + ':' + source).decode().strip(),
+                        'size': len(blob),
+                        'sha256': digest(blob),
+                    })
+                properties.remove(prop)
+                self.assertEqual(bom, json.loads(default.stdout))
+
+    def test_project_notice_binding_detects_independently_repinned_gaps(self):
+        repo, full, delta, changed = self.stock_notices()
+        first, second = f'{NOTICE_ROOT}/LICENSE', f'{NOTICE_ROOT}/NOTICE'
+        changed_path = f'{NOTICE_ROOT}/{changed}'
+
+        def omit(contents, manifest):
+            del contents[first], manifest['files'][first]
+
+        def swap(contents, manifest):
+            contents[first], contents[second] = contents[second], contents[first]
+            manifest['files'].update({path: digest(contents[path]) for path in (first, second)})
+
+        def reuse_old_notice(contents, manifest):
+            del contents[changed_path]
+            manifest['payload'].remove(changed_path)
+            manifest['files'][changed_path] = digest(self.git(repo, 'show', full.revision + ':' + changed))
+
+        for pin, bases, revise, reason in (
+            (full, (), omit, b'lacks a project notice'),
+            (full, (), swap, b'project notice differs from the pinned commit'),
+            (delta, (full,), reuse_old_notice, b'project notice differs from the pinned commit'),
+        ):
+            with self.subTest(case=revise.__name__):
+                # A new archive pin and all new evidence pins still prove only the
+                # bytes of this particular synthetic archive, not its notice source.
+                repinned = self.repin(pin, revise.__name__, revise)
+                args = self.evidence(repinned, bases, label=revise.__name__)
+                default, verified = self.cli(args), self.cli(args, repo)
+                self.assertEqual(default.returncode, 0, default.stderr)
+                self.assertEqual(verified.returncode, 1, verified.stderr)
+                self.assertEqual(verified.stdout, b'')
+                self.assertIn(reason, verified.stderr)
+
+    def test_project_notice_binding_ignores_worktree_and_replacement_objects(self):
+        repo, full, delta, changed = self.stock_notices()
+        args = self.evidence(full)
+        expected = self.cli(args, repo)
+        self.assertEqual(expected.returncode, 0, expected.stderr)
+        earlier = self.git(repo, 'show', full.revision + ':' + changed)
+        (repo / changed).write_bytes(b'uncommitted change in the verifier checkout')
+        self.git(repo, 'replace', full.revision, delta.revision)
+        self.assertNotEqual(self.git(repo, 'show', full.revision + ':' + changed), earlier)
+        self.assertEqual(self.cli(args, repo).stdout, expected.stdout)
+        with patch.dict(os.environ, {
+            'GIT_DIR': str(self.root / 'not-the-repository'),
+            'GIT_WORK_TREE': str(self.root),
+            'GIT_CONFIG_COUNT': '1',
+            'GIT_CONFIG_KEY_0': 'core.worktree',
+            'GIT_CONFIG_VALUE_0': str(self.root),
+        }):
+            self.assertEqual(self.cli(args, repo).stdout, expected.stdout)
+
+    def test_project_notice_binding_requires_a_root_commit_and_bounded_regular_blobs(self):
+        repo, full, _, _ = self.stock_notices()
+        with self.assertRaisesRegex(ValueError, 'Expected the root'):
+            bind_project_notices(repo / 'docs', full.revision, {})
+        with self.assertRaisesRegex(ValueError, 'Could not read the pinned project notices'):
+            bind_project_notices(repo, 'f' * 40, {})
+        self.git(repo, 'config', 'core.worktree', str(self.root))
+        with self.assertRaisesRegex(ValueError, 'Expected the root'):
+            bind_project_notices(repo, full.revision, {})
+        self.git(repo, 'config', '--unset', 'core.worktree')
+        self.git(repo, 'checkout', '--detach', full.revision)
+        (repo / 'LICENSE').unlink()
+        (repo / 'LICENSE').symlink_to('NOTICE')
+        self.git(repo, 'add', '--', 'LICENSE')
+        self.git(repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'link')
+        revision = self.git(repo, 'rev-parse', 'HEAD').decode().strip()
+        with self.assertRaisesRegex(ValueError, 'Expected a committed regular project notice: LICENSE'):
+            bind_project_notices(repo, revision, {})
+        (repo / 'LICENSE').unlink()
+        (repo / 'LICENSE').write_bytes(b'x' * (NOTICE_LIMIT + 1))
+        self.git(repo, 'add', '--', 'LICENSE')
+        self.git(repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'too large')
+        revision = self.git(repo, 'rev-parse', 'HEAD').decode().strip()
+        with self.assertRaisesRegex(ValueError, 'Oversized committed project notice: LICENSE'):
+            bind_project_notices(repo, revision, {f'{NOTICE_ROOT}/LICENSE': ''})
 
     def mutate(self, index, operation):
         args = list(self.delta_args)
@@ -163,14 +353,13 @@ class ReleaseBomTests(unittest.TestCase):
                 build_bom(*self.mutate(index, mutate))
 
     def test_cli_returns_no_output_on_missing_or_tampered_vendor_evidence(self):
-        archive, rec, rsha, wheel, wsha, js, jsha, vd, vsha, lock = self.delta_args
-        cmd = [sys.executable, '-B', str(ROOT / 'tools/export_release_bom.py'), '--archive', str(archive),
-               '--receipt', str(rec), rsha, '--backend', str(wheel), wsha, '--frontend', str(js), jsha,
-               '--npm-lock', str(lock)]
+        args = list(self.delta_args)
+        vd = args[7]
         vd.write_bytes(vd.read_bytes() + b' ')
         for path in (vd, self.root / 'missing'):
             with self.subTest(path=path):
-                result = subprocess.run(cmd + ['--vendor', str(path), vsha], capture_output=True)
+                args[7] = path
+                result = self.cli(args)
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stdout, b'')
                 expected = b'Frontend vendor evidence SHA-256 mismatch' if path == vd else b'No such file'
