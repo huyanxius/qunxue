@@ -1,9 +1,11 @@
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Annotated
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, File, Request, UploadFile, status
+from fastapi import APIRouter, FastAPI, File, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
@@ -27,8 +29,22 @@ from qunxue_api.application.research_project_exchange import (
     ResearchProjectImportPreview,
 )
 
+
+@asynccontextmanager
+async def _qdpx_preview_lifespan(_app: FastAPI) -> AsyncIterator[dict[str, asyncio.Lock]]:
+    slot = asyncio.Lock()
+    try:
+        yield {"qdpx_preview_slot": slot}
+    finally:
+        # A shielded parser can outlive a disconnected request. Drain its
+        # slot before retiring this lifespan and its event loop.
+        async with slot:
+            pass
+
+
 router = APIRouter(
     prefix="/api/research-tasks/{task_id}/exchange",
+    lifespan=_qdpx_preview_lifespan,
     tags=["research-project-exchange"],
     responses={
         401: {"model": ErrorResponse},
@@ -136,10 +152,7 @@ async def preview_research_project_qdpx_import(
     file: Annotated[UploadFile, File()],
 ) -> QdpxImportPreviewResponse | JSONResponse:
     trace_id = request_id_for(request)
-    state = request.app.state
-    if not hasattr(state, "qdpx_preview_lock"):
-        state.qdpx_preview_lock = asyncio.Lock()
-    lock = state.qdpx_preview_lock
+    lock: asyncio.Lock = request.state.qdpx_preview_slot
     await lock.acquire()
     worker = None
     try:
@@ -153,7 +166,7 @@ async def preview_research_project_qdpx_import(
             return _error(
                 413, ErrorCode.VALIDATION_ERROR, "QDPX 预览文件不能超过 100 MB。", trace_id=trace_id
             )
-        scope = state.research_project_exchange_application_scope
+        scope = request.app.state.research_project_exchange_application_scope
         user_id = current.user.user_id
 
         def preview_and_record() -> ResearchProjectImportPreview:
