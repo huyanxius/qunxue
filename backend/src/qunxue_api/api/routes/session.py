@@ -84,6 +84,11 @@ def register_session(
     request: Request,
     service: IdentityServiceDependency,
 ) -> SessionResponse | JSONResponse:
+    if not request.app.state.reserve_session_request(
+        scope="registration-submit", email=payload.email,
+        client_key=request.client.host if request.client else "unknown",
+    ):
+        raise VerificationCodeRateLimited(60)
     try:
         grant = service.register(
             email=payload.email,
