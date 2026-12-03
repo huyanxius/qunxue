@@ -65,6 +65,12 @@ class SharedKnowledgeReferences:
                 reverse=True,
             )
             selected = [key for score, key in ranked if score > 0][:8]
+        # Provider retrieval can outlive a subscription or collection membership.
+        self.application.repository.commit()
+        allowed = {
+            str(doc.id) for doc in self.application.documents(user_id, kb_id, ready_only=True)
+        }
+        selected = [key for key in selected if str(coordinates[key][0].id) in allowed]
         items = []
         for key in selected:
             doc, segment = coordinates[key]
@@ -126,3 +132,32 @@ class SharedKnowledgeReferences:
                 )
             result.append(turn)
         return tuple(result)
+
+    def guard(self, *, user_id, kb_id, tools, turns):
+        # Re-open a scope for each wire request: don't reuse a stale transaction snapshot.
+        expected = {
+            e.material_id for e in tools.evidence.values()
+            if e.source_kind == "shared_material"
+        }
+        expected.update(
+            c.material_id for turn in turns for c in turn.assistant_message.citations
+            if c.source_kind == "shared_material"
+        )
+        database = self.application.repository.session.get_bind()
+
+        def check():
+            from sqlalchemy.orm import Session
+
+            from qunxue_api.adapters.sqlite.shared_knowledge import SqliteSharedKnowledgeRepository
+            from qunxue_api.modules.shared_knowledge import (
+                SharedKnowledgeService,
+                SharedKnowledgeUnavailable,
+            )
+
+            with Session(database) as session:
+                service = SharedKnowledgeService(SqliteSharedKnowledgeRepository(session))
+                current = {str(d.id) for d in service.documents(user_id, kb_id, ready_only=True)}
+                if not expected <= current:
+                    raise SharedKnowledgeUnavailable()
+
+        return check
