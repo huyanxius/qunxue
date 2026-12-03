@@ -4,7 +4,7 @@ import { MemoryRouter, useLocation } from 'react-router'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { AppRoutes } from './App'
-import { AccountProvider } from '../modules/account'
+import { AccountProvider, useAccount } from '../modules/account'
 
 const cytoscapeMock = vi.hoisted(() => vi.fn(() => ({
   destroy: vi.fn(),
@@ -25,7 +25,8 @@ vi.mock('@paper-design/shaders-react', () => ({
 
 const dialogMethods = ['showModal', 'close'] as const
 const originalDialogMethods = dialogMethods.map(name => Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name))
-beforeAll(() => {
+beforeAll(async () => {
+  await import('./research-workspace/SharedMaterialsPilot')
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.setAttribute('open', '') } })
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value(this: HTMLDialogElement) { this.removeAttribute('open') } })
 })
@@ -67,6 +68,83 @@ function RouteLocation() {
   const location = useLocation()
   return <div data-testid="route-location">{`${location.pathname}${location.search}${location.hash}`}</div>
 }
+
+function RefreshSession() {
+  const { retrySession } = useAccount()
+  return <button type="button" onClick={retrySession}>核对当前账户</button>
+}
+
+it.each(['other-user', 'new-session', 'same-session', 'expired'])(
+  'isolates settings page state when refreshing into %s',
+  async (change) => {
+    let refreshed = false
+    const fetchMock = vi.fn(async (request: Request) => {
+      const path = new URL(request.url).pathname
+      const userId = refreshed && change === 'other-user' ? 'second' : 'first'
+      if (path === '/api/session') {
+        if (refreshed && change === 'expired') {
+          return Response.json({ error: { code: 'unauthenticated' } }, { status: 401 })
+        }
+        return Response.json({
+          session_id: refreshed && ['other-user', 'new-session'].includes(change) ? 'session-second' : 'session-first',
+          status: 'active', version: 1, allowed_actions: ['logout'],
+          user: { user_id: userId, email: `${userId}@example.invalid`, display_name: null },
+          expires_at: '2027-01-01T00:00:00Z',
+        })
+      }
+      if (path === '/api/account') return Response.json({
+        user_id: userId, email: `${userId}@example.invalid`, display_name: null,
+        role: 'member', status: 'active', version: 1, created_at: '2026-12-01T00:00:00Z',
+        is_protected_admin: false,
+        preferences: {
+          locale: 'zh-CN', timezone: 'Asia/Shanghai', research_updates_enabled: false,
+          model_improvement_allowed: false, consent_policy_version: '2026-08-secondary-use-v1',
+          consent_updated_at: null, version: 1,
+        },
+      })
+      if (path === '/api/account/credits') return Response.json({
+        balance: 0, credit_limit: 0, grant_amount: 0, is_unlimited: false,
+        entries: [], total_entries: 0, next_cursor: null,
+      })
+      return Response.json({ items: [], next_cursor: null })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <MemoryRouter initialEntries={['/settings']} useTransitions={false}>
+        <QueryClientProvider client={queryClient}>
+          <AccountProvider><RefreshSession /><AppRoutes /><RouteLocation /></AccountProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    const navigation = await screen.findByRole('navigation', { name: '账户设置分区' })
+    fireEvent.click(within(navigation).getByRole('button', { name: '安全' }))
+    const oldPassword = screen.getByLabelText('当前密码')
+    fireEvent.change(oldPassword, { target: { value: 'synthetic-unsent-password' } })
+
+    refreshed = true
+    fireEvent.click(screen.getByRole('button', { name: '核对当前账户' }))
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ['account', 'session'] })).toBe(0))
+
+    if (change === 'expired') {
+      expect(await screen.findByRole('heading', { name: '登录' })).toBeVisible()
+      expect(oldPassword).not.toBeInTheDocument()
+      expect(screen.queryByRole('navigation', { name: '账户设置分区' })).not.toBeInTheDocument()
+      return
+    }
+    if (change === 'same-session') {
+      expect(screen.getByLabelText('当前密码')).toBe(oldPassword)
+      expect(oldPassword).toHaveValue('synthetic-unsent-password')
+      return
+    }
+    await waitFor(() => expect(oldPassword).not.toBeInTheDocument())
+    const newNavigation = await screen.findByRole('navigation', { name: '账户设置分区' })
+    expect(screen.getByText(`${change === 'other-user' ? 'second' : 'first'}@example.invalid`)).toBeVisible()
+    fireEvent.click(within(newNavigation).getByRole('button', { name: '安全' }))
+    expect(screen.getByLabelText('当前密码')).toHaveValue('')
+    expect(screen.getByTestId('route-location')).toHaveTextContent('/settings')
+  },
+)
 
 function knowledgeSummary() {
   return {
@@ -1414,8 +1492,11 @@ describe('App routes', () => {
       fireEvent.click(await screen.findByRole('button', { name: '退出登录' }))
     }
 
-    expect(await screen.findByRole('heading', { name: /从真实困惑.*找到可研究的问题。/ })).toBeVisible()
-    expect(screen.getByTestId('route-location')).toHaveTextContent('/')
+    // Logout replaces the session-scoped page tree; inspect the current DOM after navigation settles.
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /从真实困惑.*找到可研究的问题。/ })).toBeVisible()
+      expect(screen.getByTestId('route-location')).toHaveTextContent(/^\/$/)
+    })
   })
 
   it('resolves a first knowledge visit to one fixed release before loading its directory', async () => {
