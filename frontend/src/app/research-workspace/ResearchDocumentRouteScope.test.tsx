@@ -51,8 +51,18 @@ function document(id: string, plan: string) {
   }
 }
 
+const privateFailureDetails = 'Fixture-only document and source identifiers'
+const citationGuidance = /请检查关键判断的引用/
+const neutralFailure = '未能确认此版本。请查看当前文稿和完成检查后再试。'
+const inaccessibleFailure = '无法确认此版本。请检查登录状态或访问权限后再试。'
+
+type ConfirmationFixture = 'matching' | 'wrong-theory' | 'wrong-version' | {
+  rejection: { status: number; code: string }
+  diagnostic?: 'matching' | 'newer' | 'foreign' | 'failed' | 'not-provenance' | 'held'
+}
+
 function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitialProposals = false, withDraftRecovery = false,
-  confirmAs?: 'matching' | 'wrong-theory' | 'wrong-version') {
+  confirmAs?: ConfirmationFixture) {
   const a = document('draft-a', 'theory-a')
   const b = document('draft-b', 'theory-b')
   const task = {
@@ -69,6 +79,15 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
   let gate: Promise<void> | null = null
   const mutations: string[] = []
   const confirmationVersions: number[] = []
+  const diagnosticRequests: Request[] = []
+  const diagnosticDocument = (result: Exclude<Exclude<ConfirmationFixture, string>['diagnostic'], 'held'>) => Response.json({
+    document_id: result === 'foreign' ? b.document_id : a.document_id, version: result === 'newer' ? 4 : 3,
+    ready: false, blockers: [privateFailureDetails], pending_proposal_count: 0,
+    checks: [{ code: result === 'not-provenance' ? 'delivery_package' : 'critical_provenance', label: 'Fixture',
+      passed: false, detail: privateFailureDetails }],
+  })
+  let finishDiagnostic!: (response: Response) => void
+  const pendingDiagnostic = new Promise<Response>(resolve => { finishDiagnostic = resolve })
   const sessionReads: RequestCache[] = []
   let authenticatedSessionId = 'fixture-session'
   let heldProposalRead = false
@@ -81,6 +100,10 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
       mutations.push(request.method + ' ' + path)
       if (confirmAs && request.method === 'POST' && path === '/api/research-documents/draft-a/confirm') {
         confirmationVersions.push((await request.json()).expected_version)
+        if (typeof confirmAs === 'object') {
+          return Response.json({ error: { code: confirmAs.rejection.code, message: privateFailureDetails } },
+            { status: confirmAs.rejection.status })
+        }
         return Response.json({
           ...a, status: 'confirmed', revision_id: 'draft-a-4',
           theory_plan_id: confirmAs === 'wrong-theory' ? b.theory_plan_id : a.theory_plan_id,
@@ -88,6 +111,12 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
         })
       }
       return Response.json({ error: { code: 'fixture_read_only' } }, { status: 405 })
+    }
+    if (path === '/api/research-documents/draft-a/completion-gate' && typeof confirmAs === 'object') {
+      diagnosticRequests.push(request)
+      if (confirmAs.diagnostic === 'held') return pendingDiagnostic
+      if (confirmAs.diagnostic === 'failed') return Response.json({ error: { code: 'fixture_unavailable' } }, { status: 503 })
+      return diagnosticDocument(confirmAs.diagnostic)
     }
     if (path === '/api/session') {
       sessionReads.push(request.cache)
@@ -144,6 +173,7 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
     address, routeDoc, hold, awaitReady, rotateSession: () => view.rerender(app('fixture-new-session')),
     sessionReads: () => sessionReads.length, sessionRequestModes: () => sessionReads, rotateCookie: () => { authenticatedSessionId = 'fixture-replacement-session' },
     reads: () => reads, held: () => held, mutations, confirmationVersions, heldProposalRead: () => heldProposalRead, releaseProposals,
+    diagnosticRequests, finishDiagnostic, diagnosticDocument,
   }
 }
 
@@ -273,6 +303,72 @@ it.each(['matching', 'wrong-theory', 'wrong-version'] as const)('publishes only 
     expect(screen.queryByRole('link', { name: '制定研究方法' })).not.toBeInTheDocument()
     expect(screen.queryByLabelText('交付确认凭据')).not.toBeInTheDocument()
   }
+})
+
+it('shows only safe citation guidance after one post-rejection check of the current revision', async () => {
+  const f = setup('writing', true, false, false, {
+    rejection: { status: 409, code: 'validation_error' }, diagnostic: 'matching',
+  })
+  await f.awaitReady()
+  expect(f.diagnosticRequests).toHaveLength(0)
+  const button = screen.getByRole('button', { name: '确认版本' })
+  button.focus()
+  await act(async () => { fireEvent.click(button) })
+  expect(await screen.findByRole('alert')).toHaveTextContent(citationGuidance)
+  expect(button).toHaveFocus()
+  expect(button).toBeEnabled()
+  expect(screen.getByText('draft-a 合成正文')).toBeVisible()
+  expect(screen.queryByText(privateFailureDetails)).not.toBeInTheDocument()
+  expect(screen.queryByLabelText('交付确认凭据')).not.toBeInTheDocument()
+  expect(f.mutations).toEqual(['POST /api/research-documents/draft-a/confirm'])
+  expect(f.confirmationVersions).toEqual([3])
+  expect(f.diagnosticRequests).toHaveLength(1)
+  expect(f.diagnosticRequests[0].signal.aborted).toBe(false)
+})
+
+it.each(['newer', 'foreign', 'failed', 'not-provenance'] as const)('keeps the %s diagnostic failure neutral', async (diagnostic) => {
+  const f = setup('writing', true, false, false, {
+    rejection: { status: 409, code: 'validation_error' }, diagnostic,
+  })
+  await f.awaitReady()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '确认版本' })) })
+  expect(await screen.findByRole('alert')).toHaveTextContent(neutralFailure)
+  expect(screen.queryByText(citationGuidance)).not.toBeInTheDocument()
+  expect(screen.queryByText(privateFailureDetails)).not.toBeInTheDocument()
+  expect(f.mutations).toEqual(['POST /api/research-documents/draft-a/confirm'])
+  expect(f.diagnosticRequests).toHaveLength(1)
+})
+
+it.each([
+  [409, 'conflict', neutralFailure],
+  [404, 'not_found', inaccessibleFailure],
+  [403, 'forbidden', inaccessibleFailure],
+] as const)('does not read a private check on unrelated HTTP %s %s', async (status, code, expected) => {
+  const f = setup('writing', true, false, false, { rejection: { status, code } })
+  await f.awaitReady()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '确认版本' })) })
+  expect(await screen.findByRole('alert')).toHaveTextContent(expected)
+  expect(screen.queryByText(privateFailureDetails)).not.toBeInTheDocument()
+  expect(f.diagnosticRequests).toHaveLength(0)
+  expect(f.mutations).toEqual(['POST /api/research-documents/draft-a/confirm'])
+})
+
+it('aborts the diagnostic transport and does not carry its response into a replacement login for the same user', async () => {
+  const f = setup('writing', true, false, false, {
+    rejection: { status: 409, code: 'validation_error' }, diagnostic: 'held',
+  })
+  await f.awaitReady()
+  fireEvent.click(screen.getByRole('button', { name: '确认版本' }))
+  await waitFor(() => expect(f.diagnosticRequests).toHaveLength(1))
+  expect(await screen.findByRole('alert')).toHaveTextContent(neutralFailure)
+  f.rotateSession()
+  await f.awaitReady()
+  expect(f.diagnosticRequests[0].signal.aborted).toBe(true)
+  await act(async () => { f.finishDiagnostic(f.diagnosticDocument('matching')) })
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(screen.queryByLabelText('交付确认凭据')).not.toBeInTheDocument()
+  expect(f.mutations).toEqual(['POST /api/research-documents/draft-a/confirm'])
+  expect(f.diagnosticRequests).toHaveLength(1)
 })
 
 it.each([false, true])('does not submit an explicitly restored draft; changed cookie=%s', async (changedCookie) => {

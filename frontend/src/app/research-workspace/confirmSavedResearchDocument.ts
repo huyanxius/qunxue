@@ -3,6 +3,7 @@ import { confirmResearchDocument } from '../../api/researchWorkspace'
 type ConfirmedDocument = NonNullable<Awaited<ReturnType<typeof confirmResearchDocument>>['data']>
 type DocumentIdentity = Pick<ConfirmedDocument, 'document_id' | 'task_id'>
 type SavedRevision = DocumentIdentity & Pick<ConfirmedDocument, 'version'>
+type ConfirmationFailure = 'check-completion' | 'unavailable' | 'failed'
 
 type ConfirmationRequest = {
   origin: DocumentIdentity
@@ -10,6 +11,7 @@ type ConfirmationRequest = {
   isCurrent: () => boolean
   idempotencyKey: () => string
   onConfirmed: (document: ConfirmedDocument, expectedVersion: number) => Promise<void> | void
+  onRejected?: (saved: SavedRevision, failure: ConfirmationFailure) => Promise<void> | void
 }
 
 function sameDocument(origin: DocumentIdentity, value: DocumentIdentity) {
@@ -17,21 +19,34 @@ function sameDocument(origin: DocumentIdentity, value: DocumentIdentity) {
 }
 
 export async function confirmSavedResearchDocument({
-  origin, saveCurrentSection, isCurrent, idempotencyKey, onConfirmed,
+  origin, saveCurrentSection, isCurrent, idempotencyKey, onConfirmed, onRejected,
 }: ConfirmationRequest) {
   if (!isCurrent()) return
   const saved = await saveCurrentSection()
   // Saving and confirmation are separate user effects. A valid in-flight
   // save may finish after navigation; it must not start a new confirmation.
   if (!saved || !isCurrent() || !sameDocument(origin, saved)) return
-  const result = await confirmResearchDocument({
-    path: { document_id: saved.document_id },
-    headers: { 'Idempotency-Key': idempotencyKey() },
-    body: { expected_version: saved.version },
-  })
+  let result: Awaited<ReturnType<typeof confirmResearchDocument>>
+  try {
+    result = await confirmResearchDocument({
+      path: { document_id: saved.document_id },
+      headers: { 'Idempotency-Key': idempotencyKey() },
+      body: { expected_version: saved.version },
+    })
+  } catch {
+    if (isCurrent()) await onRejected?.(saved, 'failed')
+    return
+  }
   // Do not cancel a confirmation once the explicit action has been sent.
   // Its response can affect only the still-open originating view.
-  if (result.data && isCurrent() && sameDocument(origin, result.data)) {
-    await onConfirmed(result.data, saved.version)
+  if (!isCurrent()) return
+  if (result.data) {
+    if (sameDocument(origin, result.data)) await onConfirmed(result.data, saved.version)
+    return
   }
+  const status = result.response?.status
+  const failure = status === 409 && 'error' in result && result.error?.error?.code === 'validation_error'
+    ? 'check-completion'
+    : status === 401 || status === 403 || status === 404 ? 'unavailable' : 'failed'
+  await onRejected?.(saved, failure)
 }

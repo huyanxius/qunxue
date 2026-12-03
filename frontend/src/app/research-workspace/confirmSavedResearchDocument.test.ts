@@ -69,3 +69,55 @@ it('leaves the dispatched confirmation intact but does not publish its late resu
   await command
   expect(onConfirmed).not.toHaveBeenCalled()
 })
+
+
+it.each([
+  [409, 'validation_error', 'check-completion'],
+  [409, 'conflict', 'failed'],
+  [401, 'session_expired', 'unavailable'],
+  [403, 'forbidden', 'unavailable'],
+  [404, 'not_found', 'unavailable'],
+  [500, 'internal_server_error', 'failed'],
+] as const)('classifies only the current HTTP %s %s rejection without forwarding its body', async (status, code, failure) => {
+  confirm.mockResolvedValue({
+    response: new Response(null, { status }),
+    error: { error: { code, message: 'Fixture details must not be shown' } },
+  } as Result)
+  const onConfirmed = vi.fn()
+  const onRejected = vi.fn()
+  await confirmSavedResearchDocument({
+    origin, saveCurrentSection: async () => saved, isCurrent: () => true, idempotencyKey: () => 'stable-key', onConfirmed, onRejected,
+  })
+  expect(confirm).toHaveBeenCalledTimes(1)
+  expect(onConfirmed).not.toHaveBeenCalled()
+  expect(onRejected).toHaveBeenCalledExactlyOnceWith(saved, failure)
+})
+
+it('handles a confirmation transport failure as neutral feedback without a resend', async () => {
+  confirm.mockRejectedValue(new TypeError('Fixture transport details'))
+  const onRejected = vi.fn()
+  await confirmSavedResearchDocument({
+    origin, saveCurrentSection: async () => saved, isCurrent: () => true, idempotencyKey: () => 'stable-key', onConfirmed: vi.fn(), onRejected,
+  })
+  expect(confirm).toHaveBeenCalledTimes(1)
+  expect(onRejected).toHaveBeenCalledExactlyOnceWith(saved, 'failed')
+})
+
+it('does not publish a late rejected confirmation from an old view', async () => {
+  const receipt = delayed<Result>()
+  confirm.mockReturnValue(receipt.promise)
+  const isCurrent = vi.fn(() => true)
+  const onRejected = vi.fn()
+  const command = confirmSavedResearchDocument({
+    origin, saveCurrentSection: async () => saved, isCurrent, idempotencyKey: () => 'stable-key', onConfirmed: vi.fn(), onRejected,
+  })
+  await Promise.resolve()
+  expect(confirm).toHaveBeenCalledTimes(1)
+  isCurrent.mockReturnValue(false)
+  receipt.resolve({
+    response: new Response(null, { status: 409 }),
+    error: { error: { code: 'validation_error' } },
+  } as Result)
+  await command
+  expect(onRejected).not.toHaveBeenCalled()
+})
