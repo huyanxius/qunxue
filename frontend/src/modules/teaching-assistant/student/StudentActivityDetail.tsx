@@ -1,5 +1,5 @@
 import { BrandLoading } from '../../../ui/BrandLoading'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { DocumentSourceSegment, DocumentSourceView, DocumentWorkspace, DocumentWorkspaceToolbar, type ResearchMaterialSegment } from '../../research-materials'
 import type { StudentHistoryRecord } from '../studentHistoryModels'
 import { getTeachingSource, type getTeachingActivity } from '../teachingApi'
@@ -21,23 +21,37 @@ export function StudentActivityDetail({ activity, records, busy, onSave, onRun, 
   const [citation, setCitation] = useState<Citation | null>(null)
   const [sourceError, setSourceError] = useState('')
   const [reading, setReading] = useState(false)
-  const sourceRequest = useRef(0)
-  useEffect(() => () => { sourceRequest.current++ }, [])
+  const sourceRequest = useRef<AbortController | null>(null)
+  const cancelSourceRead = useCallback(() => {
+    const previous = sourceRequest.current
+    sourceRequest.current = null
+    previous?.abort()
+  }, [])
+  // The detail is keyed by activity; leaving it must also cancel the transport
+  // before it can interpret a delayed response as rejection of the next session.
+  useLayoutEffect(() => cancelSourceRead, [cancelSourceRead])
   const assignment = activity.kind === 'assignment_review'
   const result = assignment && activity.state !== 'published' ? null : activity.result
   const running = activity.state === 'running'
   const disabled = busy || running
   function change(patch: Partial<Activity['input']>) { setInput((value) => ({ ...value, ...patch })); onDirty(true) }
   async function readSource(value: Citation | null) {
-    const request = ++sourceRequest.current
+    cancelSourceRead()
+    const request = new AbortController()
+    sourceRequest.current = request
     setCitation(value); setReading(true); setSourceError(''); setSource(null)
     try {
-      const loaded = await getTeachingSource(activity.id)
+      const loaded = await getTeachingSource(activity.id, request.signal)
       if (request !== sourceRequest.current) return
       if (value && !loaded.items.some((item) => (!value.material_id || item.material_id === value.material_id) && (!value.document_id || item.document_id === value.document_id) && item.segments.some((segment) => segment.segment_id === value.segment_id))) throw new Error('当前原文中找不到这个引用位置，请刷新记录后重试。')
       setSource(loaded)
     } catch (e) { if (request === sourceRequest.current) setSourceError(e instanceof Error ? e.message : '原文读取失败。') }
-    finally { if (request === sourceRequest.current) setReading(false) }
+    finally {
+      if (request === sourceRequest.current) {
+        sourceRequest.current = null
+        setReading(false)
+      }
+    }
   }
   function citationButton(value: Citation, index: number) {
     return <button type="button" className="qx-button" key={`${value.segment_id}:${index}`} disabled={reading} onClick={() => void readSource(value)}>查看原文：{value.title || `依据 ${index + 1}`}</button>
@@ -86,7 +100,7 @@ export function StudentActivityDetail({ activity, records, busy, onSave, onRun, 
     <div className="courses-page__actions"><button type="button" className="qx-button" disabled={reading} onClick={() => void readSource(null)}>阅读本次材料</button></div>
     {reading ? <BrandLoading compact message="正在读取原文…" /> : null}
     {sourceError ? <p className="qx-message is-error" role="alert">{sourceError}</p> : null}
-    {source ? <DocumentWorkspace workspace={false}><DocumentWorkspaceToolbar workspace={false}><strong>{citation?.title || '本次材料原文'}</strong><button type="button" className="qx-button" onClick={() => { sourceRequest.current++; setSource(null) }}>收起原文</button></DocumentWorkspaceToolbar><DocumentSourceView railLabel="" empty={!sourceItems.some((item) => item.segments.length)} onPageChange={() => undefined}>
+    {source ? <DocumentWorkspace workspace={false}><DocumentWorkspaceToolbar workspace={false}><strong>{citation?.title || '本次材料原文'}</strong><button type="button" className="qx-button" onClick={() => { cancelSourceRead(); setSource(null) }}>收起原文</button></DocumentWorkspaceToolbar><DocumentSourceView railLabel="" empty={!sourceItems.some((item) => item.segments.length)} onPageChange={() => undefined}>
       {sourceItems.map((item, itemIndex) => <section key={itemIndex}><h4>{item.title}</h4>{item.segments.map((segment, index) => {
         const normalized: ResearchMaterialSegment = { segmentId: segment.segment_id, materialId: item.material_id || item.document_id || '', parseId: '', ordinal: index, kind: 'paragraph', text: segment.text, locator: { page: null, headingPath: [], paragraph: null, lineStart: null, lineEnd: null, charStart: null, charEnd: null } }
         return <DocumentSourceSegment key={segment.segment_id} segment={normalized} selected={citation?.segment_id === segment.segment_id} line={String(index + 1)} register={(_id, node) => { if (node && citation?.segment_id === segment.segment_id) node.scrollIntoView?.({ block: 'nearest' }) }} onSelect={() => setCitation({ material_id: item.material_id, document_id: item.document_id, segment_id: segment.segment_id, title: item.title, quote: segment.text })}>{segment.text}</DocumentSourceSegment>
