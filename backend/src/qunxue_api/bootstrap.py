@@ -306,6 +306,25 @@ def create_app(
         probe_task = None
         memory_task = None
         course_task = None
+        export_task = None
+
+        async def clean_exports():
+            while True:
+                work = asyncio.create_task(asyncio.to_thread(clean_expired_exports))
+                try:
+                    count = await asyncio.shield(work)
+                except asyncio.CancelledError:
+                    # Drain the one bounded transaction before disposing DB state.
+                    with suppress(Exception):
+                        await work
+                    raise
+                except Exception:
+                    logger.warning("Expired personal export cleanup failed; will retry.")
+                    count = 0
+                await asyncio.sleep(0.1 if count == 100 else 60)
+
+        # Also runs in mock mode: retention must not depend on model credentials.
+        export_task = asyncio.create_task(clean_exports(), name="qunxue-export-retention")
         if resolved_settings.runtime_mode != "mock":
 
             async def organize_courses():
@@ -339,6 +358,10 @@ def create_app(
         try:
             yield
         finally:
+            if export_task is not None:
+                export_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await export_task
             if course_task is not None:
                 course_task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -351,6 +374,10 @@ def create_app(
                 probe_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await probe_task
+
+    def clean_expired_exports() -> int:
+        with resolved_database.session() as session:
+            return SqliteAccountRepository(session).delete_expired_exports(now=datetime.now(UTC))
 
     def build_catalog_evidence_source(
         *,
