@@ -1,0 +1,37 @@
+# Merge into the EXISTING HTTPS server, preserve its certificate paths/static root/upstream port.
+# This snippet does not create a server or change production automatically.
+client_max_body_size 101m;
+client_body_timeout 120s;
+client_header_timeout 15s;
+send_timeout 60s;
+limit_req_status 429;
+limit_conn_status 429;
+limit_conn qunxue_clients 40;
+add_header X-Content-Type-Options nosniff always;
+add_header Referrer-Policy no-referrer always;
+add_header X-Frame-Options DENY always;
+# Report-only until shader, print, fonts and all connect destinations are verified in a browser.
+add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'" always;
+# HSTS only after all intended hosts serve working HTTPS; do not add includeSubDomains blindly.
+location ~ (^|/)\. { return 404; }
+location ~* ^/(backend|config|backups|knowledge|var|node_modules)/ { return 404; }
+location ~ ^/api/(session/(login|register|registration-code)|account/password-resets/request)$ {
+    limit_req zone=qunxue_auth burst=10 nodelay;
+    # Replace with VERIFIED existing backend port, e.g. the current PM2 port; do not guess.
+    proxy_pass http://127.0.0.1:BACKEND_PORT;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $remote_addr;
+}
+location /api/ {
+    limit_req zone=qunxue_api burst=40 nodelay;
+    proxy_pass http://127.0.0.1:BACKEND_PORT;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_buffering off;
+    proxy_read_timeout 600s;
+}
+# Auth and API limits are separate; campus NAT may need measured adjustments.
+# Keep health checks and graceful restart reachable; run nginx -t before any authorized reload.
