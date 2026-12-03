@@ -6,6 +6,12 @@ import { useAppLocale } from '../../i18n/appLocale'
 import type { ResearchAnalysisDecision } from './ResearchAnalysisCandidateCard'
 import { ResearchAnalysisWorkspace } from './ResearchAnalysisWorkspace'
 import { ResearchCyclePanel } from './ResearchCyclePanel'
+import {
+  codingPlanReceipt,
+  getCodingPlanReceiptCopy,
+  type CodingPlanReceipt,
+  type CodingPlanReceiptAction,
+} from './analysisCodingPlanReceipt'
 import { getAnalysisPanelReviewFeedback, type AnalysisReviewOutcome } from './analysisPanelReviewFeedback'
 import {
   attachAnalysisMemo,
@@ -28,6 +34,7 @@ import {
   transitionCodebookEntry,
 } from './researchAnalysisApi'
 import type {
+  AnalysisCodingPlan,
   ConfigureCodebookEntryInput,
   CreateAnalysisCodeInput,
   CreateAnalysisMemoInput,
@@ -54,9 +61,11 @@ type ResearchAnalysisPanelProps = {
   readonly refreshKey?: number
 }
 
-type ReviewNotice = {
+type ScopedOutcome = AnalysisReviewOutcome | { kind: 'codingPlan'; receipt: CodingPlanReceipt }
+
+type ScopedNotice = {
   readonly taskId: string
-  readonly outcome: AnalysisReviewOutcome | null
+  readonly outcome: ScopedOutcome | null
 }
 
 /**
@@ -75,15 +84,15 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
   const [cycleLoading, setCycleLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [cycleError, setCycleError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | ReviewNotice | null>(null)
+  const [notice, setNotice] = useState<string | ScopedNotice | null>(null)
   const loadGeneration = useRef(0)
   const abortRef = useRef<AbortController | null>(null)
   const cycleAbortRef = useRef<AbortController | null>(null)
-  const visibleNotice = typeof notice === 'string'
-    ? notice
-    : notice && notice.taskId === taskId && notice.outcome
-      ? getAnalysisPanelReviewFeedback(locale, notice.outcome)
-      : null
+  const scopedOutcome = typeof notice !== 'string' && notice?.taskId === taskId ? notice.outcome : null
+  const visibleNotice = typeof notice === 'string' ? notice
+    : scopedOutcome?.kind === 'codingPlan' ? getCodingPlanReceiptCopy(locale, scopedOutcome.receipt)
+    : scopedOutcome ? getAnalysisPanelReviewFeedback(locale, scopedOutcome)
+    : null
 
   useEffect(() => {
     setNotice((current) => current && typeof current !== 'string' && current.taskId !== taskId ? null : current)
@@ -153,12 +162,19 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
     }
   }, [snapshot, taskId])
 
-  async function withReviewNotice(outcome: AnalysisReviewOutcome, operation: () => Promise<unknown>) {
+  async function withScopedNotice(operation: () => Promise<ScopedOutcome | null>) {
     // The pending ticket hides the previous result. Only its own successful action can finish it.
-    const pending: ReviewNotice = { taskId, outcome: null }
+    const pending: ScopedNotice = { taskId, outcome: null }
     setNotice(pending)
-    await operation()
+    const outcome = await operation()
     setNotice((current) => current === pending ? { taskId, outcome } : current)
+  }
+
+  async function withReviewNotice(outcome: AnalysisReviewOutcome, operation: () => Promise<unknown>) {
+    await withScopedNotice(async () => {
+      await operation()
+      return outcome
+    })
   }
 
   async function refreshAfter(operation: () => Promise<unknown>, done: string | AnalysisReviewOutcome) {
@@ -213,20 +229,23 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
     })
   }
 
+  async function updateCodingPlan(action: CodingPlanReceiptAction, operation: () => Promise<AnalysisCodingPlan>) {
+    await withScopedNotice(async () => {
+      const updated = await operation()
+      setSnapshot((current) => current
+        ? { ...current, coding_plans: (current.coding_plans ?? []).map((plan) => plan.plan_id === updated.plan_id ? updated : plan) }
+        : current)
+      const receipt = codingPlanReceipt(action, updated)
+      return receipt ? { kind: 'codingPlan', receipt } : null
+    })
+  }
+
   async function decidePlan(planId: string, body: DecideCodingPlanInput) {
-    const updated = await decideCodingPlan(taskId, planId, body)
-    setSnapshot((current) => current
-      ? { ...current, coding_plans: (current.coding_plans ?? []).map((plan) => plan.plan_id === updated.plan_id ? updated : plan) }
-      : current)
-    setNotice(updated.status === 'applied' ? '编码计划已应用，原文标记已回写。' : '编码计划已保存。')
+    await updateCodingPlan('decision', () => decideCodingPlan(taskId, planId, body))
   }
 
   async function revokePlan(planId: string, body: RevokeCodingPlanInput) {
-    const updated = await revokeCodingPlan(taskId, planId, body)
-    setSnapshot((current) => current
-      ? { ...current, coding_plans: (current.coding_plans ?? []).map((plan) => plan.plan_id === updated.plan_id ? updated : plan) }
-      : current)
-    setNotice('编码计划已撤销，既有代码保留。')
+    await updateCodingPlan('revoke', () => revokeCodingPlan(taskId, planId, body))
     onChanged?.()
   }
 
