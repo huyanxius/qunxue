@@ -16,6 +16,7 @@ import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { BrandLoading } from '../../ui/BrandLoading'
 import type { M5GenerationAttempt } from './M5GenerationState'
 import { M5ResearchDeliveryPanel } from './M5ResearchDeliveryPanel'
+import { withDocumentConfirmationOwner } from './researchDocumentConfirmationOwner'
 import { useResearchDocumentReadOwner } from './researchDocumentReadOwner'
 import { useM5DeliveryReads, type M5DeliveryScope, type M5KnownHistory, type M5RevisionReceipt } from './useM5DeliveryReads'
 
@@ -143,12 +144,16 @@ export function M5ResearchDeliveryController({
   async function confirm() {
     requireCurrentWriteTarget()
     const document = requireDocument()
-    await confirmM5ResearchDocument({
-      documentId: document.documentId,
-      expectedVersion: document.version,
-      idempotencyKey: requestKey(),
+    await withDocumentConfirmationOwner(ownRead, async ({ transport, isRetired }) => {
+      await confirmM5ResearchDocument({
+        documentId: document.documentId,
+        expectedVersion: document.version,
+        idempotencyKey: requestKey(),
+      }, transport)
+      if (isRetired()) return
+      const refreshed = await refresh()
+      if (refreshed && !isRetired()) onChanged()
     })
-    if (await refresh()) onChanged()
   }
 
   async function exportPackage(format: M5ExportFormat) {
