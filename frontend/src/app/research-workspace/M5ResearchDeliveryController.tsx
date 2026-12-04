@@ -15,13 +15,14 @@ import { streamAgentTurn, type AgentEvent } from '../../modules/research-agent'
 import { BrandLoading } from '../../ui/BrandLoading'
 import type { M5GenerationAttempt } from './M5GenerationState'
 import { M5ResearchDeliveryPanel } from './M5ResearchDeliveryPanel'
-import { useM5DeliveryReads, type M5ConfirmationReceipt, type M5DeliveryScope } from './useM5DeliveryReads'
+import { useM5DeliveryReads, type M5DeliveryScope, type M5KnownHistory, type M5RevisionReceipt } from './useM5DeliveryReads'
 
 type Props = {
   scope: M5DeliveryScope
   displayed: Pick<M5ResearchDocument, 'revisionId' | 'version'> | null
-  receipt: M5ConfirmationReceipt | null
+  receipt: M5RevisionReceipt | null
   readInitialHistory?: M5InitialHistoryReader
+  knownHistory?: M5KnownHistory | null
   conversationId: string | null
   saveState: 'saved' | 'saving' | 'unsaved'
   onChanged(): void
@@ -45,12 +46,13 @@ export function M5ResearchDeliveryController({
   displayed,
   receipt,
   readInitialHistory,
+  knownHistory,
   conversationId,
   saveState,
   onChanged,
 }: Props) {
   const { taskId, theoryPlanId } = scope
-  const { state, verification, historyPending, failure, refresh, retry } = useM5DeliveryReads(scope, displayed, receipt, readInitialHistory)
+  const { state, verification, historyPending, failure, refresh, retry } = useM5DeliveryReads(scope, displayed, receipt, readInitialHistory, knownHistory)
   const documentId = state?.document?.documentId
   const revisionId = state?.document?.revisionId
   const version = state?.document?.version
@@ -97,7 +99,12 @@ export function M5ResearchDeliveryController({
     onChanged()
   }
 
+  function requireCurrentWriteTarget() {
+    if (verification !== null || saveState !== 'saved') throw new Error('请先检查当前文稿的交付状态。')
+  }
+
   async function acceptProposal(proposalId: string) {
+    requireCurrentWriteTarget()
     await acceptM5Proposal({
       proposalId,
       expectedDocumentVersion: state?.document?.version ?? null,
@@ -107,11 +114,13 @@ export function M5ResearchDeliveryController({
   }
 
   async function rejectProposal(proposalId: string, reason: string) {
+    requireCurrentWriteTarget()
     await rejectM5Proposal({ proposalId, reason, idempotencyKey: requestKey() })
     if (await refresh()) onChanged()
   }
 
   async function restoreVersion(version: number) {
+    requireCurrentWriteTarget()
     const document = requireDocument()
     await restoreM5ResearchDocument({
       documentId: document.documentId,
@@ -124,7 +133,7 @@ export function M5ResearchDeliveryController({
   }
 
   async function confirm() {
-    if (verification !== null) throw new Error('请先检查当前文稿的交付状态。')
+    requireCurrentWriteTarget()
     const document = requireDocument()
     await confirmM5ResearchDocument({
       documentId: document.documentId,
