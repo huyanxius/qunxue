@@ -16251,6 +16251,10 @@ export type CreateResearchAnalysisCodeErrors = {
      */
     404: ErrorResponse;
     /**
+     * Conflict
+     */
+    409: ErrorResponse;
+    /**
      * Unprocessable Entity
      */
     422: ErrorResponse;
@@ -16298,6 +16302,10 @@ export type DecideResearchAnalysisCodeErrors = {
      * Not Found
      */
     404: ErrorResponse;
+    /**
+     * Conflict
+     */
+    409: ErrorResponse;
     /**
      * Unprocessable Entity
      */
