@@ -1,13 +1,30 @@
 """Typed composition seams for application resources."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, TypedDict
 from uuid import UUID
 
+from qunxue_api.adapters.sqlite.research_document_proposal import (
+    SqliteResearchDocumentProposalRepository,
+)
+from qunxue_api.adapters.sqlite.research_method_repository import SqliteMethodPlanRepository
+from qunxue_api.adapters.sqlite.research_task_repository import SqliteResearchTaskRepository
+from qunxue_api.adapters.sqlite.theory_matching import (
+    SqliteMatchingRequestRepository,
+    SqliteMatchRunRepository,
+)
 from qunxue_api.adapters.theory_evidence import CatalogTheoryEvidenceSource, TheoryProfileRetriever
 from qunxue_api.modules.knowledge_catalog import KnowledgeCatalog
+from qunxue_api.modules.research_analysis import ResearchAnalysisHandoff
 from qunxue_api.modules.research_cycle import CycleEvidence
-from qunxue_api.modules.theory_matching import TheoryEvidenceSource
+from qunxue_api.modules.research_framework import ResearchDocumentProposalSnapshot
+from qunxue_api.modules.research_method import MethodPlanService, MethodPlanSnapshot
+from qunxue_api.modules.theory_matching import (
+    ConfirmedTheoryPlanSnapshot,
+    MatchRunSnapshot,
+    TheoryEvidenceSource,
+)
 
 
 class ConfirmedAnalysisEvidenceReader(Protocol):
@@ -39,4 +56,48 @@ def build_theory_evidence_source(
         catalog,
         retriever=retriever,
         get_confirmed_analysis_evidence=read_confirmed_analysis,
+    )
+
+
+class ResearchDocumentWiring(TypedDict):
+    """Required production wiring apart from the request-owned document and write ledger."""
+
+    research_tasks: SqliteResearchTaskRepository
+    get_theory_plan: Callable[[UUID], ConfirmedTheoryPlanSnapshot | None]
+    get_match_run: Callable[[UUID], MatchRunSnapshot | None]
+    list_proposals_for_task: Callable[[UUID], tuple[ResearchDocumentProposalSnapshot, ...]]
+    list_actionable_proposals_for_task: Callable[
+        [UUID], tuple[ResearchDocumentProposalSnapshot, ...]
+    ]
+    owns_match_run: Callable[..., bool]
+    formal_analysis_handoff: Callable[..., ResearchAnalysisHandoff]
+    get_method_plan: Callable[[UUID], MethodPlanSnapshot | None]
+    invalidate_method_plan: Callable[[UUID, str], None]
+
+
+def build_research_document_wiring(
+    *,
+    task_repository: SqliteResearchTaskRepository,
+    match_runs: SqliteMatchRunRepository,
+    matching_requests: SqliteMatchingRequestRepository,
+    proposals: SqliteResearchDocumentProposalRepository,
+    read_formal_analysis: Callable[..., ResearchAnalysisHandoff],
+    method_plans: SqliteMethodPlanRepository,
+    method_plan_service: MethodPlanService,
+) -> ResearchDocumentWiring:
+    """Bind only existing request-local resources; the caller owns the transaction."""
+
+    def invalidate_method_plan(task_id: UUID, reason: str) -> None:
+        method_plan_service.mark_stale_for_task(task_id=task_id, reason=reason)
+
+    return ResearchDocumentWiring(
+        research_tasks=task_repository,
+        get_theory_plan=match_runs.get_confirmed_plan,
+        get_match_run=match_runs.get,
+        list_proposals_for_task=proposals.list_for_task,
+        list_actionable_proposals_for_task=proposals.list_actionable_for_task,
+        owns_match_run=matching_requests.owns,
+        formal_analysis_handoff=read_formal_analysis,
+        get_method_plan=method_plans.latest_for_task,
+        invalidate_method_plan=invalidate_method_plan,
     )

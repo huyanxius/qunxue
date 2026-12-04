@@ -165,7 +165,11 @@ from qunxue_api.api.routes.session import router as session_router
 from qunxue_api.api.routes.shared_knowledge import router as shared_knowledge_router
 from qunxue_api.api.routes.teaching import router as teaching_router
 from qunxue_api.api.routes.transcription import router as transcription_router
-from qunxue_api.app_resources import AppResources, build_theory_evidence_source
+from qunxue_api.app_resources import (
+    AppResources,
+    build_research_document_wiring,
+    build_theory_evidence_source,
+)
 from qunxue_api.application import (
     DisciplinaryAgentApplication,
     ProfessionalMaterialsApplication,
@@ -944,7 +948,7 @@ def create_app(
     app.state.research_start_application_scope = research_start_application_scope
 
     def build_research_document_application(
-        session, *, documents: ResearchDocumentService
+        session: Session, *, documents: ResearchDocumentService
     ) -> ResearchDocumentApplication:
         match_runs = SqliteMatchRunRepository(session)
         method_plans = SqliteMethodPlanRepository(session)
@@ -954,19 +958,15 @@ def create_app(
         analysis_application = build_research_analysis_application(session)
         return ResearchDocumentApplication(
             documents=documents,
-            research_tasks=SqliteResearchTaskRepository(session),
             mutations=SqliteResearchDocumentMutationRepository(session),
-            get_theory_plan=match_runs.get_confirmed_plan,
-            get_match_run=match_runs.get,
-            list_proposals_for_task=proposals.list_for_task,
-            list_actionable_proposals_for_task=proposals.list_actionable_for_task,
-            owns_match_run=matching_requests.owns,
-            formal_analysis_handoff=analysis_application.formal_handoff,
-            get_method_plan=method_plans.latest_for_task,
-            invalidate_method_plan=(
-                lambda task_id, reason: method_plan_service.mark_stale_for_task(
-                    task_id=task_id, reason=reason
-                )
+            **build_research_document_wiring(
+                task_repository=SqliteResearchTaskRepository(session),
+                match_runs=match_runs,
+                matching_requests=matching_requests,
+                proposals=proposals,
+                read_formal_analysis=analysis_application.formal_handoff,
+                method_plans=method_plans,
+                method_plan_service=method_plan_service,
             ),
         )
 
@@ -996,19 +996,15 @@ def create_app(
             analysis_application = build_research_analysis_application(session)
             document_application = ResearchDocumentApplication(
                 documents=documents,
-                research_tasks=SqliteResearchTaskRepository(session),
                 mutations=SqliteResearchDocumentMutationRepository(session),
-                get_theory_plan=match_runs.get_confirmed_plan,
-                get_match_run=match_runs.get,
-                list_proposals_for_task=proposal_repository.list_for_task,
-                list_actionable_proposals_for_task=(proposal_repository.list_actionable_for_task),
-                owns_match_run=matching_requests.owns,
-                formal_analysis_handoff=analysis_application.formal_handoff,
-                get_method_plan=method_plans.latest_for_task,
-                invalidate_method_plan=(
-                    lambda task_id, reason: method_plan_service.mark_stale_for_task(
-                        task_id=task_id, reason=reason
-                    )
+                **build_research_document_wiring(
+                    task_repository=SqliteResearchTaskRepository(session),
+                    match_runs=match_runs,
+                    matching_requests=matching_requests,
+                    proposals=proposal_repository,
+                    read_formal_analysis=analysis_application.formal_handoff,
+                    method_plans=method_plans,
+                    method_plan_service=method_plan_service,
                 ),
             )
             yield ResearchDocumentProposalApplication(
@@ -1105,19 +1101,15 @@ def create_app(
             )
             document_application = ResearchDocumentApplication(
                 documents=document_service,
-                research_tasks=task_repository,
                 mutations=SqliteResearchDocumentMutationRepository(session),
-                get_theory_plan=match_runs.get_confirmed_plan,
-                get_match_run=match_runs.get,
-                list_proposals_for_task=proposal_repository.list_for_task,
-                list_actionable_proposals_for_task=(proposal_repository.list_actionable_for_task),
-                owns_match_run=matching_requests.owns,
-                formal_analysis_handoff=analysis_application.formal_handoff,
-                get_method_plan=method_plans.latest_for_task,
-                invalidate_method_plan=(
-                    lambda task_id, reason: method_plan_service.mark_stale_for_task(
-                        task_id=task_id, reason=reason
-                    )
+                **build_research_document_wiring(
+                    task_repository=task_repository,
+                    match_runs=match_runs,
+                    matching_requests=matching_requests,
+                    proposals=proposal_repository,
+                    read_formal_analysis=analysis_application.formal_handoff,
+                    method_plans=method_plans,
+                    method_plan_service=method_plan_service,
                 ),
             )
             proposal_service = ResearchDocumentProposalService(
