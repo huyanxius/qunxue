@@ -34,6 +34,8 @@ from qunxue_api.modules.agent_conversation import (
 )
 from qunxue_api.modules.billing import CreditsDepleted
 
+from .agent_theory_presentation import project_theory_plan_presentation
+
 _MATERIAL_TOOL_NAMES = frozenset({"search_research_materials", "read_research_material_context"})
 _DELETED_MATERIAL_ANSWER = "该回答引用的个人研究材料已删除，原回答内容已隐藏。"
 _DELETED_MATERIAL_TRACE_DETAIL = "个人研究材料已删除，历史工具结果已隐藏。"
@@ -119,11 +121,8 @@ class SqliteConversationRepository:
                 .order_by(AgentMessageRow.sequence)
             )
         )
-        run_attachments = {
-            run.turn_id: {
-                str(item["material_id"]): str(item["parse_id"])
-                for item in (run.material_attachments or [])
-            }
+        completed_runs = {
+            run.turn_id: run
             for run in self._session.scalars(
                 select(AgentRunRow).where(
                     AgentRunRow.conversation_id == str(conversation_id),
@@ -132,16 +131,16 @@ class SqliteConversationRepository:
                 )
             )
         }
+        run_attachments = {
+            turn_id: {
+                str(item["material_id"]): str(item["parse_id"])
+                for item in (run.material_attachments or [])
+            }
+            for turn_id, run in completed_runs.items()
+        }
         run_summaries = {
-            row.turn_id: tuple(dict(item) for item in (row.tool_summary or []))
-            for row in self._session.scalars(
-                select(AgentRunRow).where(
-                    AgentRunRow.conversation_id == str(conversation_id),
-                    AgentRunRow.status == "completed",
-                    AgentRunRow.turn_id.is_not(None),
-                )
-            )
-            if row.turn_id is not None
+            turn_id: tuple(dict(item) for item in (run.tool_summary or []))
+            for turn_id, run in completed_runs.items()
         }
         turns: list[AgentTurn] = []
         for index in range(0, len(messages), 2):
@@ -196,6 +195,16 @@ class SqliteConversationRepository:
                     evidence_ids=frozenset(item.citation_id for item in citations),
                     tool_summary=tool_summary,
                     canvas_patches=canvas_patches,
+                    theory_plan_presentation=(
+                        None
+                        if deleted_citation or unavailable_trace_material_ids
+                        else project_theory_plan_presentation(
+                            completed_runs.get(user_row.turn_id),
+                            owner=row.user_id,
+                            task_id=row.current_research_task_id,
+                            assistant_answer=assistant_row.content,
+                        )
+                    ),
                 )
             )
         all_patches = [patch for turn in turns for patch in turn.canvas_patches]

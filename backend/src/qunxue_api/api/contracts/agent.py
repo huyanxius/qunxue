@@ -84,6 +84,20 @@ class AgentResearchMapResponse(BaseModel):
     relations: list[AgentResearchMapRelationResponse]
 
 
+class AgentTheoryPlanPresentationResponse(BaseModel):
+    """Identity only; rendering a draft does not authorize its confirmation."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    proposal_id: UUID
+    proposal_hash: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    source_run_id: UUID
+    source_turn_id: UUID
+    match_run_id: UUID
+    match_snapshot_version: int = Field(ge=1)
+    knowledge_release_id: str
+
+
 class AgentTurnResponse(BaseModel):
     turn_id: UUID
     user: AgentMessageResponse
@@ -91,6 +105,9 @@ class AgentTurnResponse(BaseModel):
     tool_traces: list[AgentToolTraceResponse] = Field(default_factory=list)
     knowledge_release_id: str | None = None
     canvas_patches: list[AgentResearchMapPatchResponse] = Field(default_factory=list)
+    theory_plan_presentation: AgentTheoryPlanPresentationResponse | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class AgentConversationSummaryResponse(BaseModel):
