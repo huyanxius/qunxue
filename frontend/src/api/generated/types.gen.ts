@@ -3456,7 +3456,10 @@ export type ErrorCode = 'unauthenticated' | 'session_expired' | 'forbidden' | 'n
  * ErrorDetail
  */
 export type ErrorDetail = {
-    code: ErrorCode;
+    /**
+     * Code
+     */
+    code: ErrorCode | 'VALIDATION_ERROR';
     /**
      * Message
      */
@@ -19948,6 +19951,10 @@ export type CreateTeachingActivityData = {
 
 export type CreateTeachingActivityErrors = {
     /**
+     * Conflict
+     */
+    409: ErrorResponse;
+    /**
      * Unprocessable Entity
      */
     422: ErrorResponse;
@@ -20013,6 +20020,10 @@ export type UpdateTeachingSettingsData = {
 };
 
 export type UpdateTeachingSettingsErrors = {
+    /**
+     * Conflict
+     */
+    409: ErrorResponse;
     /**
      * Unprocessable Entity
      */
@@ -20080,6 +20091,10 @@ export type UpdateTeachingActivityData = {
 
 export type UpdateTeachingActivityErrors = {
     /**
+     * Conflict
+     */
+    409: ErrorResponse;
+    /**
      * Unprocessable Entity
      */
     422: ErrorResponse;
@@ -20116,6 +20131,10 @@ export type PublishTeachingActivityData = {
 
 export type PublishTeachingActivityErrors = {
     /**
+     * Conflict
+     */
+    409: ErrorResponse;
+    /**
      * Unprocessable Entity
      */
     422: ErrorResponse;
@@ -20151,6 +20170,10 @@ export type RunTeachingActivityData = {
 };
 
 export type RunTeachingActivityErrors = {
+    /**
+     * Conflict
+     */
+    409: ErrorResponse;
     /**
      * Unprocessable Entity
      */

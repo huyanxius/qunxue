@@ -1,4 +1,5 @@
 from enum import StrEnum
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -75,7 +76,9 @@ class ModelMetadata(BaseModel):
 
 
 class ErrorDetail(BaseModel):
-    code: ErrorCode
+    # Existing teaching conflicts used the uppercase wire code. Keep it out of
+    # the canonical enum used to normalize non-teaching errors.
+    code: ErrorCode | Literal["VALIDATION_ERROR"]
     message: str
     trace_id: str
 
