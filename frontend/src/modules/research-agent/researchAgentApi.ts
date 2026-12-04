@@ -15,6 +15,7 @@ import type {
   AgentResearchJourneyResponse,
   AgentRunStopResponse,
   AgentTurnRequest as AgentTurnRequestDto,
+  AgentTurnResponse as AgentTurnResponseDto,
 } from '../../api/generated'
 import type {
   AgentCitation,
@@ -22,6 +23,8 @@ import type {
   AgentConversationSummary,
   AgentEvent,
   AgentResearchMapPatch,
+  AgentTheoryPlanPresentation,
+  AgentTurn,
   AgentTurnRequest,
   AgentRunStopResult,
 } from './model'
@@ -144,7 +147,7 @@ export function parseAgentEventStream(stream: string): AgentEvent[] {
       && Array.isArray(payload.conversation.turns)) {
       events.push({
         type: eventName,
-        conversation: payload.conversation as unknown as AgentConversation,
+        conversation: readCompletedPresentations(payload.conversation as LegacyAgentConversation),
         knowledge_release_id: String(payload.knowledge_release_id ?? ''),
       })
     } else if (eventName === 'turn_interrupted') {
@@ -182,6 +185,51 @@ const researchRelationKinds = new Set(['explains', 'supports', 'challenges', 'de
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+type PresentationDto = NonNullable<AgentTurnResponseDto['theory_plan_presentation']>
+type LegacyAgentTurn = Omit<AgentTurn, 'theory_plan_presentation'>
+type LegacyAgentConversation = Omit<AgentConversation, 'turns'> & { turns: LegacyAgentTurn[] }
+const presentationUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+function isPresentationUuid(value: unknown): value is string {
+  return typeof value === 'string' && presentationUuid.test(value)
+}
+
+function readPresentation(value: unknown, turnId: string): AgentTheoryPlanPresentation | undefined {
+  if (!isRecord(value)) return
+  const {
+    proposal_id, proposal_hash, source_run_id, source_turn_id, match_run_id,
+    match_snapshot_version, knowledge_release_id,
+  } = value
+  if (!isPresentationUuid(proposal_id) || !isPresentationUuid(source_run_id)
+    || !isPresentationUuid(match_run_id) || !isPresentationUuid(source_turn_id)
+    || source_turn_id !== turnId
+    || typeof proposal_hash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(proposal_hash)
+    || typeof match_snapshot_version !== 'number' || !Number.isSafeInteger(match_snapshot_version)
+    || match_snapshot_version < 1
+    || typeof knowledge_release_id !== 'string' || !knowledge_release_id.length) return
+  return {
+    proposal_id, proposal_hash, source_run_id, source_turn_id, match_run_id,
+    match_snapshot_version, knowledge_release_id,
+  } satisfies PresentationDto
+}
+
+function readCompletedPresentations(conversation: LegacyAgentConversation): AgentConversation {
+  // Older summary-only readbacks have no completed turn to decode.
+  if (!Array.isArray(conversation.turns)) return conversation
+  return {
+    ...conversation,
+    turns: conversation.turns.map((value: unknown): AgentTurn => {
+      // Keep legacy conversation fields intact; only the optional turn-level
+      // reference is decoded. A tool trace is never a fallback for it.
+      if (!isRecord(value) || !Object.hasOwn(value, 'theory_plan_presentation')) return value as LegacyAgentTurn
+      const { theory_plan_presentation: raw, ...rest } = value
+      const turn = rest as LegacyAgentTurn
+      const presentation = raw === null ? null : readPresentation(raw, turn.turn_id)
+      return presentation === undefined ? turn : { ...turn, theory_plan_presentation: presentation }
+    }),
+  }
 }
 
 function isResearchMapNode(value: unknown): boolean {
@@ -235,8 +283,7 @@ export async function getAgentConversation(
   if (!response) throw error
   if (!response.ok) throw new Error('无法加载这段对话')
   if (data === undefined) throw error
-  // The transport schema types message roles as strings; retain the Agent view's existing union.
-  return data as AgentConversation
+  return readCompletedPresentations(data as LegacyAgentConversation)
 }
 
 export async function renameAgentConversation(conversationId: string, title: string): Promise<AgentConversationSummary> {
@@ -469,5 +516,5 @@ export async function saveCanvasNode(conversationId: string, nodeId: string, bod
   if (!result.data) {
     throw new Error(result.response.status === 409 ? '卡片已在另一处更新。你的草稿仍保留，请载入最新版本后核对。' : '卡片未保存，请检查连接后重试。')
   }
-  return result.data as AgentConversation
+  return readCompletedPresentations(result.data as LegacyAgentConversation)
 }
