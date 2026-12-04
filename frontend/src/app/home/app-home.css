@@ -3,6 +3,7 @@
   --work-home-ink: light-dark(#171816, #e3e4e2);
   --work-home-muted: light-dark(#6b6c66, #acada8);
   --work-home-line: light-dark(rgb(23 24 22 / 12%), rgb(158 162 154 / 0.12));
+  --work-home-focus-ring: light-dark(#1c5f89, #7da6bf);
   position: relative;
   min-height: 100dvh;
   overflow: hidden;
@@ -350,7 +351,7 @@
 .workbench-destination:focus-visible,
 .work-home__start:focus-visible,
 .work-home__views a:focus-visible {
-  outline: 2px solid light-dark(#1c5f89, #7da6bf);
+  outline: 2px solid var(--work-home-focus-ring);
   outline-offset: 4px;
 }
 
