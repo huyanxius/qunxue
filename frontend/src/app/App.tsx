@@ -244,6 +244,8 @@ export function AppRoutes({
   const authenticatedSessionId = account.sessionState.status === 'authenticated'
     ? account.sessionState.session.sessionId
     : null
+  // Query eviction does not clear component-local drafts, passwords or export links.
+  const pageSessionKey = JSON.stringify([authenticatedUserId, authenticatedSessionId])
   const protectedRoute = (element: ReactNode) => (
     <ProtectedRoute sessionState={resolvedSessionState}>{element}</ProtectedRoute>
   )
@@ -252,7 +254,7 @@ export function AppRoutes({
   )
 
   return (
-    <RailStateProvider>
+    <RailStateProvider key={pageSessionKey}>
       <RouteMotionSurface>
         <Routes location={settingsOpen ? settingsBackground ?? { pathname: '/app' } : location}>
       <Route
