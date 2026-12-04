@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
 import { PrivateQuerySessionContext } from '../../../query/privateQueryKey'
 import type { SharedCourse } from '../../shared-knowledge'
@@ -40,6 +41,7 @@ function deferred() {
   return { promise, resolve }
 }
 function setup(replace: (path: string, request: Request) => Response | Promise<Response> | undefined) {
+  const queryClient = new QueryClient()
   const requests: Request[] = []
   vi.stubGlobal('fetch', (request: Request) => {
     requests.push(request)
@@ -53,9 +55,9 @@ function setup(replace: (path: string, request: Request) => Response | Promise<R
     if (route === sourcePath) return response({ items: [] })
     throw new Error('Unexpected request ' + request.method + ' ' + route)
   })
-  const view = (scope = course, identity = session) => <PrivateQuerySessionContext.Provider value={identity}>
+  const view = (scope = course, identity = session) => <QueryClientProvider client={queryClient}><PrivateQuerySessionContext.Provider value={identity}>
     <TeacherTeachingPanel course={scope} />
-  </PrivateQuerySessionContext.Provider>
+  </PrivateQuerySessionContext.Provider></QueryClientProvider>
   const mounted = render(view())
   return {
     requests,

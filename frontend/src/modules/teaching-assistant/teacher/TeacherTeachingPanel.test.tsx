@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { AppLocaleContext, type AppLocale } from '../../../i18n/appLocale'
 import { PrivateQuerySessionContext } from '../../../query/privateQueryKey'
@@ -18,6 +19,7 @@ afterEach(() => { cleanup(); vi.useRealTimers() })
 const rubric = [{ id: 'a', title: '论点', max_score: 30 }, { id: 'b', title: '证据', max_score: 40 }, { id: 'c', title: '结构', max_score: 30 }]
 const course = { id: 'course', name: '课堂研究', description: '', access: 'owner' as const, sharingEnabled: true, shareToken: null, readyDocumentCount: 0, documents: [] }
 const session = { sessionId: 'teacher-session-a', user: { userId: 'teacher' } }
+let queryClient: QueryClient
 
 function teacherPanel(
   selectedCourse: SharedCourse = course,
@@ -25,14 +27,15 @@ function teacherPanel(
   locale: AppLocale = 'zh-CN',
 ) {
   return (
-    <AppLocaleContext.Provider value={{ locale, setLocale: () => {}, text: (zh, en) => locale === 'en-US' ? en : zh }}>
+    <QueryClientProvider client={queryClient}><AppLocaleContext.Provider value={{ locale, setLocale: () => {}, text: (zh, en) => locale === 'en-US' ? en : zh }}>
       <PrivateQuerySessionContext.Provider value={identity}>
         <TeacherTeachingPanel course={selectedCourse} />
       </PrivateQuerySessionContext.Provider>
-    </AppLocaleContext.Provider>
+    </AppLocaleContext.Provider></QueryClientProvider>
   )
 }
 beforeEach(() => {
+  queryClient = new QueryClient()
   vi.clearAllMocks()
   vi.mocked(api.getTeachingSettings).mockResolvedValue({ course_id: 'course', version: 0, objectives: '', rubric })
   vi.mocked(api.listTeachingActivities).mockResolvedValue([])
