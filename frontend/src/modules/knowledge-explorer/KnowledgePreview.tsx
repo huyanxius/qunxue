@@ -1,6 +1,7 @@
+import { useReducedMotion } from '../../styles/useReducedMotion'
 import { BrandLoading } from '../../ui/BrandLoading'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type {
   AnchorHTMLAttributes,
   ComponentType,
@@ -55,6 +56,7 @@ export function KnowledgePreview({
   LinkComponent?: ComponentType<LinkAdapterProps>
 }) {
   const preview = useKnowledgeHomePreview()
+  const reducedMotion = useReducedMotion()
   const journeyRef = useRef<HTMLDivElement>(null)
   const journeyTrackRef = useRef<HTMLDivElement>(null)
   const releaseTimerRef = useRef<number | null>(null)
@@ -96,23 +98,26 @@ export function KnowledgePreview({
     if (releaseTimerRef.current !== null) window.clearTimeout(releaseTimerRef.current)
   }, [])
 
-  useEffect(() => {
+  const hasJourney = preview.isSuccess && showcase.isSuccess
+  useLayoutEffect(() => {
     const journey = journeyRef.current
     const track = journeyTrackRef.current
-    if (!journey || !track || showcase.data?.length === 0) return
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    if (reducedMotion || !hasJourney || !journey || !track) return
+    const cards = Array.from(track.querySelectorAll<HTMLElement>('.knowledge-journey__card'))
+    if (cards.length === 0) return
 
-    let frame = 0
-    function paintJourney() {
-      frame = 0
-      const rect = journey!.getBoundingClientRect()
+    let frame: number | undefined
+    let active = true
+    const paintJourney = () => {
+      frame = undefined
+      if (!active) return
+      const rect = journey.getBoundingClientRect()
       const startAt = window.innerHeight * 1.35
-      const endAt = -journey!.offsetHeight * 0.45
+      const endAt = -journey.offsetHeight * 0.45
       const progress = Math.min(1, Math.max(0, (startAt - rect.top) / (startAt - endAt)))
       const eased = progress * progress * (3 - 2 * progress)
-      const cards = Array.from(track!.querySelectorAll<HTMLElement>('.knowledge-journey__card'))
-      const width = journey!.clientWidth
-      const height = journey!.clientHeight
+      const width = journey.clientWidth
+      const height = journey.clientHeight
       const cardWidth = cards[0]?.offsetWidth ?? 340
       const cardHeight = cards[0]?.offsetHeight ?? 240
       const cardCount = Math.max(1, cards.length)
@@ -157,7 +162,7 @@ export function KnowledgePreview({
       })
     }
     function schedulePaint() {
-      if (frame) return
+      if (!active || frame !== undefined) return
       frame = window.requestAnimationFrame(paintJourney)
     }
 
@@ -169,12 +174,22 @@ export function KnowledgePreview({
       : new ResizeObserver(schedulePaint)
     resizeObserver?.observe(journey)
     return () => {
-      if (frame) window.cancelAnimationFrame(frame)
+      active = false
+      if (frame !== undefined) window.cancelAnimationFrame(frame)
       resizeObserver?.disconnect()
       window.removeEventListener('scroll', schedulePaint)
       window.removeEventListener('resize', schedulePaint)
+      // Reduced-motion layout should not inherit this effect's transforms or hit targets.
+      for (const { style } of cards) {
+        for (const property of [
+          '--path-x', '--path-y', '--path-r', '--path-counter-r', '--path-scale',
+          '--path-opacity', 'z-index', 'pointer-events',
+        ]) {
+          style.removeProperty(property)
+        }
+      }
     }
-  }, [showcase.data?.length])
+  }, [hasJourney, LinkComponent, reducedMotion, showcase.data])
 
   if (preview.isPending) {
     return (
