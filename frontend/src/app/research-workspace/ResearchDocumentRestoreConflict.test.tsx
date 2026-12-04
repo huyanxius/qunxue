@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Fragment, type ReactNode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
@@ -82,7 +83,10 @@ function setup(locale: AppLocale = 'zh-CN') {
       </PrivateQuerySessionContext.Provider>
     </AppLocaleContext.Provider>
   )
-  const ui = render(view())
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const ui = render(view(), {
+    wrapper: ({ children }) => <QueryClientProvider client={query}>{children}</QueryClientProvider>,
+  })
   const history = () => ui.container.querySelector<HTMLDetailsElement>('.document-versions')!
   const alerts = () => ui.container.querySelectorAll('.research-document-node p[role="alert"]')
   async function restore() {

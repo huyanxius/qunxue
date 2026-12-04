@@ -1,11 +1,12 @@
 import { BrandLoading } from '../../ui/BrandLoading'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { isCancelledError, useQueryClient } from '@tanstack/react-query'
 import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
 import { CheckCircleIcon, CircleNotchIcon, DownloadSimpleIcon, WarningCircleIcon } from '@phosphor-icons/react'
-import { type CSSProperties, type ErrorInfo, type KeyboardEvent, type RefObject, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type ErrorInfo, type KeyboardEvent, type RefObject, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 
 import {
@@ -29,8 +30,6 @@ import { ResearchAgentConversationPage } from '../agent/ResearchAgentConversatio
 import { ResearchMapCanvas } from './ResearchMapCanvas'
 import { collapseDocumentNodes, projectFormalResearchCanvas, projectResearchCanvas, type ResearchCanvasProjection, type ResearchCanvasStreamingTurn, type ResearchDiscussion } from '../../modules/research-workspace'
 import {
-  getAnalysisSnapshot,
-  getResearchCycleSnapshot,
   type ResearchAnalysisSnapshot,
   type ResearchCycleSnapshot,
 } from '../../modules/research-materials'
@@ -38,7 +37,7 @@ import type { AgentConversation } from '../../modules/research-agent'
 import { ErrorState } from '../../ui/FeedbackStates'
 import { RecoveryBoundary } from '../../ui/RecoveryBoundary'
 import { useAppLocale } from '../../i18n/appLocale'
-import { usePrivateQueryKey } from '../../query/privateQueryKey'
+import { privateQueryPrefix, usePrivateQueryKey } from '../../query/privateQueryKey'
 import { PageContent, PageShell } from '../ui/PageShell'
 import { M5ResearchDeliveryController } from './M5ResearchDeliveryController'
 import {
@@ -659,26 +658,28 @@ export function ResearchDocumentWorkbench({
     updateAgentPanelWidth(nextWidth, true)
   }
 
-  const refreshDocumentState = useCallback(async () => {
-    const request = activeRouteDocumentRequest.current
-    if (!taskId || !request || request.taskId !== taskId || request.mode !== mode || request.documentId !== initialDocumentId) return
-    const [navigationResult, result, analysis, cycle] = await Promise.all([
-      getResearchTaskNavigation({ path: { task_id: taskId } }),
-      listResearchDocuments({ path: { task_id: taskId } }),
-      mode === 'match' ? getAnalysisSnapshot(taskId).catch(() => null) : Promise.resolve(null),
-      getResearchCycleSnapshot(taskId).catch(() => null),
-    ])
-    if (activeRouteDocumentRequest.current !== request) return
+  const refreshClient = useQueryClient()
+  const refreshOwner = useId()
+  const refreshSequence = useRef(0)
+  const refreshRead = useRef<{ cancel: () => void } | null>(null)
+  useLayoutEffect(() => () => {
+    refreshRead.current?.cancel()
+    refreshRead.current = null
+  }, [refreshClient, routeDocumentRequest])
+  const readBackgroundDocumentState = useCallback(async (taskId: string, signal: AbortSignal, isCurrent: () => boolean) => {
+    const reads = researchDocumentOpeningReads(taskId, mode, signal)
+    const [navigationResult, result, analysis, cycle] = await reads.readWorkspace()
+    if (!isCurrent()) return
     if (navigationResult.data) setNavigation(navigationResult.data)
     if (mode === 'match' && analysis) setAnalysisSnapshot(analysis)
     if (cycle) setResearchCycle(cycle)
     const refreshedMatchRunId = navigationResult.data?.current_match_run_id
     if (mode === 'match' && refreshedMatchRunId) {
       const [matchResult, decisionsResult] = await Promise.all([
-        getMatchRun({ path: { match_run_id: refreshedMatchRunId } }),
-        listTheoryDecisions({ path: { match_run_id: refreshedMatchRunId } }),
+        reads.readMatchRun(refreshedMatchRunId),
+        reads.readDecisions(refreshedMatchRunId),
       ])
-      if (activeRouteDocumentRequest.current !== request) return
+      if (!isCurrent()) return
       if (matchResult.data) setMatchRun(matchResult.data)
       if (decisionsResult.data?.decision_sets.length) {
         const restoredDecisionSet = decisionsResult.data.decision_sets[0]
@@ -705,15 +706,58 @@ export function ResearchDocumentWorkbench({
       : (initialDocumentId ? result.data.items.find((item) => item.document_id === initialDocumentId) : undefined) ?? result.data.items[0] ?? null
     setDocument(existing => mode === 'framework' && current && isOlderDocumentRead(current, existing)
       ? existing : current)
-    const taskProposals = await listResearchTaskDocumentProposals({ path: { task_id: taskId } })
-    if (activeRouteDocumentRequest.current !== request) return
+    const taskProposals = await reads.readProposals()
+    if (!isCurrent()) return
     if (taskProposals.data) setProposals(taskProposals.data.items)
     // Keep the current visit's saved history when this older list was already
     // superseded. A newer or different document still refreshes normally.
     if (current && !(mode === 'framework' && isOlderDocumentRead(current, displayedServerDocument.current))) {
       setHistoryRefreshGeneration(generation => generation + 1)
     }
-  }, [initialDocumentId, mode, navigation, taskId])
+  }, [initialDocumentId, mode, navigation])
+  const refreshDocumentState = useCallback(async () => {
+    if (!taskId || activeRouteDocumentRequest.current !== routeDocumentRequest) return false
+    refreshRead.current?.cancel()
+    const controller = new AbortController()
+    const queryKey = [...privateQueryPrefix, authenticatedUserId, authenticatedSessionId,
+      'research-document-refresh', refreshOwner, ++refreshSequence.current]
+    const filter = { queryKey, exact: true }
+    const read = { cancel() {
+      controller.abort()
+      void refreshClient.cancelQueries(filter)
+    } }
+    refreshRead.current = read
+    const isCurrent = () => refreshRead.current === read && !controller.signal.aborted
+      && activeRouteDocumentRequest.current === routeDocumentRequest
+    try {
+      await refreshClient.fetchQuery({
+        queryKey, retry: false, networkMode: 'always', staleTime: 0, gcTime: 0,
+        // Session replacement cancels private queries before the new route commits.
+        queryFn: async ({ signal }) => {
+          const cancel = () => controller.abort()
+          signal.addEventListener('abort', cancel, { once: true })
+          try {
+            await readBackgroundDocumentState(taskId, controller.signal, isCurrent)
+            return null // Responses remain in the current Workbench, not in the query cache.
+          } catch (reason) {
+            if (!isCurrent()) return null
+            controller.abort() // A failed read must also release any still-pending siblings.
+            throw reason
+          } finally {
+            signal.removeEventListener('abort', cancel)
+          }
+        },
+      })
+      return isCurrent()
+    } catch (reason) {
+      if (!isCancelledError(reason)) throw reason
+      return false
+    } finally {
+      if (refreshRead.current === read) refreshRead.current = null
+      refreshClient.removeQueries(filter)
+    }
+  }, [authenticatedSessionId, authenticatedUserId, readBackgroundDocumentState, refreshClient,
+    refreshOwner, routeDocumentRequest, taskId])
 
   const previousRefreshKey = useRef(refreshKey)
   useEffect(() => {
@@ -885,7 +929,8 @@ export function ResearchDocumentWorkbench({
     if (result.data && activeEditorSession.current === editorSession) {
       setDocument(result.data.document)
       setProposals((current) => current.map((item) => item.proposal_id === proposal.proposal_id ? result.data!.proposal : item))
-      await refreshDocumentState()
+      const refreshed = await refreshDocumentState()
+      if (!refreshed || activeRouteDocumentRequest.current !== routeDocumentRequest) return
       await resumeFromServer()
     }
   }
