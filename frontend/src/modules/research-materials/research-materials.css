@@ -1020,7 +1020,7 @@
 .qx-segment__text { min-width: 0; padding: 0 14px 5px 10px; }
 .qx-segment__text p, .qx-segment__text h3 { margin: 0; padding: 0 0 4px; color: var(--qx-reader-ink); font-family: var(--qx-font-reading); font-size: var(--qx-text-reading); line-height: 1.78; font-weight: 400; cursor: text; }
 .qx-segment__text h3 { font-family: var(--qx-font-reading); font-size: 19px; line-height: 1.42; font-weight: 700; }
-.qx-segment__source-label { display: block; color: light-dark(#a0a6a2, #818983); font-size: 9px; line-height: 1.2; opacity: 0; transition: opacity 120ms ease; }
+.qx-segment__source-label { display: block; color: color-mix(in srgb, var(--qx-reader-muted) 90%, var(--qx-reader-ink)); font-size: 9px; line-height: 1.2; opacity: 0; transition: opacity 120ms ease; }
 .qx-segment:hover .qx-segment__source-label, .qx-segment.is-selected .qx-segment__source-label { opacity: 1; }
 .qx-coded-text { padding: 1px 2px; color: inherit; background: color-mix(in srgb, light-dark(#d8c38e, #433a23) 46%, transparent); box-decoration-break: clone; -webkit-box-decoration-break: clone; cursor: pointer; }
 .qx-coded-text.is-confirmed { background: color-mix(in srgb, light-dark(#d7c18b, #5b4e2f) 46%, transparent); }
