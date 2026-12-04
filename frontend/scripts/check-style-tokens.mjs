@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { ident, tokenize, tokenTypes } from 'css-tree'
 import postcss from 'postcss'
 import baseline from './frontend-check-baseline.json' with { type: 'json' }
+import { findRequiredStyleRoleViolations, requiredStyleRoles } from './required-style-roles.mjs'
 
 const scriptPath = fileURLToPath(import.meta.url)
 const sourceRoot = fileURLToPath(new URL('../src/', import.meta.url))
@@ -62,7 +63,7 @@ function missingVariables(value, defined) {
 
 export function findStyleViolations(
   files = globSync('**/*.css', { cwd: sourceRoot }).sort().map((file) => resolve(sourceRoot, file)),
-  { structuralFiles = [workbench], definitionFiles = externalDefinitions, relativeTo = sourceRoot } = {},
+  { structuralFiles = [workbench], definitionFiles = externalDefinitions, relativeTo = sourceRoot, requiredRoles } = {},
 ) {
   const roots = files.map(parseFile)
   const defined = definedProperties([...roots, ...definitionFiles.map(parseFile)])
@@ -91,6 +92,7 @@ export function findStyleViolations(
       }
     })
   }
+  if (requiredRoles) violations.push(...findRequiredStyleRoleViolations(roots, relativeTo, requiredRoles))
   return violations
 }
 
@@ -98,12 +100,13 @@ if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
   const files = process.argv.slice(2).map((file) => resolve(file))
   const project = files.length === 0
   const violations = project
-    ? findStyleViolations()
+    ? findStyleViolations(undefined, { requiredRoles: requiredStyleRoles })
     : findStyleViolations(files, { structuralFiles: files, definitionFiles: [], relativeTo: process.cwd() })
   const existing = project ? [...baseline.styleTokens] : []
   const failures = []
-  for (const { key, message } of violations) {
-    const index = existing.indexOf(key)
+  for (const { key, message, requiredRole } of violations) {
+    // The adopted roles are required; they never draw from the legacy baseline.
+    const index = requiredRole ? -1 : existing.indexOf(key)
     if (index === -1) failures.push(message)
     else existing.splice(index, 1)
   }

@@ -7,6 +7,7 @@ import {
   getCurrentSession,
   deleteResearchTask,
   listAccountSessions,
+  revokeAccountSession,
   listResearchTasks,
   loginSession,
   logoutSession,
@@ -92,6 +93,16 @@ export async function listAccountDeviceSessionsViaApi(signal?: AbortSignal): Pro
     signal,
   })
   return accountJson(response).items.map(toAccountDeviceSession)
+}
+
+export async function revokeAccountSessionViaApi(
+  ...[sessionId, intent]: Parameters<AccountManagementApi['revokeSession']>
+): Promise<void> {
+  accountJson(await revokeAccountSession({
+    client: apiClient,
+    headers: { Accept: 'application/json', 'Idempotency-Key': intent.idempotencyKey },
+    path: { session_id: sessionId },
+  }))
 }
 
 function toAccountDeviceSession(value: AccountSessionResponse): AccountDeviceSession {

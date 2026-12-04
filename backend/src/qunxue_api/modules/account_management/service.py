@@ -681,7 +681,7 @@ class AccountManagementService:
         user_id: UUID,
         idempotency_key: str,
     ) -> dict[str, object]:
-        return self._mutate(
+        result = self._mutate(
             actor_key=str(user_id),
             idempotency_key=idempotency_key,
             operation="account.data_export.create",
@@ -692,6 +692,9 @@ class AccountManagementService:
                 now=now,
             ),
         )
+        # Idempotency metadata can outlive the downloadable snapshot. Do not
+        # replay an expired "ready" response or silently create a new copy.
+        return self.get_export(user_id=user_id, export_id=UUID(str(result["export_id"])))
 
     def _create_export(
         self,

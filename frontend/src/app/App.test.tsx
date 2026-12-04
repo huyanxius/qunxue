@@ -26,6 +26,7 @@ vi.mock('@paper-design/shaders-react', () => ({
 const dialogMethods = ['showModal', 'close'] as const
 const originalDialogMethods = dialogMethods.map(name => Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name))
 beforeAll(async () => {
+  // Preload the route dependency before testing navigation, not its cold transform time.
   await import('./research-workspace/SharedMaterialsPilot')
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.setAttribute('open', '') } })
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value(this: HTMLDialogElement) { this.removeAttribute('open') } })

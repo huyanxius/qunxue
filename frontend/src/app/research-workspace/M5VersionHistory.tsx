@@ -17,6 +17,7 @@ export type M5DocumentVersion = Readonly<{
 type Props = {
   currentVersion: number
   versions: readonly M5DocumentVersion[]
+  restoreDisabled?: boolean
   onRestore: (version: number) => Promise<void>
 }
 
@@ -31,7 +32,7 @@ function displayDate(value: string) {
   }).format(parsed)
 }
 
-export function M5VersionHistory({ currentVersion, versions, onRestore }: Props) {
+export function M5VersionHistory({ currentVersion, versions, restoreDisabled = false, onRestore }: Props) {
   const copy = getM5VersionHistoryCopy(useAppLocale().locale)
   const [busyVersion, setBusyVersion] = useState<number | null>(null)
   const [restoredVersion, setRestoredVersion] = useState<number | null>(null)
@@ -40,7 +41,7 @@ export function M5VersionHistory({ currentVersion, versions, onRestore }: Props)
   const errorMessage = error ? error.detail ?? copy.failed : null
 
   async function restore(version: number) {
-    if (version === currentVersion || lockRef.current) return
+    if (restoreDisabled || version === currentVersion || lockRef.current) return
     lockRef.current = true
     setBusyVersion(version)
     setError(null)
@@ -78,7 +79,7 @@ export function M5VersionHistory({ currentVersion, versions, onRestore }: Props)
                 {version.restoredFromVersion && <em>{copy.restoredFrom(version.restoredFromVersion)}</em>}
               </div>
               {!current && (
-                <button type="button" className="m5-quiet-button" disabled={busyVersion !== null} onClick={() => void restore(version.version)} aria-label={copy.restore(version.version)}>
+                <button type="button" className="m5-quiet-button" disabled={restoreDisabled || busyVersion !== null} onClick={() => void restore(version.version)} aria-label={copy.restore(version.version)}>
                   {busyVersion === version.version
                     ? <CircleNotchIcon className="m5-spin" aria-hidden="true" />
                     : <ArrowCounterClockwiseIcon aria-hidden="true" />}

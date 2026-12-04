@@ -1,0 +1,2 @@
+# Integrity manifests hash exact JSON bytes on every platform.
+backend/data/**/*.json text eol=lf

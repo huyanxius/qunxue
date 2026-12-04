@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from qunxue_api.adapters.sqlite import AgentConversationRow, AgentMessageRow, AgentRunRow
+from qunxue_api.adapters.sqlite.account_management_repository import SqliteAccountRepository
 from qunxue_api.adapters.sqlite.agent_conversation_model import has_unattributed_source_runs
 from qunxue_api.adapters.sqlite.agent_memory_repository import SqliteMemoryRepository
 from qunxue_api.adapters.sqlite.research_material_model import (
@@ -337,6 +338,7 @@ class SqliteConversationRepository:
             SqliteMemoryRepository(self._session).delete_conversation_sources(
                 user_id, conversation_id
             )
+            SqliteAccountRepository(self._session).invalidate_data_exports(user_id=user_id)
             self._session.delete(row)
             self._session.flush()
 

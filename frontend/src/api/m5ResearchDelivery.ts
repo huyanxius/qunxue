@@ -360,6 +360,18 @@ function waitingCompletion(
   }
 }
 
+export async function readM5TaskProposals(
+  taskId: string,
+  confirmedTheoryPlanId: string,
+  signal?: AbortSignal,
+): Promise<readonly M5ResearchDocumentProposal[]> {
+  const result = await listTaskProposalsRequest(withClient({ path: { task_id: taskId }, signal }))
+  signal?.throwIfAborted()
+  return requireData(result, 'Agent 建议暂时无法加载。').items
+    .filter(proposal => proposal.task_id === taskId && proposal.theory_plan_id === confirmedTheoryPlanId)
+    .map(mapProposal)
+}
+
 export async function loadM5ResearchDelivery(input: {
   taskId: string
   confirmedTheoryPlanId: string

@@ -11,7 +11,11 @@ from qunxue_api.modules.transcription import ProcessingLocation
 from qunxue_api.settings import Settings
 
 
-def test_dashscope_provider_uploads_polls_and_maps_diarized_sentences() -> None:
+def test_dashscope_provider_uploads_polls_and_maps_diarized_sentences(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "qunxue_api.adapters.transcription.dashscope._resolve_public_addresses",
+        lambda url: ("8.8.8.8", "1.1.1.1"),
+    )
     provider_type = getattr(transcription_adapters, "DashScopeTranscriptionProvider", None)
     assert provider_type is not None
     requests: list[httpx.Request] = []
@@ -89,6 +93,7 @@ def test_dashscope_provider_uploads_polls_and_maps_diarized_sentences() -> None:
         model="qwen-audio-3.0-asr-flash-filetrans",
         processing_location=ProcessingLocation.EXTERNAL,
         client=httpx.Client(transport=httpx.MockTransport(handler)),
+        storage_transport=httpx.MockTransport(handler),
         poll_interval_seconds=0,
     )
 
@@ -108,6 +113,10 @@ def test_dashscope_provider_uploads_polls_and_maps_diarized_sentences() -> None:
         if request.url.path == "/api/v1/services/audio/asr/transcription"
     )
     assert submission.headers["x-dashscope-async"] == "enable"
+    for request in requests:
+        if request.url.host in {"upload.example", "result.example"}:
+            assert "authorization" not in request.headers
+            assert "cookie" not in request.headers
     assert submission.headers["x-dashscope-ossresourceresolve"] == "enable"
     assert json.loads(submission.content) == {
         "model": "qwen-audio-3.0-asr-flash-filetrans",

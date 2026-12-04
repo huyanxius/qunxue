@@ -271,9 +271,16 @@ class SqliteResearchAnalysisRepository:
         self._session.execute(
             insert(ResearchBatchCodingRunRow)
             .values(**_batch_values(value))
-            .on_conflict_do_nothing(index_elements=["run_id"])
+            .on_conflict_do_nothing(
+                index_elements=["user_id", "task_id", "material_id", "idempotency_key"]
+            )
         )
-        persisted = _batch(self._row_by_id(ResearchBatchCodingRunRow, "run_id", value.run_id))
+        persisted = self.get_batch_by_idempotency(
+            user_id=value.user_id,
+            task_id=value.task_id,
+            material_id=value.material_id,
+            idempotency_key=value.idempotency_key,
+        )
         if persisted is None:
             raise RuntimeError("batch coding run was not persisted")
         return persisted

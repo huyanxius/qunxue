@@ -68,6 +68,7 @@ class CourseOrganizationWorker:
                 update(SharedDocumentRow)
                 .where(
                     SharedDocumentRow.id == row.id,
+                    SharedDocumentRow.id.in_(live_ids),
                     or_(
                         SharedDocumentRow.job_token.is_(None),
                         SharedDocumentRow.job_started_at < now - timedelta(minutes=20),
@@ -152,14 +153,17 @@ class CourseOrganizationWorker:
                             cached[f"material:{document.id}:{segment['segment_id']}"] = list(vector)
                         # Retry keeps completed batches instead of starting the file again.
                         with self.database.session() as session:
-                            session.execute(
+                            saved = session.execute(
                                 update(SharedDocumentRow)
                                 .where(
                                     SharedDocumentRow.id == str(document.id),
+                                    SharedDocumentRow.id.in_(live_ids),
                                     SharedDocumentRow.job_token == token,
                                 )
                                 .values(vectors={**vectors, self.embedding_model: cached})
                             )
+                            if not saved.rowcount:
+                                raise CourseWorkCancelled()
                             session.commit()
                     result = {**vectors, self.embedding_model: cached}
             except CourseWorkCancelled:
@@ -193,12 +197,16 @@ class CourseOrganizationWorker:
                     update(SharedDocumentRow)
                     .where(
                         SharedDocumentRow.id == str(document.id),
+                        SharedDocumentRow.id.in_(live_ids),
                         SharedDocumentRow.job_token == token,
                     )
                     .values(**values)
                 )
                 if saved.rowcount != 1:
-                    raise CourseWorkCancelled()
+                    if scope:
+                        scope.finish("error", connection=session.connection())
+                    session.commit()
+                    return True
                 if scope:
                     scope.finish("error" if error else "success", connection=session.connection())
                 session.commit()
