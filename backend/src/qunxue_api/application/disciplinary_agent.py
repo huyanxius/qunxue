@@ -641,6 +641,7 @@ class DisciplinaryAgentApplication:
                 on_delta(delta)
 
         billing_context = None
+        shared_access_check = None
         try:
             current = self.get_conversation(
                 user_id=user_id,
@@ -747,6 +748,20 @@ class DisciplinaryAgentApplication:
                 conversation_history = self._shared_references.filter_history(
                     user_id=user_id, kb_id=reference_knowledge_base_id, turns=conversation_history
                 )
+                shared_access_check = self._shared_references.guard(
+                    user_id=user_id, kb_id=reference_knowledge_base_id,
+                    tools=tools, turns=conversation_history,
+                )
+                shared_access_check()
+                if billing_context is not None:
+                    prior_check = billing_context.before_network
+
+                    def check_before_network():
+                        if prior_check:
+                            prior_check()
+                        shared_access_check()
+
+                    billing_context.before_network = check_before_network
             # Shared evidence can be revoked and must not become unscoped personal memory.
             if self._memory_tools_factory is not None and reference_knowledge_base_id is None:
                 tools.memory = self._memory_tools_factory(
