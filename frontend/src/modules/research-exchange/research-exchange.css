@@ -50,6 +50,11 @@
 .research-exchange__actions label { grid-column: 2; width: fit-content; }
 .research-exchange__actions label.is-disabled { cursor: wait; opacity: .62; }
 .research-exchange__actions input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+/* The native file input stays accessible; show its keyboard focus on the visible label. */
+.research-exchange__actions label.qx-button:has(> input[type='file']:focus-visible) {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 4px;
+}
 
 .research-exchange__notice {
   display: flex;
