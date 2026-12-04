@@ -17,6 +17,7 @@ from qunxue_api.modules.agent_memory import (
     validate_content,
 )
 
+from .account_management_repository import SqliteAccountRepository
 from .agent_conversation_model import AgentConversationRow, has_unattributed_source_runs
 from .agent_memory_model import MemoryRequestRow, MemoryRevisionRow, MemoryRow, MemoryScopeRow
 from .research_intake_model import ResearchTaskRow
@@ -291,6 +292,7 @@ class SqliteMemoryRepository:
         if current.version != expected_version:
             raise MemoryConflict("记忆已更新，请重新读取后删除")
         self._clear_content(current)
+        SqliteAccountRepository(self.session).invalidate_data_exports(user_id=user_id)
 
     def _clear_content(self, current: Memory) -> None:
         self.session.execute(

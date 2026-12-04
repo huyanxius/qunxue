@@ -1,6 +1,7 @@
 import { createElement, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { HighlighterIcon } from '@phosphor-icons/react'
 import Markdown from 'react-markdown'
+import { SafeSourceLink } from '../../ui/SafeSourceLink'
 
 import { buildMarkdownOutline, type MarkdownHeading } from './markdownOutline'
 import { activeHeadingAtOffset } from './scrollSpy'
@@ -306,7 +307,7 @@ export function KnowledgeEntryDetail({ detail, onStartResearch }: KnowledgeEntry
                   <li key={source.sourceId} data-verification-status={source.verificationStatus}>
                     <span className="knowledge-reader__evidence-index">{String(index + 1).padStart(2, '0')}</span>
                     <div>
-                      <p>{source.url ? <a href={source.url}>{source.title}</a> : source.title}</p>
+                      <p><SafeSourceLink href={source.url}>{source.title}</SafeSourceLink></p>
                       <small>{sourceMetadata(source)}</small>
                     </div>
                     <dl>

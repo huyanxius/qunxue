@@ -100,8 +100,8 @@ def test_legacy_windows_and_body_remain_identical(unstarted_client: TestClient) 
     assert _material_ids(legacy) == [_id(i) for i in range(101, 1, -1)]
     assert legacy.content == junk.content == opted.content
     assert _CURSOR not in legacy.headers and _CURSOR not in junk.headers
-    assert "cache-control" not in legacy.headers
-    assert opted.headers["cache-control"] == "private, no-store"
+    assert legacy.headers["cache-control"] == "no-store"
+    assert opted.headers["cache-control"] == "no-store"
     token = opted.headers[_CURSOR]
     assert token.startswith("v1.") and owner not in token
     last = client.get(_path(task), params={**_KEYSET, "cursor": token})

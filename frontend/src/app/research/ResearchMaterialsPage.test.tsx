@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { ResearchMaterialsPage } from './ResearchMaterialsPage'
+
+beforeAll(async () => { await import('./ProjectMaterialDelete') })
 
 afterEach(() => {
   cleanup()

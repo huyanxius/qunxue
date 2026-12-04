@@ -39,7 +39,8 @@ def prepared_path(tmp_path, monkeypatch, alembic_config):
 
 
 def _write(source, marker):
-    source.write_text(f"# Test corpus\n\n## C001 A synthetic entry\n\n{marker}.\n", encoding="utf8")
+    source.write_text(f"# Test corpus\n\n## C001 A synthetic entry\n\n{marker}.\n",
+                      encoding="utf8", newline="\n")
 
 
 def _fingerprint(capsys):
