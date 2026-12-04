@@ -52,7 +52,7 @@ import { getResearchDocumentWorkbenchCopy } from './researchDocumentWorkbenchCop
 import { documentDraftRevision, useResearchDocumentDraft } from './useResearchDocumentDraft'
 import { useResearchDocumentExport } from './useResearchDocumentExport'
 import { useResearchDocumentVersionHistory } from './useResearchDocumentVersionHistory'
-import type { M5ConfirmationReceipt, M5DeliveryScope } from './useM5DeliveryReads'
+import type { M5DeliveryScope, M5RevisionReceipt } from './useM5DeliveryReads'
 import './research-document-workbench.css'
 
 const M4_SECTIONS = [
@@ -247,6 +247,19 @@ function RecoverableResearchEditor({ editor, scope }: { editor: ResearchEditor; 
   </RecoveryBoundary>
 }
 
+function isSavedDraftAdvance(previous: ResearchDocumentResponse, saved: ResearchDocumentResponse) {
+  return saved.status === 'draft' && saved.version === previous.version + 1 && Boolean(saved.revision_id)
+    && saved.document_id === previous.document_id && saved.task_id === previous.task_id
+    && saved.theory_plan_id === previous.theory_plan_id
+}
+
+// Revisions of the same document are monotonically increasing: restoring
+// historical content writes a later revision, not the older version number.
+function isOlderDocumentRead(read: ResearchDocumentResponse, visible: ResearchDocumentResponse | null) {
+  return visible !== null && read.document_id === visible.document_id && read.task_id === visible.task_id
+    && read.theory_plan_id === visible.theory_plan_id && read.version < visible.version
+}
+
 export function ResearchDocumentWorkbench({
   userId = null,
   citationMetadataResolver,
@@ -278,7 +291,7 @@ export function ResearchDocumentWorkbench({
   const routeDocumentRequest = useMemo(() => ({ account, taskId, mode, documentId: initialDocumentId } as const), [account, initialDocumentId, mode, taskId])
   const [navigation, setNavigation] = useState<ResearchTaskNavigationResponse | null>(null)
   const [document, setDocument] = useState<ResearchDocumentResponse | null>(null)
-  const [m5ConfirmationReceipt, setM5ConfirmationReceipt] = useState<M5ConfirmationReceipt | null>(null)
+  const [m5RevisionReceipt, setM5RevisionReceipt] = useState<M5RevisionReceipt | null>(null)
   const [proposals, setProposals] = useState<ResearchDocumentProposalResponse[]>([])
   const [historyRefreshGeneration, setHistoryRefreshGeneration] = useState(0)
   const [restoreNotice, setRestoreNotice] = useState<RestoreNotice | null>(null)
@@ -351,21 +364,32 @@ export function ResearchDocumentWorkbench({
   const activeM5Scope = useRef<M5DeliveryScope | null>(null)
   useLayoutEffect(() => {
     activeM5Scope.current = m5Scope
+    // A visit change drops the previous write payload, even if the next visit
+    // has not loaded a document yet. Timeouts cannot resurrect it.
+    setM5RevisionReceipt(receipt => receipt?.scope === m5Scope ? receipt : null)
     return () => { activeM5Scope.current = null }
   }, [m5Scope])
+  const m5Authenticated = Boolean(principal)
+  const publishDraftReceipt = useCallback((origin: M5DeliveryScope | null, saved: ResearchDocumentResponse, autoVerify: boolean) => {
+    if (origin && activeM5Scope.current === origin
+      && saved.document_id === origin.documentId && saved.task_id === origin.taskId
+      && saved.theory_plan_id === origin.theoryPlanId) {
+      setM5RevisionReceipt({ kind: 'saved-draft', scope: origin, document: mapM5ResearchDocument(saved), autoVerify })
+    }
+  }, [])
   const m5Displayed = document && m5Scope && document.document_id === m5Scope.documentId
     && document.task_id === m5Scope.taskId && document.theory_plan_id === m5Scope.theoryPlanId
     ? { revisionId: document.revision_id, version: document.version } : null
   const historyDocument = document && settledDocumentLoad?.status === 'ready'
     && ownsDocumentRoute(settledDocumentLoad.request, routeDocumentRequest, document.document_id)
     ? document : null
-  const { versions, rememberVersion, status: historyStatus, readInitialHistory } = useResearchDocumentVersionHistory(
+  const { versions, rememberVersion, status: historyStatus, readInitialHistory, knownDeliveryHistory } = useResearchDocumentVersionHistory(
     taskId, account, historyDocument, historyRefreshGeneration, principal && m5Displayed ? m5Scope : null,
   )
   const activeEditorSession = useRef<DocumentEditorSession | null>(editorSession)
   const activeRouteDocumentRequest = useRef<typeof routeDocumentRequest | null>(routeDocumentRequest)
   const confirmationRouteEpoch = useRef({ route: routeDocumentRequest, number: 0 })
-  const confirmationDocument = useRef(document)
+  const displayedServerDocument = useRef(document)
   const confirmationAttempt = useRef<symbol | null>(null)
   const confirmationRead = useRef<{ controller: AbortController; isCurrent: () => boolean } | null>(null)
   const activeEditorSection = useRef(activeSectionKey)
@@ -384,7 +408,7 @@ export function ResearchDocumentWorkbench({
     }
   }, [editorDocumentId, editorSession, routeDocumentRequest])
   useLayoutEffect(() => {
-    confirmationDocument.current = document
+    displayedServerDocument.current = document
     const pending = confirmationRead.current
     if (pending && !pending.isCurrent()) {
       pending.controller.abort()
@@ -683,14 +707,16 @@ export function ResearchDocumentWorkbench({
     const current = latestNavigation
       ? selectCurrentDocument(result.data.items, latestNavigation, mode, initialDocumentId)
       : (initialDocumentId ? result.data.items.find((item) => item.document_id === initialDocumentId) : undefined) ?? result.data.items[0] ?? null
-    setDocument(existing => mode === 'framework' && existing?.status === 'confirmed' && current
-      && existing.document_id === current.document_id && existing.task_id === current.task_id
-      && existing.theory_plan_id === current.theory_plan_id && existing.version > current.version
+    setDocument(existing => mode === 'framework' && current && isOlderDocumentRead(current, existing)
       ? existing : current)
     const taskProposals = await listResearchTaskDocumentProposals({ path: { task_id: taskId } })
     if (activeRouteDocumentRequest.current !== request) return
     if (taskProposals.data) setProposals(taskProposals.data.items)
-    if (current) setHistoryRefreshGeneration(generation => generation + 1)
+    // Keep the current visit's saved history when this older list was already
+    // superseded. A newer or different document still refreshes normally.
+    if (current && !(mode === 'framework' && isOlderDocumentRead(current, displayedServerDocument.current))) {
+      setHistoryRefreshGeneration(generation => generation + 1)
+    }
   }, [initialDocumentId, mode, navigation, taskId])
 
   const previousRefreshKey = useRef(refreshKey)
@@ -710,7 +736,7 @@ export function ResearchDocumentWorkbench({
     }
   }, [embedded, location.pathname, navigate, routeDocumentRequest, taskId])
 
-  const saveSection = useCallback((explicit = false): Promise<ResearchDocumentResponse | null> => {
+  const saveSection = useCallback((explicit = false, autoVerify = true): Promise<ResearchDocumentResponse | null> => {
     if (activeEditorSession.current !== editorSession) return Promise.resolve(null)
     if (!editor || !document || !activeSection || (dormantRecovery && !explicit)) return Promise.resolve(document)
     const stillActive = () => {
@@ -720,6 +746,7 @@ export function ResearchDocumentWorkbench({
     if (!stillActive() || mustResolveDraft) return Promise.resolve(null)
     if (autosavePaused && !explicit) return Promise.reject(new Error('请先决定如何处理未保存的草稿。'))
     if (editorSession.saveInFlight) return editorSession.saveInFlight
+    const deliveryOrigin = m5Authenticated ? m5Scope : null
     const base = editorSession.saveBase && editorSession.saveBase.version > document.version
       ? editorSession.saveBase : document
     const content = editor.getMarkdown()
@@ -756,11 +783,14 @@ export function ResearchDocumentWorkbench({
           }
           if (!stillActive()) return null
           if (!result.data) throw new Error('自动保存失败，请重试。')
+          const advanced = isSavedDraftAdvance(latest, result.data)
           latest = result.data
+          if (advanced) rememberVersion(latest)
           editorSession.saveBase = latest
           if (editor.getMarkdown() !== pendingContent) continue
           setDocument(latest)
           setSaveState('saved')
+          if (advanced) publishDraftReceipt(deliveryOrigin, latest, autoVerify)
           return latest
         }
       } catch (error) {
@@ -772,7 +802,7 @@ export function ResearchDocumentWorkbench({
     })()
     editorSession.saveInFlight = request
     return request
-  }, [activeSection, autosavePaused, document, dormantRecovery, draftRuntime, draftScope, editor, editorSession, mustResolveDraft, routeDocumentRequest])
+  }, [activeSection, autosavePaused, document, dormantRecovery, draftRuntime, draftScope, editor, editorSession, m5Authenticated, m5Scope, mustResolveDraft, publishDraftReceipt, rememberVersion, routeDocumentRequest])
 
   useEffect(() => {
     if (saveState !== 'unsaved' || !editor || autosavePaused || mustResolveDraft) return
@@ -887,12 +917,14 @@ export function ResearchDocumentWorkbench({
       && ownsDocumentRoute(routeDocumentRequest, activeRouteDocumentRequest.current, document.document_id)
     await confirmSavedResearchDocument({
       origin: document,
-      saveCurrentSection: saveSection,
+      // Confirmation has its own gate check. If it flushes a pending save,
+      // show that persisted draft immediately without racing a redundant read.
+      saveCurrentSection: () => saveSection(false, false),
       isCurrent,
       idempotencyKey: key,
       async onRejected(saved, failure) {
         const isCurrentRevision = () => {
-          const visible = confirmationDocument.current
+          const visible = displayedServerDocument.current
           return isCurrent() && confirmationAttempt.current === attempt && visible?.status === 'draft'
             && visible.document_id === saved.document_id && visible.task_id === saved.task_id
             && (visible.version === saved.version || (visible.version < saved.version
@@ -906,7 +938,7 @@ export function ResearchDocumentWorkbench({
         setConfirmationNotice({ ...notice, kind: failure === 'unavailable' ? 'unavailable' : 'failed' })
         const canRead = () => isCurrentRevision() && Boolean(principal && deliveryOrigin
           && activeM5Scope.current === deliveryOrigin && deliveryOrigin.documentId === saved.document_id
-          && deliveryOrigin.taskId === saved.task_id && confirmationDocument.current?.theory_plan_id === deliveryOrigin.theoryPlanId)
+          && deliveryOrigin.taskId === saved.task_id && displayedServerDocument.current?.theory_plan_id === deliveryOrigin.theoryPlanId)
         if (failure !== 'check-completion' || !canRead()) return
         const read = { controller: new AbortController(), isCurrent: canRead }
         confirmationRead.current = read
@@ -927,8 +959,9 @@ export function ResearchDocumentWorkbench({
           || !confirmed.revision_id || confirmed.document_id !== deliveryOrigin.documentId
           || confirmed.task_id !== deliveryOrigin.taskId || confirmed.theory_plan_id !== deliveryOrigin.theoryPlanId)) return
         setDocument(confirmed)
+        rememberVersion(confirmed)
         if (principal && deliveryOrigin && activeM5Scope.current === deliveryOrigin) {
-          setM5ConfirmationReceipt({ scope: deliveryOrigin, document: mapM5ResearchDocument(confirmed) })
+          setM5RevisionReceipt({ scope: deliveryOrigin, document: mapM5ResearchDocument(confirmed) })
         }
         await resumeFromServer()
       },
@@ -937,6 +970,7 @@ export function ResearchDocumentWorkbench({
 
   async function restoreVersion(version: number) {
     if (!document || loadState !== 'ready' || version === document.version) return
+    const deliveryOrigin = m5Authenticated ? m5Scope : null
     const origin = {
       route: routeDocumentRequest,
       routeEpoch: confirmationRouteEpoch.current.number,
@@ -959,6 +993,9 @@ export function ResearchDocumentWorkbench({
         if (result.data.document_id !== origin.documentId || result.data.task_id !== document.task_id) return
         setDocument(result.data)
         rememberVersion(result.data)
+        if (isSavedDraftAdvance(document, result.data) && result.data.restored_from_version === version) {
+          publishDraftReceipt(deliveryOrigin, result.data, true)
+        }
         setRestoreNotice(null)
       } else {
         setRestoreNotice({ ...origin, kind: result.response?.status === 409 ? 'conflict' : 'failed' })
@@ -1199,8 +1236,9 @@ export function ResearchDocumentWorkbench({
             <M5ResearchDeliveryController
               scope={m5Scope}
               displayed={m5Displayed}
-              receipt={m5ConfirmationReceipt}
+              receipt={m5RevisionReceipt}
               readInitialHistory={readInitialHistory}
+              knownHistory={knownDeliveryHistory}
               conversationId={navigation.conversation_id}
               saveState={cannotUseSavedActions ? 'unsaved' : saveState}
               onChanged={() => { void refreshDocumentState() }}
