@@ -1,27 +1,50 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { buildKnowledgeDirectory, type KnowledgeDirectoryDimension } from './directoryTree'
+import {
+  buildKnowledgeDirectory,
+  type KnowledgeDirectoryDimension,
+} from './directoryTree'
 import { KnowledgeLibraryView } from './KnowledgeLibraryView'
 import {
   readCurrentKnowledgeRelease,
   readKnowledgeDirectory,
-  searchKnowledgeEntries,
 } from './knowledgeApi'
 import type { KnowledgeEntrySummary } from './types'
-import type { KnowledgeUrlState } from './urlState'
-import { readKnowledgeListScroll } from './listContext'
+import { useKnowledgeEntries } from './useKnowledgeEntries'
+import { useListScroll } from './useListScroll'
+import {
+  clearKnowledgeFilters,
+  knowledgeQueryKey,
+  MAX_LOADED_PAGES,
+  normalizeKnowledgeQuery,
+  withKnowledgeCategory,
+  withKnowledgeDimension,
+  withKnowledgeLoadedPages,
+  withKnowledgeQuery,
+  type KnowledgeUrlState,
+} from './urlState'
 
 type ReleaseState = 'loading' | 'ready' | 'unavailable'
-type ResultState = 'loading' | 'ready' | 'empty' | 'error'
-const resultPageSize = 20
+
+interface DirectoryState {
+  releaseId?: string
+  status: ReleaseState
+  error: string
+  directory: readonly KnowledgeDirectoryDimension[]
+}
 
 export interface KnowledgeExplorerPageProps {
   state: KnowledgeUrlState
-  onStateChange: (state: KnowledgeUrlState) => void
+  onStateChange: (
+    state: KnowledgeUrlState,
+    options?: { replace?: boolean },
+  ) => void
   onReleaseResolved: (releaseId: string) => void
   onOpenEntry: (knowledgeId: string) => void
   onLocateEntry?: (entry: KnowledgeEntrySummary) => void
   onOpenGraph?: () => void
+  locationKey?: string
+  shouldRestoreScroll?: boolean
 }
 
 function errorMessage(error: unknown) {
@@ -35,207 +58,327 @@ export function KnowledgeExplorerPage({
   onOpenEntry,
   onLocateEntry,
   onOpenGraph,
+  locationKey,
+  shouldRestoreScroll,
 }: KnowledgeExplorerPageProps) {
   const [queryInput, setQueryInput] = useState(state.query ?? '')
-  const [loadedReleaseId, setLoadedReleaseId] = useState<string>()
-  const [releaseState, setReleaseState] = useState<ReleaseState>('loading')
-  const [releaseError, setReleaseError] = useState('')
-  const [directory, setDirectory] = useState<readonly KnowledgeDirectoryDimension[]>([])
-  const [results, setResults] = useState<readonly KnowledgeEntrySummary[]>([])
-  const [resultState, setResultState] = useState<ResultState>('loading')
-  const [resultError, setResultError] = useState('')
-  const [nextCursor, setNextCursor] = useState<string>()
-  const [resultTotal, setResultTotal] = useState(0)
-  const [loadingMore, setLoadingMore] = useState(false)
+  const [directoryState, setDirectoryState] = useState<DirectoryState>({
+    releaseId: state.releaseId,
+    status: 'loading',
+    error: '',
+    directory: [],
+  })
+  const [directoryRetryKey, setDirectoryRetryKey] = useState(0)
   const [retryKey, setRetryKey] = useState(0)
-  const [restoredContext, setRestoredContext] = useState(false)
-  const restorePageTargets = useRef(new Map<string, number>())
-  const resultSignature = [loadedReleaseId, state.query, state.dimensionId, state.categoryId].join('|')
-  if (!restorePageTargets.current.has(resultSignature)) {
-    restorePageTargets.current.set(resultSignature, state.loadedPages ?? 1)
-  }
-  const pagesToRestore = restorePageTargets.current.get(resultSignature) ?? 1
-  const shouldShowEntries = Boolean(state.query || state.categoryId)
+
+  const latestStateRef = useRef(state)
+  const onStateChangeRef = useRef(onStateChange)
+  const onReleaseResolvedRef = useRef(onReleaseResolved)
+  const isComposingRef = useRef(false)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+
+  latestStateRef.current = state
+  onStateChangeRef.current = onStateChange
+  onReleaseResolvedRef.current = onReleaseResolved
+
+  const directoryMatches = directoryState.releaseId === state.releaseId
+  const releaseState: ReleaseState = directoryMatches
+    ? directoryState.status
+    : 'loading'
+  const releaseError = directoryMatches ? directoryState.error : ''
+  const directory = useMemo(
+    () => directoryMatches ? directoryState.directory : [],
+    [directoryMatches, directoryState.directory],
+  )
+  const loadedReleaseId = releaseState === 'ready'
+    ? directoryState.releaseId
+    : undefined
+
+  const targetPages = withKnowledgeLoadedPages(
+    state,
+    state.loadedPages ?? 1,
+  ).loadedPages ?? 1
+  const showEntries = Boolean(
+    normalizeKnowledgeQuery(state.query) || state.categoryId,
+  )
+
+  const entries = useKnowledgeEntries({
+    releaseId: loadedReleaseId,
+    query: state.query,
+    dimensionId: state.dimensionId,
+    categoryId: state.categoryId,
+    targetPages: Math.min(targetPages, MAX_LOADED_PAGES),
+    enabled: Boolean(
+      loadedReleaseId &&
+      releaseState === 'ready' &&
+      showEntries,
+    ),
+    retryKey,
+    onLoadedPagesChange(loadedPages, expectedQueryKey) {
+      const latestState = latestStateRef.current
+      if (knowledgeQueryKey(latestState) !== expectedQueryKey) return
+
+      // 前提：详情页与列表页分属不同路由组件，进入详情会卸载本组件。
+      // 若将来改为同页抽屉，需在此额外校验未处于详情态。
+      onStateChangeRef.current(
+        withKnowledgeLoadedPages(latestState, loadedPages),
+        { replace: true },
+      )
+    },
+  })
+
+  const resultState = entries.status === 'idle'
+    ? 'ready'
+    : entries.status
+
+  const readyToRestore = releaseState === 'ready' && (
+    !showEntries ||
+    (
+      entries.status === 'ready' &&
+      (
+        entries.loadedPages >= targetPages ||
+        !entries.nextCursor ||
+        Boolean(entries.loadMoreError)
+      )
+    )
+  )
+
+  const { flushScroll } = useListScroll({
+    state,
+    locationKey,
+    shouldRestore: shouldRestoreScroll,
+    readyToRestore,
+    containerRef: scrollContainerRef,
+  })
 
   useEffect(() => {
+    if (isComposingRef.current) return
     setQueryInput(state.query ?? '')
   }, [state.query])
 
   useEffect(() => {
-    let cancelled = false
+    const controller = new AbortController()
+    const requestedReleaseId = state.releaseId
+
+    setDirectoryState({
+      releaseId: requestedReleaseId,
+      status: 'loading',
+      error: '',
+      directory: [],
+    })
 
     async function loadDirectory() {
-      setReleaseState('loading')
-      setReleaseError('')
-      setLoadedReleaseId(undefined)
-      setDirectory([])
       try {
-        if (!state.releaseId) {
-          const currentRelease = await readCurrentKnowledgeRelease()
-          if (!cancelled) onReleaseResolved(currentRelease.knowledgeReleaseId)
+        if (!requestedReleaseId) {
+          const currentRelease = await readCurrentKnowledgeRelease({
+            signal: controller.signal,
+          })
+          if (
+            !controller.signal.aborted &&
+            latestStateRef.current.releaseId === requestedReleaseId
+          ) {
+            onReleaseResolvedRef.current(
+              currentRelease.knowledgeReleaseId,
+            )
+          }
           return
         }
-        const facets = await readKnowledgeDirectory(state.releaseId)
-        if (cancelled) return
-        setLoadedReleaseId(state.releaseId)
-        setDirectory(buildKnowledgeDirectory(facets))
-        setReleaseState('ready')
+
+        const facets = await readKnowledgeDirectory(
+          requestedReleaseId,
+          { signal: controller.signal },
+        )
+
+        if (
+          controller.signal.aborted ||
+          latestStateRef.current.releaseId !== requestedReleaseId
+        ) {
+          return
+        }
+
+        setDirectoryState({
+          releaseId: requestedReleaseId,
+          status: 'ready',
+          error: '',
+          directory: buildKnowledgeDirectory(facets),
+        })
       } catch (error) {
-        if (cancelled) return
-        setReleaseError(errorMessage(error))
-        setReleaseState('unavailable')
+        if (
+          controller.signal.aborted ||
+          latestStateRef.current.releaseId !== requestedReleaseId
+        ) {
+          return
+        }
+
+        setDirectoryState({
+          releaseId: requestedReleaseId,
+          status: 'unavailable',
+          error: errorMessage(error),
+          directory: [],
+        })
       }
     }
 
     void loadDirectory()
-    return () => { cancelled = true }
-  }, [onReleaseResolved, retryKey, state.releaseId])
-
-  useEffect(() => {
-    let cancelled = false
-    if (!loadedReleaseId || releaseState !== 'ready') return undefined
-    if (!shouldShowEntries) {
-      setResults([])
-      setResultTotal(0)
-      setNextCursor(undefined)
-      setResultState('ready')
-      return undefined
-    }
-    async function loadResults() {
-      setResultState('loading')
-      setResultError('')
-      setResults([])
-      setNextCursor(undefined)
-      try {
-        let cursor: string | undefined
-        let entries: KnowledgeEntrySummary[] = []
-        let totalCount = 0
-        for (let pageNumber = 0; pageNumber < pagesToRestore; pageNumber += 1) {
-          const page = await searchKnowledgeEntries({
-            releaseId: loadedReleaseId,
-            query: state.query,
-            dimensionId: state.dimensionId,
-            categoryId: state.categoryId,
-            cursor,
-            limit: resultPageSize,
-          })
-          entries = [...entries, ...page.entries]
-          totalCount = page.totalCount
-          cursor = page.nextCursor
-          if (!cursor) break
-        }
-        if (cancelled) return
-        setResults(entries)
-        setResultTotal(totalCount)
-        setNextCursor(cursor)
-        setResultState(entries.length > 0 ? 'ready' : 'empty')
-      } catch (error) {
-        if (cancelled) return
-        setResultError(errorMessage(error))
-        setResultState('error')
-      }
-    }
-
-    void loadResults()
-    return () => { cancelled = true }
-  }, [
-    loadedReleaseId,
-    pagesToRestore,
-    releaseState,
-    retryKey,
-    state.categoryId,
-    state.dimensionId,
-    state.query,
-    shouldShowEntries,
-  ])
-
-  useEffect(() => {
-    if (resultState !== 'ready' || restoredContext || typeof window.scrollTo !== 'function') return
-    const scrollY = readKnowledgeListScroll(state)
-    if (scrollY === undefined) return
-    setRestoredContext(true)
-    requestAnimationFrame(() => window.scrollTo({ top: scrollY, behavior: 'auto' }))
-  }, [restoredContext, resultState, state])
+    return () => controller.abort()
+  }, [directoryRetryKey, state.releaseId])
 
   const selectedDimension = useMemo(
     () => directory.find((item) => item.nodeId === state.dimensionId),
     [directory, state.dimensionId],
   )
+
   const selectedCategory = useMemo(() => {
+    type Category = KnowledgeDirectoryDimension['categories'][number]
+
     function find(
-      categories: readonly { nodeId: string; title: string; children: readonly unknown[] }[],
+      categories: readonly Category[],
       parentTitle?: string,
     ): string | undefined {
       for (const category of categories) {
         if (category.nodeId === state.categoryId) {
-          return /^T\d+\s/.test(category.title) && parentTitle ? parentTitle : category.title
+          return /^T\d+\s/.test(category.title) && parentTitle
+            ? parentTitle
+            : category.title
         }
-        const nested = find(category.children as readonly typeof category[], category.title)
+
+        const nested = find(category.children, category.title)
         if (nested) return nested
       }
       return undefined
     }
-    return selectedDimension ? find(selectedDimension.categories) : undefined
+
+    return selectedDimension
+      ? find(selectedDimension.categories)
+      : undefined
   }, [selectedDimension, state.categoryId])
+
   const catalogTotal = useMemo(
-    () => directory.reduce((total, dimension) => total + dimension.entryCount, 0),
+    () => directory.reduce(
+      (total, dimension) => total + dimension.entryCount,
+      0,
+    ),
     [directory],
   )
 
-  function updateState(nextState: KnowledgeUrlState) {
-    onStateChange({ ...nextState, loadedPages: undefined })
+  function selectDimension(dimensionId: string | undefined) {
+    onStateChangeRef.current(
+      withKnowledgeDimension(latestStateRef.current, dimensionId),
+    )
   }
 
-  async function loadMore() {
-    if (!loadedReleaseId || !nextCursor) return
-    setLoadingMore(true)
-    setResultError('')
-    try {
-      const page = await searchKnowledgeEntries({
-        releaseId: loadedReleaseId,
-        query: state.query,
-        dimensionId: state.dimensionId,
-        categoryId: state.categoryId,
-        cursor: nextCursor,
-        limit: resultPageSize,
-      })
-      setResults((current) => [...current, ...page.entries])
-      setResultTotal(page.totalCount)
-      setNextCursor(page.nextCursor)
-      const loadedPages = (state.loadedPages ?? 1) + 1
-      restorePageTargets.current.set(resultSignature, loadedPages)
-      onStateChange({ ...state, loadedPages })
-    } catch (error) {
-      setResultError(errorMessage(error))
-    } finally {
-      setLoadingMore(false)
-    }
+  function selectCategory(
+    dimensionId: string,
+    categoryId: string | undefined,
+  ) {
+    onStateChangeRef.current(
+      withKnowledgeCategory(
+        latestStateRef.current,
+        dimensionId,
+        categoryId,
+      ),
+    )
+  }
+
+  function clearQuery() {
+    onStateChangeRef.current(
+      withKnowledgeQuery(latestStateRef.current, undefined),
+    )
+  }
+
+  function clearCategory() {
+    const latestState = latestStateRef.current
+
+    onStateChangeRef.current(
+      latestState.dimensionId
+        ? withKnowledgeCategory(
+            latestState,
+            latestState.dimensionId,
+            undefined,
+          )
+        : withKnowledgeDimension(latestState, undefined),
+    )
+  }
+
+  function backToDimension(dimensionId: string) {
+    onStateChangeRef.current(
+      withKnowledgeCategory(
+        withKnowledgeQuery(latestStateRef.current, undefined),
+        dimensionId,
+        undefined,
+      ),
+    )
+  }
+
+  function clearFilters() {
+    onStateChangeRef.current(
+      clearKnowledgeFilters(latestStateRef.current),
+    )
   }
 
   return (
     <KnowledgeLibraryView
+      scrollContainerRef={scrollContainerRef}
       state={state}
       queryInput={queryInput}
       releaseState={releaseState}
       releaseError={releaseError}
       resultState={resultState}
-      resultError={resultError}
+      resultError={entries.error}
+      loadMoreError={entries.loadMoreError}
       directory={directory}
       selectedDimension={selectedDimension}
       selectedCategoryTitle={selectedCategory}
       catalogTotal={catalogTotal}
-      results={results}
-      resultTotal={resultTotal}
-      hasNextPage={Boolean(nextCursor)}
-      loadingMore={loadingMore}
+      results={entries.entries}
+      resultTotal={entries.totalCount}
+      hasNextPage={Boolean(entries.nextCursor)}
+      loadingMore={entries.loadingMore}
       onQueryInputChange={setQueryInput}
-      onSearch={() => updateState({ ...state, query: queryInput.trim() || undefined })}
-      onStateChange={onStateChange}
-      onOpenEntry={onOpenEntry}
-      onLocateEntry={onLocateEntry}
-      onOpenGraph={onOpenGraph}
-      onLoadMore={() => void loadMore()}
-      onRetry={() => setRetryKey((value) => value + 1)}
+      onQueryCompositionStart={() => {
+        isComposingRef.current = true
+      }}
+      onQueryCompositionEnd={(value) => {
+        isComposingRef.current = false
+        setQueryInput(value)
+      }}
+      onSearch={() => {
+        if (isComposingRef.current) return
+
+        onStateChangeRef.current(
+          withKnowledgeQuery(latestStateRef.current, queryInput),
+        )
+      }}
+      onSelectDimension={selectDimension}
+      onSelectCategory={selectCategory}
+      onClearQuery={clearQuery}
+      onClearCategory={clearCategory}
+      onBackToDimension={backToDimension}
+      onClearFilters={clearFilters}
+      onOpenEntry={(knowledgeId) => {
+        flushScroll()
+        onOpenEntry(knowledgeId)
+      }}
+      onLocateEntry={onLocateEntry
+        ? (entry) => {
+            flushScroll()
+            onLocateEntry(entry)
+          }
+        : undefined}
+      onOpenGraph={onOpenGraph
+        ? () => {
+            flushScroll()
+            onOpenGraph()
+          }
+        : undefined}
+      onLoadMore={() => void entries.loadMore()}
+      onRetry={() => {
+        if (releaseState === 'ready') {
+          setRetryKey((value) => value + 1)
+        } else {
+          setDirectoryRetryKey((value) => value + 1)
+        }
+      }}
     />
   )
 }
