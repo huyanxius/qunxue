@@ -1,6 +1,8 @@
 """The analysis router correlates its own errors with the public request ID."""
 
+import json
 from contextlib import closing
+from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
@@ -10,6 +12,9 @@ from test_research_analysis_api import _authenticate, _material, _task
 
 from qunxue_api.adapters.sqlite import ResearchAnalysisWriteRequestRow
 from qunxue_api.api.contracts.common import ErrorResponse
+
+CODES = "/api/research-tasks/{task_id}/analysis/codes"
+CODE_DECISION = CODES + "/{code_id}/decision"
 
 
 def _persisted_state(client: TestClient, base: str, task_id: str) -> tuple:
@@ -37,6 +42,33 @@ def _checked_error(
     assert UUID(trace_id).version == UUID(server_id).version == 4
     assert caller_id not in {server_id, trace_id}
     return server_id, trace_id
+
+
+def _assert_code_conflicts_match_contract(
+    client: TestClient, failures: dict[str, Response]
+) -> None:
+    live = client.app.openapi()
+    exported_path = Path(__file__).resolve().parents[1] / "openapi.json"
+    exported = json.loads(exported_path.read_text(encoding="utf-8"))
+    missing = []
+    for path, response in failures.items():
+        operation = live["paths"][path]["post"]
+        assert operation == exported["paths"][path]["post"]
+        recorded = operation["responses"].get(str(response.status_code))
+        if recorded is None:
+            missing.append(path)
+            continue
+        assert response.headers["Content-Type"] == "application/json"
+        assert recorded["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/ErrorResponse",
+        }
+        assert set(recorded["headers"]) == {"X-Request-ID"}
+        assert recorded["headers"]["X-Request-ID"]["schema"] == {
+            "type": "string", "format": "uuid",
+        }
+        assert "Retry-After" not in response.headers
+        assert "Set-Cookie" not in response.headers
+    assert not missing, f"Actual HTTP 409 omitted from OpenAPI: {missing}"
 
 
 def test_analysis_business_errors_share_server_request_id_without_changing_records(
@@ -93,6 +125,20 @@ def test_analysis_business_errors_share_server_request_id_without_changing_recor
     committed = _persisted_state(client, base, task_id)
     missing_theme = f"{base}/workspace/themes/{uuid4()}/decision"
     stale_key = headers()
+    conflicting_code = client.post(
+        CODES.format(task_id=task_id),
+        headers=annotation_key,
+        json={
+            "label": "家庭照护",
+            "definition": "家庭成员的照护责任。",
+            "annotation_ids": [created.json()["annotation_id"]],
+            "rationale": "使用先前标注的请求键，改为建立编码。",
+        },
+    )
+    stale_decision = client.post(
+        code_decision, headers=stale_key,
+        json={**decision_payload, "decision": "rejected", "reason": "另一窗口的旧决定"},
+    )
 
     replies = [
         (
@@ -106,11 +152,12 @@ def test_analysis_business_errors_share_server_request_id_without_changing_recor
             "idempotency key was already used for a different analysis write",
         ),
         (
-            "stale candidate decision",
-            client.post(
-                code_decision, headers=stale_key,
-                json={**decision_payload, "decision": "rejected", "reason": "另一窗口的旧决定"},
-            ),
+            "create code with an existing annotation key", conflicting_code,
+            409, "idempotency_conflict",
+            "idempotency key was already used for a different analysis write",
+        ),
+        (
+            "stale candidate decision", stale_decision,
             409, "conflict", "stale analysis record version",
         ),
         (
@@ -160,6 +207,9 @@ def test_analysis_business_errors_share_server_request_id_without_changing_recor
         if trace_id != server_id:
             mismatches.append(name)
     assert not mismatches, f"analysis body/header mismatches: {mismatches}"
+    _assert_code_conflicts_match_contract(
+        client, {CODES: conflicting_code, CODE_DECISION: stale_decision},
+    )
 
 
 def test_analysis_router_leaves_framework_errors_and_task_ownership_intact(
