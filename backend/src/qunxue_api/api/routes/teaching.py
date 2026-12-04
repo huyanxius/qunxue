@@ -9,6 +9,7 @@ from qunxue_api.api.contracts.teaching import (
     LearningSummary,
     TeachingActivity,
     TeachingActivityList,
+    TeachingConflictErrorResponse,
     TeachingSettings,
     TeachingSource,
     TeachingVersion,
@@ -16,12 +17,16 @@ from qunxue_api.api.contracts.teaching import (
     UpdateTeachingSettings,
 )
 from qunxue_api.api.dependencies import CurrentSessionDependency
+from qunxue_api.api.request_id import REQUEST_ID_RESPONSE
 from qunxue_api.api.routes.stubs import IdempotencyKey
 from qunxue_api.application.teaching_assistant import TeachingAssistantApplication
 
 router = APIRouter(
     prefix="/api", tags=["teaching-assistant"], responses={422: {"model": ErrorResponse}},
 )
+TEACHING_CONFLICT_RESPONSES = {
+    409: {"model": TeachingConflictErrorResponse, "headers": REQUEST_ID_RESPONSE},
+}
 
 
 def get_application(request: Request):
@@ -45,6 +50,7 @@ def settings(kb_id: UUID, current: CurrentSessionDependency, application: Applic
     "/shared-knowledge-bases/{kb_id}/teaching-settings",
     response_model=TeachingSettings,
     operation_id="update_teaching_settings",
+    responses=TEACHING_CONFLICT_RESPONSES,
 )
 def update_settings(
     kb_id: UUID,
@@ -71,6 +77,7 @@ def activities(kb_id: UUID, current: CurrentSessionDependency, application: Appl
     "/shared-knowledge-bases/{kb_id}/teaching-activities",
     response_model=TeachingActivity,
     operation_id="create_teaching_activity",
+    responses=TEACHING_CONFLICT_RESPONSES,
     status_code=201,
 )
 def create(
@@ -98,6 +105,7 @@ def get(activity_id: UUID, current: CurrentSessionDependency, application: Appli
     "/teaching-activities/{activity_id}",
     response_model=TeachingActivity,
     operation_id="update_teaching_activity",
+    responses=TEACHING_CONFLICT_RESPONSES,
 )
 def update(
     activity_id: UUID,
@@ -127,6 +135,7 @@ def source(activity_id: UUID, current: CurrentSessionDependency, application: Ap
     "/teaching-activities/{activity_id}/run",
     response_model=TeachingActivity,
     operation_id="run_teaching_activity",
+    responses=TEACHING_CONFLICT_RESPONSES,
     status_code=202,
 )
 def run(
@@ -152,6 +161,7 @@ def run(
     "/teaching-activities/{activity_id}/publish",
     response_model=TeachingActivity,
     operation_id="publish_teaching_activity",
+    responses=TEACHING_CONFLICT_RESPONSES,
 )
 def publish(
     activity_id: UUID,

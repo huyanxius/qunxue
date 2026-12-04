@@ -10460,6 +10460,31 @@ export type TeachingCitation = {
 };
 
 /**
+ * TeachingConflictErrorDetail
+ */
+export type TeachingConflictErrorDetail = {
+    /**
+     * Code
+     */
+    code: 'VALIDATION_ERROR';
+    /**
+     * Message
+     */
+    message: string;
+    /**
+     * Trace Id
+     */
+    trace_id: string;
+};
+
+/**
+ * TeachingConflictErrorResponse
+ */
+export type TeachingConflictErrorResponse = {
+    error: TeachingConflictErrorDetail;
+};
+
+/**
  * TeachingDifficulty
  */
 export type TeachingDifficulty = {
@@ -19948,6 +19973,10 @@ export type CreateTeachingActivityData = {
 
 export type CreateTeachingActivityErrors = {
     /**
+     * Conflict
+     */
+    409: TeachingConflictErrorResponse;
+    /**
      * Unprocessable Entity
      */
     422: ErrorResponse;
@@ -20013,6 +20042,10 @@ export type UpdateTeachingSettingsData = {
 };
 
 export type UpdateTeachingSettingsErrors = {
+    /**
+     * Conflict
+     */
+    409: TeachingConflictErrorResponse;
     /**
      * Unprocessable Entity
      */
@@ -20080,6 +20113,10 @@ export type UpdateTeachingActivityData = {
 
 export type UpdateTeachingActivityErrors = {
     /**
+     * Conflict
+     */
+    409: TeachingConflictErrorResponse;
+    /**
      * Unprocessable Entity
      */
     422: ErrorResponse;
@@ -20116,6 +20153,10 @@ export type PublishTeachingActivityData = {
 
 export type PublishTeachingActivityErrors = {
     /**
+     * Conflict
+     */
+    409: TeachingConflictErrorResponse;
+    /**
      * Unprocessable Entity
      */
     422: ErrorResponse;
@@ -20151,6 +20192,10 @@ export type RunTeachingActivityData = {
 };
 
 export type RunTeachingActivityErrors = {
+    /**
+     * Conflict
+     */
+    409: TeachingConflictErrorResponse;
     /**
      * Unprocessable Entity
      */
