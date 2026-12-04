@@ -114,3 +114,34 @@
   border-radius: var(--radius-field);
   background: var(--qx-color-notice-soft);
 }
+
+/* Legacy workspace buttons: used across research, archives, and courses. */
+.qx-button {
+  display: inline-flex;
+  flex: none;
+  gap: var(--qx-space-2);
+  align-items: center;
+  justify-content: center;
+  height: var(--qx-control-height);
+  white-space: nowrap;
+  padding: 0 var(--qx-space-4);
+  border: 1px solid var(--qx-color-rule-strong);
+  border-radius: var(--qx-radius-control);
+  color: var(--qx-color-ink);
+  background: var(--qx-color-surface);
+  font: inherit;
+  font-size: var(--qx-text-body); line-height: var(--qx-text-body--line-height);
+  cursor: pointer;
+}
+
+.qx-button:hover:not(:disabled) { border-color: var(--qx-color-ink); }
+.qx-button:disabled { cursor: not-allowed; opacity: .45; }
+
+.qx-button--primary {
+  border-color: var(--qx-color-accent);
+  color: var(--qx-color-surface);
+  background: var(--qx-color-accent);
+  font-weight: 600;
+}
+
+.qx-button--primary:hover:not(:disabled) { background: var(--qx-color-accent-hover); }
