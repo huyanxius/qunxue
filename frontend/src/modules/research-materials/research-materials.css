@@ -211,7 +211,7 @@
 .qx-library__search-note.is-error { color: var(--qx-color-danger); }
 .qx-library__search-results { display: grid; gap: var(--qx-space-2); }
 .qx-library__search-results > p { margin: 0; color: var(--qx-color-muted); font-size: var(--qx-text-meta); }
-.qx-library__search-results > button { display: grid; gap: 7px; width: 100%; padding: 12px 14px; border: 1px solid var(--qx-color-rule); border-radius: var(--radius-card); color: var(--qx-color-ink); background: var(--qx-color-surface); text-align: left; cursor: pointer; }
+.qx-library__search-results > button { display: grid; gap: 7px; width: 100%; padding: 12px 14px; border: 1px solid var(--qx-color-rule); border-radius: var(--qx-radius-surface); color: var(--qx-color-ink); background: var(--qx-color-surface); text-align: left; cursor: pointer; }
 .qx-library__search-results > button:hover { border-color: var(--qx-color-rule-strong); background: var(--qx-color-surface-muted); }
 .qx-library__search-results > button span { display: flex; gap: var(--qx-space-2); align-items: baseline; justify-content: space-between; }
 .qx-library__search-results > button small { color: var(--qx-color-muted); }
