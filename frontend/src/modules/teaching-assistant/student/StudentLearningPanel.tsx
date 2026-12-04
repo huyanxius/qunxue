@@ -73,7 +73,15 @@ function StudentWorkspace({ course, onDirtyChange, historyKey: initialHistoryKey
   const mounted = useRef(true)
   const requestKeys = useRef(new Map<string, string>())
   const selectedId = useRef<string | null>(null)
-  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const explicitRead = useRef<AbortController | null>(null)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      explicitRead.current?.abort()
+      explicitRead.current = null
+    }
+  }, [])
   useEffect(() => {
     if (!dirty) return
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
@@ -108,8 +116,34 @@ function StudentWorkspace({ course, onDirtyChange, historyKey: initialHistoryKey
     try { await work() } catch (e) { if (mounted.current) setError(e instanceof Error ? e.message : '操作失败，请重试。') }
     finally { lock.current = false; if (mounted.current) setBusy(false) }
   }
+  // Explicit detail reads share the keyed workspace owner; writes and polling have their own lifetimes.
+  async function readActivity(id: string) {
+    if (!mounted.current) return
+    const request = new AbortController()
+    explicitRead.current = request
+    try {
+      return await getTeachingActivity(id, request.signal)
+    } catch (cause) {
+      if (!request.signal.aborted) throw cause
+    } finally {
+      if (explicitRead.current === request) explicitRead.current = null
+    }
+  }
+  function openActivity(id: string) {
+    if (!leave()) return
+    void action(async () => {
+      const activity = await readActivity(id)
+      if (!activity) return
+      accept(activity)
+      setDirty(false)
+    })
+  }
   async function refreshRecords() {
-    if (selected) accept(await getTeachingActivity(selected.id))
+    if (selected) {
+      const activity = await readActivity(selected.id)
+      if (!activity) return
+      accept(activity)
+    }
     failedDetailReads.current.clear()
     if (mounted.current && queryClient.getQueryState(historyKey)) void history.refetch()
   }
@@ -207,7 +241,7 @@ function StudentWorkspace({ course, onDirtyChange, historyKey: initialHistoryKey
       onSave={(next, run) => void action(() => saveInput(selected, next, run))}
       onRun={() => void action(async () => accept(await write(`run:${selected.id}`, { version: selected.version }, (key) => runTeachingActivity(selected.id, { version: selected.version }, key)), true))}
       onShare={(value) => void action(async () => { const body = { version: selected.version, shared_with_teacher: value }; accept(await write(`update:${selected.id}`, body, (key) => updateTeachingActivity(selected.id, body, key)), true) })}
-      onRevision={() => fresh('assignment_review', selected)} onOpen={(id) => { if (leave()) void action(async () => { accept(await getTeachingActivity(id)); setDirty(false) }) }} /> :
+      onRevision={() => fresh('assignment_review', selected)} onOpen={openActivity} /> :
       <form className="courses-page__form" onSubmit={(event) => { event.preventDefault(); if (valid && !uploading) void action(() => start(kind === 'learning_check')) }}>
         <h3>{kind === 'learning_check' ? '开始一次学习' : sourceId ? '提交修改稿' : '提交自己的作业'}</h3>
         {sourceId ? <p className="courses-page__hint">修改稿会保留与上一版的关联，原稿和正式反馈仍可查看。</p> : null}
@@ -217,6 +251,6 @@ function StudentWorkspace({ course, onDirtyChange, historyKey: initialHistoryKey
         {kind === 'assignment_review' ? <label className="student-materials__item"><input type="checkbox" checked={share} disabled={busy} onChange={(e) => setShare(e.target.checked)} />同意将本次作业及选中的材料提交给课程教师</label> : <p className="courses-page__hint">学习记录默认仅自己可见，完成后可单独分享给课程教师。</p>}
         <div className="courses-page__actions"><button className="research-hub__new" type="submit" disabled={busy || uploading || !valid}>{busy ? '正在保存…' : kind === 'learning_check' ? '生成诊断题' : '提交给课程教师'}</button>{kind === 'learning_check' ? <button type="button" className="qx-button" disabled={busy || uploading || !valid} onClick={() => void action(() => start(false))}>保存草稿</button> : null}</div>
       </form>}
-    </div><aside className="classroom-rail"><section className="classroom-history" aria-label="我的记录"><div className="classroom-section-title"><span><ClockIcon size={18} />我的记录</span><small>{records.length} 条</small></div>{!loading && !records.length ? <p className="courses-page__hint">还没有学习或作业记录。</p> : null}<ul className="student-learning__records">{records.map((record) => <li key={record.id}><button type="button" className="courses-page__text-button" disabled={busy || uploading} aria-current={selected?.id === record.id ? 'true' : undefined} onClick={() => { if (leave()) void action(async () => { accept(await getTeachingActivity(record.id)); setDirty(false) }) }}><span className="classroom-record-title">{record.kind === 'assignment_review' ? <ClipboardTextIcon size={17} /> : <BookOpenIcon size={17} />}<strong>{record.title || record.objectives || '学习记录'}</strong></span><span className="classroom-record-meta"><span>{record.kind === 'assignment_review' ? '作业' : '学习'}</span><span className="classroom-state" data-state={record.state}>{studentHistoryStateLabel(record)}</span></span></button></li>)}</ul></section><section className="classroom-insights"><div className="classroom-section-title"><span><LockSimpleIcon size={18} />你的学习档案</span></div><h3>探索的过程，由你掌握</h3><p>学习记录仅自己可见。你可以选择某一次记录分享给教师，让反馈更有针对性。</p><div className="classroom-brief-footer"><span>作业原稿与修改稿分别保留</span></div></section></aside></div>
+    </div><aside className="classroom-rail"><section className="classroom-history" aria-label="我的记录"><div className="classroom-section-title"><span><ClockIcon size={18} />我的记录</span><small>{records.length} 条</small></div>{!loading && !records.length ? <p className="courses-page__hint">还没有学习或作业记录。</p> : null}<ul className="student-learning__records">{records.map((record) => <li key={record.id}><button type="button" className="courses-page__text-button" disabled={busy || uploading} aria-current={selected?.id === record.id ? 'true' : undefined} onClick={() => openActivity(record.id)}><span className="classroom-record-title">{record.kind === 'assignment_review' ? <ClipboardTextIcon size={17} /> : <BookOpenIcon size={17} />}<strong>{record.title || record.objectives || '学习记录'}</strong></span><span className="classroom-record-meta"><span>{record.kind === 'assignment_review' ? '作业' : '学习'}</span><span className="classroom-state" data-state={record.state}>{studentHistoryStateLabel(record)}</span></span></button></li>)}</ul></section><section className="classroom-insights"><div className="classroom-section-title"><span><LockSimpleIcon size={18} />你的学习档案</span></div><h3>探索的过程，由你掌握</h3><p>学习记录仅自己可见。你可以选择某一次记录分享给教师，让反馈更有针对性。</p><div className="classroom-brief-footer"><span>作业原稿与修改稿分别保留</span></div></section></aside></div>
   </section>
 }
