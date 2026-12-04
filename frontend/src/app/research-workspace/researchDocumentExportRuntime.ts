@@ -1,12 +1,22 @@
 import { createContext } from 'react'
 
 type ExportKind = 'markdown' | 'docx' | 'pdf' | 'audit'
-type ExportFailure = 'docxFailed' | 'bibliographyFailed'
+type ExportRenderFailure = 'docxFailed' | 'bibliographyFailed'
+export type ExportRequestFailure = Readonly<{
+  kind: 'versionUnavailable' | 'requestFailed'
+  requestId: string | null
+  visit: symbol
+}>
 type ExportOwner = Readonly<{ principal: string; taskId: string; documentId: string }>
 type ExportTicket = Readonly<{ owner: ExportOwner; key: string; token: symbol }>
-type ExportState = Readonly<{ working: boolean; docxFailed: boolean; bibliographyFailed: boolean }>
+type ExportState = Readonly<{
+  working: boolean
+  docxFailed: boolean
+  bibliographyFailed: boolean
+  exportFailure: ExportRequestFailure | null
+}>
 
-export const idleDocumentExport: ExportState = { working: false, docxFailed: false, bibliographyFailed: false }
+export const idleDocumentExport: ExportState = { working: false, docxFailed: false, bibliographyFailed: false, exportFailure: null }
 
 function keyFor(owner: ExportOwner) {
   return JSON.stringify([owner.principal, owner.taskId, owner.documentId])
@@ -49,23 +59,31 @@ export function createResearchDocumentExportRuntime() {
         working: true,
         docxFailed: kind === 'docx' ? false : previous.docxFailed,
         bibliographyFailed: kind === 'docx' || kind === 'pdf' ? false : previous.bibliographyFailed,
+        exportFailure: null,
       })
       notify()
       return ticket
     },
     owns,
-    fail(ticket: ExportTicket, reason: ExportFailure) {
+    fail(ticket: ExportTicket, reason: ExportRenderFailure) {
       const state = statuses.get(ticket.key)
       if (!owns(ticket) || !state) return
       statuses.set(ticket.key, { ...state, [reason]: true })
+      notify()
+    },
+    failRequest(ticket: ExportTicket, exportFailure: ExportRequestFailure) {
+      const state = statuses.get(ticket.key)
+      if (!owns(ticket) || !state) return
+      statuses.set(ticket.key, { ...state, exportFailure })
       notify()
     },
     finish(ticket: ExportTicket) {
       const state = statuses.get(ticket.key)
       if (!owns(ticket) || !state) return
       tickets.delete(ticket.key)
-      if (state.docxFailed || state.bibliographyFailed) statuses.set(ticket.key, { ...state, working: false })
-      else statuses.delete(ticket.key)
+      if (state.docxFailed || state.bibliographyFailed || state.exportFailure) {
+        statuses.set(ticket.key, { ...state, working: false })
+      } else statuses.delete(ticket.key)
       notify()
     },
   }

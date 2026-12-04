@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Fragment, type ReactNode } from 'react'
 import { Link, MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -40,8 +40,14 @@ afterEach(() => {
 it.each([
   ['leave', 200], ['after', 200], ['after', 401],
   ['atomic', 200], ['atomic', 401], ['different', 200], ['current', 401],
+  ['draft', 409], ['conflict', 409], ['down', 503],
+  ['after', 503], ['atomic', 409], ['leave-failure', 409],
 ] as const)('keeps the existing Workbench export inside its session (%s %s)', async (mode, lateStatus) => {
-  const a = document('audit-export-existing-doc', 'audit-export-theory')
+  const confirmed = document('audit-export-existing-doc', 'audit-export-theory')
+  const a = mode === 'draft' ? { ...confirmed, status: 'draft', confirmed_at: null } : confirmed
+  const currentFailure = mode === 'draft' || mode === 'conflict' || mode === 'down'
+  const requestId = '1054cd51-5658-46d7-9821-e3b75ca90adc'
+  const serverMessage = 'only the latest confirmed document version can be exported'
   const b = { ...a, sections: [{ ...a.sections[0], content: '乙会话已保存正文' }] }
   const exportPath = '/api/research-documents/' + a.document_id + '/export'
   const fileName = 'approved-old-draft-v3-fixture.md'
@@ -97,6 +103,7 @@ it.each([
       <output aria-label="现用导出账户">{sessionState.status === 'authenticated' ? sessionState.session.sessionId : sessionState.status}</output>
       <button type="button" onClick={() => { session = 'download-b'; retrySession() }}>收到新用户会话</button>
       <Link to="/outside-audit-document">离开文稿工作台</Link>
+      <Link to={workspace + 'writing'}>返回文稿工作台</Link>
       <Routes>
         <Route path="/research/:task_id/workspace/:tool" element={sessionState.status === 'authenticated'
           ? <ResearchDocumentWorkbench embedded workspaceMode="framework" focusDocument initialDocumentId={a.document_id} /> : null} />
@@ -104,8 +111,15 @@ it.each([
       </Routes>
     </>
   }
-  function respond() {
-    reply!(lateStatus === 401 ? Response.json({ error: { code: 'fixture_expired' } }, { status: 401 }) : Response.json({
+  function respond(status: number = lateStatus) {
+    if (status !== 200) {
+      const code = status === 401 ? 'unauthenticated' : status === 409 ? 'validation_error' : 'internal_server_error'
+      reply!(Response.json({
+        error: { code, message: status === 409 ? serverMessage : 'Raw internal fixture error', trace_id: 'ca836763-122d-454a-9d16-a599bf697d9c' },
+      }, { status, headers: { 'X-Request-ID': requestId } }))
+      return
+    }
+    reply!(Response.json({
       document_id: a.document_id, task_id: taskId, theory_plan_id: a.theory_plan_id, knowledge_release_id: 'fixture-release',
       version: 3, filename: fileName, media_type: 'text/markdown', markdown: fixtureBody, manifest: { schema_version: 'research-delivery-v2' },
     }))
@@ -117,19 +131,27 @@ it.each([
       <MemoryRouter initialEntries={[workspace + 'writing']}><Scope /></MemoryRouter>
     </ResearchDocumentExportProvider></AccountProvider></QueryClientProvider>)
     expect(await screen.findByText(a.sections[0].content)).toBeVisible()
-    screen.getByLabelText('导出研究文档').closest('details')!.open = true
-    fireEvent.click(screen.getByRole('button', { name: /^下载 Markdown$/ }))
+    const exportMenu = () => screen.getByLabelText('导出研究文档').closest('details')!
+    const download = () => within(exportMenu()).getByRole('button', { name: /^下载 Markdown$/ })
+    exportMenu().open = true
+    fireEvent.click(download())
     await waitFor(() => expect(reply).toBeDefined())
     expect(new URL(exports[0].url).searchParams.get('version')).toBe('3')
     const observed = () => ({ shell: label(), aborted: exports[0].signal.aborted })
 
-    if (mode === 'leave') {
+    if (mode === 'leave' || mode === 'leave-failure') {
       fireEvent.click(screen.getByRole('link', { name: '离开文稿工作台' }))
       expect(await screen.findByText('当前页已离开文稿')).toBeVisible()
       atRelease = observed()
       await act(async () => { respond() })
-      await waitFor(() => expect(downloads).toEqual([{ filename: fileName, shell: 'download-a' }]))
-    } else if (mode === 'current') {
+      if (mode === 'leave') {
+        await waitFor(() => expect(downloads).toEqual([{ filename: fileName, shell: 'download-a' }]))
+      } else {
+        fireEvent.click(screen.getByRole('link', { name: '返回文稿工作台' }))
+        expect(await screen.findByText(a.sections[0].content)).toBeVisible()
+      }
+    } else if (mode === 'current' || currentFailure) {
+      if (mode === 'down') exportMenu().open = false
       atRelease = observed()
       await act(async () => { respond() })
     } else if (mode === 'after') {
@@ -147,7 +169,8 @@ it.each([
       fireEvent.click(screen.getByRole('button', { name: '收到新用户会话' }))
       await waitFor(() => expect(atRelease?.shell).toBe('download-a'))
     }
-    const expected = mode === 'leave' ? 'download-a' : mode === 'current' ? 'expired' : 'download-b'
+    const staysInSession = mode === 'leave' || mode === 'leave-failure' || currentFailure
+    const expected = staysInSession ? 'download-a' : mode === 'current' ? 'expired' : 'download-b'
     await waitFor(() => expect(label()).toBe(expected))
     const payload = blob.mock.calls.length ? await new Promise<string>((done, reject) => {
       const reader = new FileReader()
@@ -160,12 +183,35 @@ it.each([
       expect(downloads).toEqual([])
       expect(payload).toBeNull()
     }
-    expect(atRelease?.aborted).toBe(mode !== 'leave' && mode !== 'current')
+    expect(atRelease?.aborted).toBe(!staysInSession && mode !== 'current')
     expect(writes).toEqual([])
     expect(exports).toHaveLength(1)
-    expect(sessionGets).toBe(mode === 'leave' || mode === 'current' ? 1 : 2)
+    expect(sessionGets).toBe(staysInSession || mode === 'current' ? 1 : 2)
     expect(downloads).toHaveLength(blob.mock.calls.length)
     await waitFor(() => expect(client.getQueryCache().findAll({ queryKey: ['private'] })).toHaveLength(0))
+    if (currentFailure) {
+      const area = within(screen.getByRole('region', { name: '研究文档节点' }))
+      const expectedCopy = mode === 'down' ? '未能导出文稿。请稍后再试。' : '请刷新文稿并检查确认状态'
+      const notices = area.queryAllByRole('alert').filter(node => node.textContent?.includes(expectedCopy))
+      expect(notices).toHaveLength(1)
+      const [notice] = notices
+      expect(notice).toBeVisible()
+      expect(notice).toHaveTextContent(requestId)
+      expect(notice).not.toHaveTextContent(serverMessage)
+      expect(notice).not.toHaveTextContent('Raw internal fixture error')
+      exportMenu().open = true
+      expect(download()).not.toBeDisabled()
+      if (mode === 'down') {
+        fireEvent.click(download())
+        await waitFor(() => expect(exports).toHaveLength(2))
+        expect(area.queryByText(/未能导出文稿/)).not.toBeInTheDocument()
+        await act(async () => { respond(200) })
+        await waitFor(() => expect(downloads).toEqual([{ filename: fileName, shell: 'download-a' }]))
+        expect(writes).toEqual([])
+      }
+    } else {
+      expect(screen.queryByText(/刷新文稿并检查确认状态|未能导出文稿|请求编号/)).not.toBeInTheDocument()
+    }
   } finally {
     stop()
     click.mockRestore()

@@ -15,6 +15,11 @@ const zh = {
     audit: '下载审计 JSON',
     docxFailed: '未能下载 DOCX。请保存修改，刷新页面后重试。',
     bibliographyFailed: '未能加载引用排版组件。请保存修改，刷新页面后重试。',
+    exportFailure: {
+      versionUnavailable: '无法导出此版本。请刷新文稿并检查确认状态及完成条件，再试一次。',
+      requestFailed: '未能导出文稿。请稍后再试。',
+    },
+    exportRequestReference: (id: string) => `请求编号：${id}`,
     confirm: '确认版本',
     confirmed: '已确认',
     confirmationFailure: {
@@ -58,6 +63,11 @@ const copyByLocale = {
       audit: 'Download audit JSON',
       docxFailed: 'Could not download the DOCX. Save your changes, refresh, and try again.',
       bibliographyFailed: 'Could not load the citation formatter. Save your changes, refresh, and try again.',
+      exportFailure: {
+        versionUnavailable: 'This version could not be exported. Refresh the document, review its confirmation status and completion checks, then try again.',
+        requestFailed: 'Could not export the document. Please try again later.',
+      },
+      exportRequestReference: (id: string) => `Request ID: ${id}`,
       confirm: 'Confirm version',
       confirmed: 'Confirmed',
       confirmationFailure: {
