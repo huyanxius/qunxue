@@ -22,6 +22,7 @@ REPORT_LIMIT = 8 * 1024 ** 2
 NOTICE_LIMIT = 2 * 1024 ** 2
 ROOT_NOTICE = re.compile(r'package/(?i:(?:notice(?:s)?|third[_. -]?party[_. -]?notices?)(?:[_. -][A-Za-z0-9_. -]+)?)')
 SCHEMA = 'http://cyclonedx.org/schema/bom-1.6.schema.json'
+INLINE_WITNESS_SCOPE = 'vite-two-vendor-inline-literals'
 
 
 def require(condition, message):
@@ -160,19 +161,10 @@ def verify_vendor(frontend, vendor, locked):
     return exact
 
 
-def bind_project_notices(checkout, revision, files):
-    # Reuse the local trusted packager's reserved paths, never code from the
-    # checkout whose objects are being compared. Import only for strict mode.
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deploy'))
-    try:
-        from build_release import NOTICE_ROOT, NOTICE_SOURCES
-    finally:
-        sys.path.pop(0)
-
+def pinned_git_reader(checkout, subject):
+    # No inherited Git overrides, replacement objects, worktree filters, or
+    # object fetches. Both callers read immutable objects in a trusted repo.
     checkout = Path(checkout).resolve()
-    require(GIT_SHA.fullmatch(revision), 'Project notices require the pinned target commit')
-    # Disallow inherited Git overrides, refs replacement and partial-clone
-    # fetches. No worktree filters or worktree file bytes are consulted.
     env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
     env.update(GIT_ALLOW_PROTOCOL='', GIT_NO_LAZY_FETCH='1', GIT_TERMINAL_PROMPT='0',
                GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
@@ -185,12 +177,84 @@ def bind_project_notices(checkout, revision, files):
             if len(data) > limit:
                 process.kill()
             status = process.wait()
-        require(len(data) <= limit, 'Oversized Git output while reading pinned project notices')
-        require(status == 0, 'Could not read the pinned project notices from the trusted Git checkout')
+        require(len(data) <= limit, 'Oversized Git output while reading pinned ' + subject)
+        require(status == 0, 'Could not read the pinned ' + subject + ' from the trusted Git checkout')
         return data
 
     top = os.fsdecode(git('rev-parse', '--show-toplevel').removesuffix(b'\n'))
-    require(Path(top).resolve() == checkout, 'Expected the root of a trusted project notice checkout')
+    require(Path(top).resolve() == checkout, 'Expected the root of a trusted ' + subject + ' checkout')
+    return git
+
+
+def bind_inline_witness(report, checkout, frontend, files, locked):
+    """Bind a pinned observation to one independently verified frontend build."""
+    require(isinstance(report, dict) and set(report) == {
+        'schema_version', 'scope', 'frontend_revision', 'frontend_tree',
+        'frontend_lock_sha256', 'build_tools', 'frontend_files', 'literals',
+    } and type(report['schema_version']) is int and report['schema_version'] == 1
+        and report['scope'] == INLINE_WITNESS_SCOPE, 'Unexpected inline witness schema')
+    revision = frontend['frontend_revision']
+    lock_sha = frontend['frontend_lock_sha256']
+    require(isinstance(revision, str) and GIT_SHA.fullmatch(revision) and report['frontend_revision'] == revision,
+            'Inline witness is for a different frontend build revision')
+    require(report['frontend_files'] == files, 'Inline witness differs from the complete frontend file map')
+    require(not any(path.startswith('.vite/') or path.endswith('.map') for path in files),
+            'Inline witness expects release files without private build metadata')
+    require(report['frontend_lock_sha256'] == lock_sha, 'Inline witness differs from the verified npm lock')
+    require(report['build_tools'] == frontend['build_tools'], 'Inline witness differs from the verified build tools')
+    try:
+        git = pinned_git_reader(checkout, 'inline frontend')
+        require(git('cat-file', '-t', revision) == b'commit\n', 'Inline witness requires the pinned frontend commit')
+        tree = git('rev-parse', '--verify', revision + ':frontend').decode('ascii').strip()
+        require(GIT_SHA.fullmatch(tree) and report['frontend_tree'] == tree and git('cat-file', '-t', tree) == b'tree\n',
+                'Inline witness differs from the pinned frontend tree')
+        require(sha(git('cat-file', 'blob', revision + ':frontend/package-lock.json', limit=REPORT_LIMIT)) == lock_sha,
+                'Verified npm lock differs from the pinned frontend commit')
+    except (OSError, RuntimeError, UnicodeError):
+        raise ValueError('Could not resolve the pinned inline frontend Git objects') from None
+
+    literals = report['literals']
+    require(isinstance(literals, list) and len(literals) == 2, 'Expected both bounded inline witness cases')
+    seen = set()
+    for row in literals:
+        require(isinstance(row, dict) and set(row) == {
+            'file', 'chunk_sha256', 'mime', 'byte_offset', 'size', 'payload_sha256', 'module',
+        }, 'Unexpected inline literal fields')
+        mime = row['mime']
+        require(isinstance(mime, str) and mime in {'image/png', 'image/gif'} and mime not in seen,
+                'Unexpected or duplicate watched MIME')
+        seen.add(mime)
+        path = row['file']
+        require(isinstance(path, str) and re.fullmatch(r'assets/[A-Za-z0-9_.-]+\.js', path) and path in files
+                and row['chunk_sha256'] == files[path] and isinstance(row['payload_sha256'], str)
+                and SHA256.fullmatch(row['payload_sha256']) and type(row['byte_offset']) is int
+                and 0 <= row['byte_offset'] < REPORT_LIMIT and type(row['size']) is int
+                and 0 < row['size'] <= REPORT_LIMIT, 'Inline literal differs from the pinned chunk or bounds')
+        module = row['module']
+        if mime == 'image/gif':
+            require(module is None, 'The inline GIF final origin must remain unresolved')
+            continue
+        shader = locked.get('node_modules/@paper-design/shaders', {})
+        require(isinstance(module, dict) and set(module) == {
+            'package', 'version', 'integrity', 'member', 'member_sha256', 'export',
+        } and module['package'] == '@paper-design/shaders' and isinstance(module['version'], str)
+            and module['version'] == shader.get('version') and isinstance(module['integrity'], str)
+            and module['integrity'].startswith('sha512-') and module['integrity'] == shader.get('integrity')
+            and module['member'] == 'package/dist/get-shader-noise-texture.js'
+            and module['export'] == 'getShaderNoiseTexture' and isinstance(module['member_sha256'], str)
+            and SHA256.fullmatch(module['member_sha256']), 'Inline PNG differs from its locked observed module')
+
+
+def bind_project_notices(checkout, revision, files):
+    # Reuse trusted packager paths, never execute code from the input checkout.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deploy'))
+    try:
+        from build_release import NOTICE_ROOT, NOTICE_SOURCES
+    finally:
+        sys.path.pop(0)
+
+    require(GIT_SHA.fullmatch(revision), 'Project notices require the pinned target commit')
+    git = pinned_git_reader(checkout, 'project notices')
     require(git('cat-file', '-t', revision) == b'commit\n', 'Project notices require the pinned target commit')
 
     blobs = {}
@@ -220,7 +284,8 @@ def bind_project_notices(checkout, revision, files):
     return rows
 
 
-def bind_reports(archive, receipt, backend, frontend, vendor, npm_lock_path, *, notice_checkout=None):
+def bind_reports(archive, receipt, backend, frontend, vendor, npm_lock_path, *, notice_checkout=None,
+                 inline_witness=None):
     manifest, recorded_manifest_sha = verified_manifest(archive, receipt['artifact_sha256'])
     files = manifest['files']
     revision = receipt['revision']
@@ -271,18 +336,31 @@ def bind_reports(archive, receipt, backend, frontend, vendor, npm_lock_path, *, 
                     == (row['name'], row['version'], row['license_identifier']), 'Emitted npm package identity differs from the lock')
         require(row['matching_lock_paths'], 'No exact lock match for emitted npm package')
     originals = verify_vendor(frontend, vendor, lock['packages'])
+    if inline_witness is not None:
+        report, checkout = inline_witness
+        bind_inline_witness(report, checkout, frontend, manifest_frontend, lock['packages'])
     notices = None if notice_checkout is None else bind_project_notices(notice_checkout, revision, files)
     return originals, notices
 
 
 def build_bom(archive, receipt_path, receipt_pin, backend_path, backend_pin,
-              frontend_path, frontend_pin, vendor_path, vendor_pin, npm_lock, *, notice_checkout=None):
+              frontend_path, frontend_pin, vendor_path, vendor_pin, npm_lock, *, notice_checkout=None,
+              inline_witness=None):
     receipt = inspect_json(receipt_path, receipt_pin, 'Release materialization receipt')
     backend = inspect_json(backend_path, backend_pin, 'Backend wheel evidence')
     frontend = inspect_json(frontend_path, frontend_pin, 'Frontend JS evidence')
     vendor = inspect_json(vendor_path, vendor_pin, 'Frontend vendor evidence')
+    observed = witness_pin = None
+    if inline_witness is not None:
+        witness_path, witness_pin, checkout = inline_witness
+        try:
+            observed = (inspect_json(witness_path, witness_pin, 'Inline witness'), checkout)
+        except (OSError, ValueError):
+            # Do not repeat private file locations or untrusted JSON keys.
+            raise ValueError('Invalid independently pinned inline witness SHA-256 or JSON') from None
     originals, project_notices = bind_reports(
         archive, receipt, backend, frontend, vendor, npm_lock, notice_checkout=notice_checkout,
+        inline_witness=observed,
     )
     component_rows = sorted(
         [component('pypi', row) for row in backend['wheels']]
@@ -310,6 +388,10 @@ def build_bom(archive, receipt_path, receipt_pin, backend_path, backend_pin,
                 'frontend_source_sha256': frontend['frontend_source_sha256'],
                 'frontend_lock_sha256': frontend['frontend_lock_sha256'],
                 'frontend_compilers': canonical(frontend['build_tools']).decode(),
+                'frontend_inline_witness_sha256': witness_pin,
+                'frontend_inline_witness_scope': (
+                    'pinned module observation for PNG; final GIF origin unknown' if witness_pin is not None else None
+                ),
                 'license_parser_packaging': packaging_version,
                 'project_notices:committed_files': canonical(project_notices).decode() if project_notices is not None else None,
                 'scope:included': 'verified wheels; packages matched to emitted JavaScript; their conventional root notices',
@@ -330,10 +412,17 @@ def main():
     parser.add_argument('--npm-lock', type=Path, required=True)
     parser.add_argument('--notice-checkout', type=Path, metavar='ROOT',
                         help='Also verify the six release notices against a trusted local Git checkout')
+    parser.add_argument('--inline-witness', nargs=2, metavar=('JSON', 'SHA256'),
+                        help='Also bind an independently pinned, private two-literal frontend witness')
+    parser.add_argument('--inline-frontend-checkout', type=Path, metavar='ROOT',
+                        help='Trusted local Git checkout containing the archived frontend build commit')
     args = parser.parse_args()
+    if (args.inline_witness is None) != (args.inline_frontend_checkout is None):
+        parser.error('--inline-witness and --inline-frontend-checkout must be used together')
+    inline_witness = None if args.inline_witness is None else (*args.inline_witness, args.inline_frontend_checkout)
     try:
         bom = build_bom(args.archive, *args.receipt, *args.backend, *args.frontend, *args.vendor,
-                        args.npm_lock, notice_checkout=args.notice_checkout)
+                        args.npm_lock, notice_checkout=args.notice_checkout, inline_witness=inline_witness)
     except (ValueError, KeyError, TypeError, OSError, EOFError, tarfile.TarError) as error:
         parser.exit(1, 'Release BOM export: ' + str(error) + '\n')
     print(json.dumps(bom, indent=2, sort_keys=True))
