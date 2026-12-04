@@ -248,30 +248,31 @@ export function normalizeResearchMaterialRows(value: unknown, fallbackTaskId: st
   return normalizeMaterialList(value, fallbackTaskId, normalizeResearchMaterialRow)
 }
 
+export function normalizeResearchMaterialSearchHit(
+  item: { [Field in keyof ResearchMaterialSearchHit]: unknown },
+): ResearchMaterialSearchHit {
+  return {
+    materialId: stringValue(item.materialId),
+    parseId: stringValue(item.parseId),
+    segmentId: stringValue(item.segmentId),
+    title: stringValue(item.title, '未命名材料'),
+    materialKind: normalizeKind(item.materialKind) ?? 'other',
+    materialFormat: stringValue(item.materialFormat),
+    excerpt: stringValue(item.excerpt),
+    locator: normalizeMaterialLocator(item.locator),
+    score: numberValue(item.score),
+  }
+}
+
 export function normalizeResearchMaterialSearchResult(
-  value: unknown,
+  value: { taskId: unknown; query: unknown; total: unknown; items: ResearchMaterialSearchHit[] },
   fallbackTaskId: string,
 ): ResearchMaterialSearchResult {
-  const raw = record(value)
-  const items = Array.isArray(raw.items) ? raw.items.map((value) => {
-    const item = record(value)
-    return {
-      materialId: stringValue(item.material_id ?? item.materialId),
-      parseId: stringValue(item.parse_id ?? item.parseId),
-      segmentId: stringValue(item.segment_id ?? item.segmentId),
-      title: stringValue(item.title, '未命名材料'),
-      materialKind: normalizeKind(item.material_kind ?? item.materialKind) ?? 'other',
-      materialFormat: stringValue(item.material_format ?? item.materialFormat),
-      excerpt: stringValue(item.excerpt),
-      locator: normalizeMaterialLocator(item.locator),
-      score: numberValue(item.score),
-    }
-  }) : []
   return {
-    taskId: stringValue(raw.task_id ?? raw.taskId, fallbackTaskId),
-    query: stringValue(raw.query),
-    total: numberValue(raw.total, items.length),
-    items,
+    taskId: stringValue(value.taskId, fallbackTaskId),
+    query: stringValue(value.query),
+    total: numberValue(value.total, value.items.length),
+    items: value.items,
   }
 }
 
