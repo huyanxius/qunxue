@@ -24,6 +24,7 @@ export type M5Proposal = Readonly<{
 
 type Props = {
   proposal: M5Proposal
+  allowAccept?: boolean
   onAccept: (proposalId: string) => Promise<void>
   onReject: (proposalId: string, reason: string) => Promise<void>
 }
@@ -32,7 +33,7 @@ type ProposalReviewError =
   | { kind: 'reasonRequired' | 'unknown' }
   | { kind: 'provided'; message: string }
 
-export function M5ProposalReview({ proposal, onAccept, onReject }: Props) {
+export function M5ProposalReview({ proposal, allowAccept = true, onAccept, onReject }: Props) {
   const copy = getM5ProposalReviewCopy(useAppLocale().locale)
   const [busyAction, setBusyAction] = useState<'accept' | 'reject' | null>(null)
   const [result, setResult] = useState<'accepted' | 'rejected' | null>(null)
@@ -47,7 +48,7 @@ export function M5ProposalReview({ proposal, onAccept, onReject }: Props) {
     : copy.result[finalStatus]
 
   async function decide(action: 'accept' | 'reject') {
-    if (!pending || lockRef.current) return
+    if (!pending || lockRef.current || (action === 'accept' && !allowAccept)) return
     const rejectionReason = reason.trim()
     if (action === 'reject' && !rejectionReason) {
       setError({ kind: 'reasonRequired' })
@@ -111,7 +112,7 @@ export function M5ProposalReview({ proposal, onAccept, onReject }: Props) {
           {busyAction === 'reject' ? <CircleNotchIcon className="m5-spin" aria-hidden="true" /> : <XIcon aria-hidden="true" />}
           {copy.reject}
         </button>
-        <button type="button" className="m5-primary-button" disabled={!pending || busyAction !== null} onClick={() => void decide('accept')}>
+        <button type="button" className="m5-primary-button" disabled={!pending || !allowAccept || busyAction !== null} onClick={() => void decide('accept')}>
           {busyAction === 'accept' ? <CircleNotchIcon className="m5-spin" aria-hidden="true" /> : <CheckIcon aria-hidden="true" />}
           {copy.accept}
         </button>

@@ -40,3 +40,53 @@ describe('deferred research document center', () => {
     expect(screen.getByRole('navigation', { name: '现有研究工具' })).toBeVisible()
   })
 })
+
+it('shows the English opening state without preloading the writing editor', async () => {
+  let release!: () => void
+  const held = new Promise<void>((resolve) => { release = resolve })
+  const load = vi.fn(async () => {
+    await held
+    return { ResearchDocumentWorkbench: ({ initialDocumentId }: { initialDocumentId: string }) => (
+      <article>{initialDocumentId}</article>
+    ) }
+  })
+  vi.doMock('./ResearchDocumentWorkbench', load)
+  const { AppLocaleContext } = await import('../../i18n/appLocale')
+  const { ResearchDocumentCenter } = await import('./ResearchDocumentCenter')
+  expect(load).not.toHaveBeenCalled()
+  render(<AppLocaleContext.Provider value={{ locale: 'en-US', setLocale: () => {}, text: (_zh, en) => en }}>
+    <nav aria-label="Project tools" /><ResearchDocumentCenter initialDocumentId="original-research-document" />
+  </AppLocaleContext.Provider>)
+  expect(screen.getByRole('navigation', { name: 'Project tools' })).toBeVisible()
+  expect(screen.getByRole('status')).toHaveTextContent('Opening the research document…')
+  expect(screen.queryByRole('article')).not.toBeInTheDocument()
+  await act(async () => release())
+  expect(await screen.findByRole('article')).toHaveTextContent('original-research-document')
+  expect(load).toHaveBeenCalledOnce()
+})
+
+it('changes the failure instructions with the locale without requesting the failed chunk again or losing retry focus', async () => {
+  const load = vi.fn(async () => { throw new Error('Synthetic chunk fetch failure') })
+  vi.doMock('./ResearchDocumentWorkbench', load)
+  const { AppLocaleContext } = await import('../../i18n/appLocale')
+  const { ResearchDocumentCenter } = await import('./ResearchDocumentCenter')
+  const view = (locale: 'en-US' | 'zh-CN') => (
+    <AppLocaleContext.Provider value={{ locale, setLocale: () => {}, text: (zh, en) => locale === 'en-US' ? en : zh }}>
+      <nav aria-label="Project tools" /><ResearchDocumentCenter />
+    </AppLocaleContext.Provider>
+  )
+  const { rerender } = render(view('en-US'))
+  const retry = await screen.findByRole('button', { name: 'Reload page' })
+  expect(screen.getByRole('heading', { name: 'Couldn’t open the research document' })).toBeVisible()
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Your saved document is still there. Reload this page or use another research tool.',
+  )
+  expect(retry).toHaveFocus()
+  expect(screen.getByRole('navigation', { name: 'Project tools' })).toBeVisible()
+  rerender(view('zh-CN'))
+  expect(screen.getByRole('button', { name: '重新加载页面' })).toBe(retry)
+  expect(screen.getByRole('heading', { name: '研究文稿暂时打不开' })).toBeVisible()
+  expect(screen.getByRole('alert')).toHaveTextContent('已保存的文稿仍然保留。可以重新加载当前页面，或先使用其他研究工具。')
+  expect(retry).toHaveFocus()
+  expect(load).toHaveBeenCalledOnce()
+})

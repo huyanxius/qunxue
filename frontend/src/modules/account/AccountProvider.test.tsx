@@ -137,6 +137,162 @@ function deferredResponse() {
   return { promise, resolve }
 }
 
+function renderLogoutTest(reply: (request: Request) => Promise<Response>, nextUser = 'second') {
+  const started = vi.fn(reply)
+  const session = (user: string, id: string) => Response.json({
+    session_id: id, status: 'active', version: 1, allowed_actions: ['logout'],
+    user: { user_id: user, email: `${user}@example.invalid`, display_name: null },
+    expires_at: '2099-01-01T00:00:00Z',
+  })
+  vi.stubGlobal('fetch', vi.fn(async (request: Request) => {
+    switch (new URL(request.url).pathname) {
+      case '/api/session': return session('first', 'logout-session-A')
+      case '/api/session/logout': return started(request)
+      case '/api/session/login': return session(nextUser, 'logout-session-B')
+      default: throw new Error('Unexpected test request')
+    }
+  }))
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  let account!: ReturnType<typeof useAccount>
+  function Probe() {
+    account = useAccount()
+    const { sessionState } = account
+    return <span>{sessionState.status === 'authenticated' ? sessionState.session.sessionId : sessionState.status}</span>
+  }
+  render(<QueryClientProvider client={queryClient}><AccountProvider><Probe /></AccountProvider></QueryClientProvider>)
+  return { queryClient, started, current: () => account }
+}
+
+function logoutResponse(sessionId: string) {
+  return Response.json({ session_id: sessionId, status: 'logged_out', version: 2, allowed_actions: [] })
+}
+
+it('shares one same-session logout and cancels and removes its private queries once', async () => {
+  const response = deferredResponse()
+  const lateRead = deferredResponse()
+  const { queryClient, current, started } = renderLogoutTest(() => response.promise)
+  await screen.findByText('logout-session-A')
+  const oldKey = ['private', 'first', 'logout-session-A', 'pending']
+  const publicKey = ['knowledge', 'public']
+  let readSignal: AbortSignal | undefined
+  queryClient.setQueryData(publicKey, 'public data')
+  const read = queryClient.fetchQuery({
+    queryKey: oldKey,
+    queryFn: ({ signal }) => { readSignal = signal; return lateRead.promise },
+  }).catch(() => undefined)
+  expect(readSignal?.aborted).toBe(false)
+  const cancels = vi.spyOn(queryClient, 'cancelQueries')
+  const removals = vi.spyOn(queryClient, 'removeQueries')
+  const completeFirst = vi.fn()
+  const completeSecond = vi.fn()
+  let both!: Promise<void[]>
+  await act(async () => {
+    both = Promise.all([current().logout(completeFirst), current().logout(completeSecond)])
+  })
+  expect(started).toHaveBeenCalledOnce()
+  expect(completeFirst).not.toHaveBeenCalled()
+  expect(completeSecond).not.toHaveBeenCalled()
+  const post = started.mock.calls[0][0]
+  expect(post.method).toBe('POST')
+  expect(post.credentials).toBe('include')
+  expect(post.headers.get('Idempotency-Key')).toBeTruthy()
+
+  await act(async () => {
+    response.resolve(logoutResponse('logout-session-A'))
+    await both
+  })
+  expect(await screen.findByText('anonymous')).toBeVisible()
+  expect(completeFirst).toHaveBeenCalledOnce()
+  expect(completeSecond).toHaveBeenCalledOnce()
+  expect(readSignal?.aborted).toBe(true)
+  expect(cancels.mock.calls.filter(([scope]) => scope?.queryKey?.[0] === 'private')).toHaveLength(1)
+  expect(removals.mock.calls.filter(([scope]) => scope?.queryKey?.[0] === 'private')).toHaveLength(1)
+  expect(queryClient.getQueryState(oldKey)).toBeUndefined()
+  expect(queryClient.getQueryData(publicKey)).toBe('public data')
+  lateRead.resolve(Response.json({ data: 'stale' }))
+  await read
+  expect(queryClient.getQueryState(oldKey)).toBeUndefined()
+})
+
+it.each([401, 503])('preserves %i for both callers without automatic retry', async (status) => {
+  const response = deferredResponse()
+  const { queryClient, current, started } = renderLogoutTest(() => response.promise)
+  await screen.findByText('logout-session-A')
+  const oldKey = ['private', 'first', 'logout-session-A', 'cached']
+  queryClient.setQueryData(oldKey, 'member data')
+  const complete = vi.fn()
+  let attempts!: Promise<PromiseSettledResult<void>[]>
+  await act(async () => {
+    attempts = Promise.allSettled([current().logout(complete), current().logout(complete)])
+  })
+  expect(started).toHaveBeenCalledOnce()
+  const firstKey = started.mock.calls[0][0].headers.get('Idempotency-Key')
+  await act(async () => {
+    response.resolve(Response.json({ error: { code: 'fixture_failure' } }, { status }))
+    expect(await attempts).toEqual([
+      { status: 'rejected', reason: expect.objectContaining({ status }) },
+      { status: 'rejected', reason: expect.objectContaining({ status }) },
+    ])
+  })
+  expect(started).toHaveBeenCalledOnce()
+  expect(complete).not.toHaveBeenCalled()
+  if (status === 401) {
+    expect(await screen.findByText('expired')).toBeVisible()
+    expect(queryClient.getQueryState(oldKey)).toBeUndefined()
+  } else {
+    expect(screen.getByText('logout-session-A')).toBeVisible()
+    expect(queryClient.getQueryData(oldKey)).toBe('member data')
+    started.mockResolvedValueOnce(logoutResponse('logout-session-A'))
+    await act(async () => { await current().logout(complete) })
+    expect(started).toHaveBeenCalledTimes(2)
+    expect(started.mock.calls[1][0].headers.get('Idempotency-Key')).not.toBe(firstKey)
+    expect(complete).toHaveBeenCalledOnce()
+    expect(await screen.findByText('anonymous')).toBeVisible()
+    expect(queryClient.getQueryState(oldKey)).toBeUndefined()
+  }
+})
+
+it.each(['first', 'second'])('does not join a prior session’s logout after a fresh sign-in as %s', async (nextUser) => {
+  const oldResponse = deferredResponse()
+  const newResponse = deferredResponse()
+  const reply = vi.fn<(request: Request) => Promise<Response>>()
+    .mockReturnValueOnce(oldResponse.promise)
+    .mockReturnValueOnce(newResponse.promise)
+  const { queryClient, current, started } = renderLogoutTest(reply, nextUser)
+  await screen.findByText('logout-session-A')
+  const oldCompletion = vi.fn()
+  const newCompletion = vi.fn()
+  let oldLogout!: Promise<void>
+  let newLogout!: Promise<void>
+  await act(async () => { oldLogout = current().logout(oldCompletion) })
+  await waitFor(() => expect(started).toHaveBeenCalledOnce())
+  await act(async () => { await current().login(`${nextUser}@example.invalid`, 'synthetic-only') })
+  await screen.findByText('logout-session-B')
+  const nextKey = ['private', nextUser, 'logout-session-B', 'cached']
+  queryClient.setQueryData(nextKey, 'new session data')
+  await act(async () => { newLogout = current().logout(newCompletion) })
+  await waitFor(() => expect(started).toHaveBeenCalledTimes(2))
+  expect(started.mock.calls[1][0].headers.get('Idempotency-Key')).not.toBe(
+    started.mock.calls[0][0].headers.get('Idempotency-Key'),
+  )
+
+  await act(async () => {
+    oldResponse.resolve(logoutResponse('logout-session-A'))
+    await oldLogout
+  })
+  expect(screen.getByText('logout-session-B')).toBeVisible()
+  expect(queryClient.getQueryData(nextKey)).toBe('new session data')
+  expect(oldCompletion).not.toHaveBeenCalled()
+  expect(newCompletion).not.toHaveBeenCalled()
+  await act(async () => {
+    newResponse.resolve(logoutResponse('logout-session-B'))
+    await newLogout
+  })
+  expect(newCompletion).toHaveBeenCalledOnce()
+  expect(await screen.findByText('anonymous')).toBeVisible()
+  expect(queryClient.getQueryState(nextKey)).toBeUndefined()
+})
+
 it.each([200, 401])('ignores a late %i response from the previous session’s research request', async (status) => {
   const first = deferredResponse()
   const second = deferredResponse()
