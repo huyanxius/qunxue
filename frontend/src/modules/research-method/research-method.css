@@ -57,7 +57,7 @@
   padding: 0.8rem 1rem;
   border: 1px solid var(--qx-color-rule);
   border-radius: var(--qx-radius-control);
-  background: var(--qx-color-surface-subtle);
+  background: var(--qx-color-surface-muted);
   text-align: right;
 }
 
@@ -120,7 +120,7 @@
 .research-method select { min-height: 2.55rem; padding: 0.55rem 0.7rem; }
 .research-method textarea { min-height: 6rem; padding: 0.7rem; line-height: 1.55; resize: vertical; }
 .research-method textarea:disabled,
-.research-method select:disabled { color: var(--qx-color-muted); background: var(--qx-color-surface-subtle); }
+.research-method select:disabled { color: var(--qx-color-muted); background: var(--qx-color-surface-muted); }
 
 .research-method__sections { display: grid; gap: 0.9rem; min-width: 0; padding: 0; border: 0; }
 .research-method__section { min-width: 0; padding-top: 0.9rem; border-top: 1px solid var(--qx-color-rule); }
@@ -138,7 +138,7 @@
 .research-method__context dd { margin: 0.25rem 0 0; overflow-wrap: anywhere; line-height: 1.55; }
 .research-method__shared-context { display: grid; gap: 0.65rem; margin-top: 0.5rem; padding-top: 1rem; border-top: 1px solid var(--qx-color-rule); }
 .research-method__shared-context h3 { margin: 0; color: var(--qx-color-muted); font-size: 0.82rem; }
-.research-method__shared-context article { min-width: 0; padding: 0.65rem 0.75rem; border-left: 2px solid var(--qx-color-ink); background: var(--qx-color-surface-subtle); }
+.research-method__shared-context article { min-width: 0; padding: 0.65rem 0.75rem; border-left: 2px solid var(--qx-color-ink); background: var(--qx-color-surface-muted); }
 .research-method__shared-context article strong { font-size: 0.84rem; }
 .research-method__shared-context article p { margin: 0.25rem 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
 .research-method__shared-context article small { color: var(--qx-color-muted); overflow-wrap: anywhere; }
