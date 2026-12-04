@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, File, UploadFile, status
+from fastapi import APIRouter, File, Request, UploadFile, status
 from fastapi.responses import JSONResponse
 
 from qunxue_api.api.contracts.common import ErrorCode, ErrorDetail, ErrorResponse
@@ -15,6 +15,7 @@ from qunxue_api.api.dependencies import (
     OwnedResearchTaskDependency,
     TranscriptionApplicationDependency,
 )
+from qunxue_api.api.request_id import request_id_for
 from qunxue_api.api.routes.stubs import IdempotencyKey
 from qunxue_api.modules.research_materials import MaterialNotFound, MaterialVersionConflict
 from qunxue_api.modules.transcription import (
@@ -34,13 +35,15 @@ router = APIRouter(
 MAX_TRANSCRIPT_BYTES = 10 * 1024 * 1024
 
 
-def _error(status_code: int, code: str, message: str) -> JSONResponse:
+def _error(
+    status_code: int, code: str, message: str, *, trace_id: str | None = None,
+) -> JSONResponse:
     try:
         public_code = ErrorCode(code)
     except ValueError:
         public_code = ErrorCode.VALIDATION_ERROR
     body = ErrorResponse(
-        error=ErrorDetail(code=public_code, message=message, trace_id=str(uuid4()))
+        error=ErrorDetail(code=public_code, message=message, trace_id=trace_id or str(uuid4()))
     )
     payload = body.model_dump(mode="json")
     if public_code is ErrorCode.VALIDATION_ERROR:
@@ -80,6 +83,7 @@ def get_material_transcription(
 async def import_material_transcript(
     task_id: UUID,
     material_id: UUID,
+    request: Request,
     _task: OwnedResearchTaskDependency,
     current: CurrentSessionDependency,
     application: TranscriptionApplicationDependency,
@@ -89,7 +93,10 @@ async def import_material_transcript(
     content = await file.read(MAX_TRANSCRIPT_BYTES + 1)
     await file.close()
     if not content or len(content) > MAX_TRANSCRIPT_BYTES:
-        return _error(422, "invalid_transcript_import", "转录稿为空或超过 10 MB。")
+        return _error(
+            422, "invalid_transcript_import", "转录稿为空或超过 10 MB。",
+            trace_id=request_id_for(request),
+        )
     try:
         value = application.import_transcript(
             user_id=current.user.user_id,
@@ -120,6 +127,7 @@ async def import_material_transcript(
 def create_corrected_transcript_version(
     task_id: UUID,
     material_id: UUID,
+    request: Request,
     payload: CreateTranscriptVersionRequest,
     _task: OwnedResearchTaskDependency,
     current: CurrentSessionDependency,
@@ -140,7 +148,9 @@ def create_corrected_transcript_version(
     except TranscriptionPolicyDenied as error:
         return _error(403, error.code, "当前材料授权范围不允许校订转录。")
     except (TranscriptVersionConflict, MaterialVersionConflict) as error:
-        return _error(409, "transcript_version_conflict", str(error))
+        return _error(
+            409, "transcript_version_conflict", str(error), trace_id=request_id_for(request),
+        )
     return TranscriptVersionResponse.from_domain(value)
 
 
