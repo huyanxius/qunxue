@@ -1154,6 +1154,11 @@ export function ResearchDocumentWorkbench({
   const documentNodeContent = (
     <section className="qx-surface research-document-node" aria-label={toolbarCopy.documentRegion}>
       <header>
+        {exportState.exportFailure ? <p className="document-boundary" role="alert">
+          <span>{toolbarCopy.exportFailure[exportState.exportFailure.kind]}
+            {exportState.exportFailure.requestId ? ` ${toolbarCopy.exportRequestReference(exportState.exportFailure.requestId)}` : null}
+          </span>
+        </p> : null}
         <div className="research-document-node__topbar">
           <span className="research-document-node__chapter-status">
             {activeSection?.status === 'confirmed' || activeSection?.status === 'reviewed' ? <><CheckCircleIcon /> {toolbarCopy.reviewed}</> : null}
