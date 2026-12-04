@@ -3,11 +3,13 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useSta
 import {
   loadM5ResearchDelivery,
   readM5CompletionGate,
+  readM5TaskProposals,
   type M5CompletionStatus,
   type M5DeliveryDetails,
   type M5InitialHistoryReader,
   type M5ResearchDeliveryState,
   type M5ResearchDocument,
+  type M5ResearchDocumentProposal,
 } from '../../api/m5ResearchDelivery'
 
 // The Workbench replaces this identity on a new authenticated visit, theory, or document.
@@ -24,6 +26,28 @@ export type M5ConfirmationReceipt = Readonly<{
   document: M5ResearchDocument
 }>
 
+export type M5DraftReceipt = Readonly<{
+  kind: 'saved-draft'
+  scope: M5DeliveryScope
+  document: M5ResearchDocument
+  autoVerify: boolean
+}>
+
+export type M5RevisionReceipt = M5ConfirmationReceipt | M5DraftReceipt
+
+export type M5HistoryRevision = Pick<M5ResearchDocument,
+  'documentId' | 'taskId' | 'theoryPlanId' | 'revisionId' | 'version' | 'status'
+  | 'actor' | 'createdAt' | 'changeSummary' | 'restoredFromVersion'>
+
+export type M5KnownHistory = Readonly<{
+  scope: M5DeliveryScope
+  versions: readonly M5HistoryRevision[]
+}>
+
+export type M5VisibleDeliveryState = Omit<M5ResearchDeliveryState, 'versions'> & {
+  readonly versions: readonly M5HistoryRevision[]
+}
+
 type BroadRead = Readonly<{
   scope: M5DeliveryScope
   details: M5DeliveryDetails | null
@@ -31,9 +55,9 @@ type BroadRead = Readonly<{
   failure: string | null
 }>
 
-type Check = Readonly<{ receipt: M5ConfirmationReceipt }> & (
+type Check = Readonly<{ receipt: M5RevisionReceipt }> & (
   | { status: 'checking' | 'failed' }
-  | { status: 'verified'; result: M5CompletionStatus }
+  | { status: 'verified'; result: M5CompletionStatus; pending: readonly M5ResearchDocumentProposal[] }
 )
 
 type DisplayedRevision = Pick<M5ResearchDocument, 'revisionId' | 'version'>
@@ -48,8 +72,8 @@ function matchesDisplayed(document: M5ResearchDocument, displayed: DisplayedRevi
   return displayed === null || (document.revisionId === displayed.revisionId && document.version === displayed.version)
 }
 
-function earlierHistory(document: M5ResearchDocument, versions: readonly M5ResearchDocument[]) {
-  const earlier = new Map<number, M5ResearchDocument>()
+function earlierHistory(document: M5ResearchDocument, versions: readonly M5HistoryRevision[]) {
+  const earlier = new Map<number, M5HistoryRevision>()
   for (const revision of versions) {
     if (revision.documentId === document.documentId && revision.taskId === document.taskId
       && revision.theoryPlanId === document.theoryPlanId && revision.version < document.version) {
@@ -57,6 +81,13 @@ function earlierHistory(document: M5ResearchDocument, versions: readonly M5Resea
     }
   }
   return [document, ...Array.from(earlier.values()).sort((a, b) => b.version - a.version)]
+}
+
+function pendingForDocument(document: M5ResearchDocument, proposals: readonly M5ResearchDocumentProposal[]) {
+  return proposals.filter(proposal => proposal.status === 'pending'
+    && proposal.taskId === document.taskId && proposal.theoryPlanId === document.theoryPlanId
+    && (proposal.documentId === null || proposal.documentId === document.documentId
+      || proposal.resultDocumentId === document.documentId))
 }
 
 function unverified(document: M5ResearchDocument): M5CompletionStatus {
@@ -74,13 +105,14 @@ function unverified(document: M5ResearchDocument): M5CompletionStatus {
 export function useM5DeliveryReads(
   scope: M5DeliveryScope,
   displayed: DisplayedRevision | null,
-  incomingReceipt: M5ConfirmationReceipt | null,
+  incomingReceipt: M5RevisionReceipt | null,
   readInitialHistory?: M5InitialHistoryReader,
+  knownHistory?: M5KnownHistory | null,
 ) {
   const receipt = incomingReceipt?.scope === scope
     && scope.documentId === incomingReceipt.document.documentId
     && belongsToDocument(incomingReceipt.document, scope)
-    && incomingReceipt.document.status === 'confirmed'
+    && incomingReceipt.document.status === ('kind' in incomingReceipt ? 'draft' : 'confirmed')
     && displayed !== null
     && matchesDisplayed(incomingReceipt.document, displayed)
     ? incomingReceipt : null
@@ -88,9 +120,10 @@ export function useM5DeliveryReads(
   const [broad, setBroad] = useState<BroadRead | null>(null)
   const [check, setCheck] = useState<Check | null>(null)
   const activeScope = useRef<M5DeliveryScope | null>(null)
-  const activeReceipt = useRef<M5ConfirmationReceipt | null>(null)
+  const activeReceipt = useRef<M5RevisionReceipt | null>(null)
   const broadRequest = useRef<AbortController | null>(null)
   const gateRequest = useRef<AbortController | null>(null)
+  const gateGeneration = useRef(0)
 
   // Revoke at commit before a late response can reach the global 401 interceptor.
   useLayoutEffect(() => {
@@ -111,12 +144,13 @@ export function useM5DeliveryReads(
     }
   }, [receipt])
 
-  const load = useCallback(async (initialHistory?: M5InitialHistoryReader) => {
+  const load = useCallback(async (initialHistory?: M5InitialHistoryReader, explicit = false) => {
     if (activeScope.current !== scope) return null
     broadRequest.current?.abort()
     const controller = new AbortController()
     broadRequest.current = controller
     const startedWith = activeReceipt.current
+    const startedGate = gateGeneration.current
     const isCurrent = () => activeScope.current === scope
       && broadRequest.current === controller && !controller.signal.aborted
     try {
@@ -144,6 +178,19 @@ export function useM5DeliveryReads(
       // completion or proposal projection after the receipt supersedes it.
       if (activeReceipt.current !== startedWith) return null
       setBroad({ scope, state: next, details: next, failure: null })
+      if (explicit && startedWith && startedGate === gateGeneration.current
+        && next.document?.revisionId === startedWith.document.revisionId
+        && next.document.version === startedWith.document.version) {
+        // The existing post-decision refresh is authoritative for that same
+        // saved revision. A later explicit check still owns its own result.
+        gateGeneration.current += 1
+        gateRequest.current?.abort()
+        gateRequest.current = null
+        const pending = pendingForDocument(startedWith.document, next.proposals)
+        setCheck(next.completion.pendingProposalCount === pending.length
+          ? { receipt: startedWith, status: 'verified', result: next.completion, pending }
+          : { receipt: startedWith, status: 'failed' })
+      }
       return next
     } catch (error: unknown) {
       if (!isCurrent()) return null
@@ -164,26 +211,42 @@ export function useM5DeliveryReads(
   // always check the live server, including current permission redactions.
   const loadInitial = useEffectEvent(() => { void load(readInitialHistory).catch(() => undefined) })
   useEffect(() => { loadInitial() }, [load])
-  const refresh = useCallback(() => load(), [load])
+  const refresh = useCallback(() => load(undefined, true), [load])
 
   const verify = useCallback(async () => {
     if (!receipt || activeScope.current !== scope || activeReceipt.current !== receipt || gateRequest.current) return
     const controller = new AbortController()
     gateRequest.current = controller
+    gateGeneration.current += 1
     const isCurrent = () => activeScope.current === scope && activeReceipt.current === receipt
       && gateRequest.current === controller && !controller.signal.aborted
     setCheck({ receipt, status: 'checking' })
+    const finish = (next: Check) => {
+      if (!isCurrent()) return
+      gateGeneration.current += 1
+      setCheck(next)
+    }
     try {
       const result = await readM5CompletionGate(receipt.document, controller.signal)
-      if (isCurrent()) setCheck({ receipt, status: 'verified', result })
+      if (!isCurrent()) return
+      const pending = result.pendingProposalCount > 0
+        ? pendingForDocument(receipt.document, await readM5TaskProposals(scope.taskId, scope.theoryPlanId, controller.signal))
+        : []
+      if (!isCurrent()) return
+      // A concurrent decision may make the two reads disagree. Do not
+      // silently enable a write or lose the route to reviewing suggestions.
+      finish(result.pendingProposalCount === pending.length
+        ? { receipt, status: 'verified', result, pending }
+        : { receipt, status: 'failed' })
     } catch {
-      if (isCurrent()) setCheck({ receipt, status: 'failed' })
+      finish({ receipt, status: 'failed' })
     } finally {
       if (gateRequest.current === controller) gateRequest.current = null
     }
   }, [receipt, scope])
 
-  useEffect(() => { void verify() }, [verify])
+  const autoVerify = receipt && (!('kind' in receipt) || receipt.autoVerify)
+  useEffect(() => { if (autoVerify) void verify() }, [autoVerify, verify])
 
   const current = broad?.scope === scope ? broad : null
   const retry = () => {
@@ -194,24 +257,32 @@ export function useM5DeliveryReads(
     const document = receipt.document
     const detail = current?.details?.document?.documentId === document.documentId ? current.details : null
     const loaded = current?.state?.document?.documentId === document.documentId ? current.state : null
-    const proposals = loaded?.document?.revisionId === document.revisionId
-      ? loaded.proposals
-      // Preserve prior decisions, but an old candidate must not be actionable
-      // against the newly confirmed revision without its own current list.
-      : loaded?.proposals.filter(proposal => proposal.status !== 'pending') ?? []
     const verification = check?.receipt === receipt ? check : null
     const verified = verification?.status === 'verified' ? verification.result : null
+    // The current pending set comes only from a verified live list. Earlier
+    // decisions remain readable, but cannot authorize a write on this revision.
+    const pending = verification?.status === 'verified' ? verification.pending : []
+    const pendingIds = new Set(pending.map(proposal => proposal.proposalId))
+    const proposals = [
+      ...(loaded?.proposals.filter(proposal => proposal.status !== 'pending' && !pendingIds.has(proposal.proposalId)) ?? []),
+      ...pending,
+    ]
+    const remembered = knownHistory?.scope === scope ? knownHistory.versions : []
+    const phase = document.status === 'confirmed' ? 'completed'
+      : verified?.pendingProposalCount ? 'awaiting_review'
+        : verified?.ready ? 'ready_to_complete' : 'editing'
     return {
       state: {
         taskId: scope.taskId,
         confirmedTheoryPlanId: scope.theoryPlanId,
-        phase: 'completed',
+        phase,
         document,
         proposals,
-        versions: earlierHistory(document, detail?.versions ?? []),
+        versions: earlierHistory(document, [...remembered, ...(detail?.versions ?? [])]),
         completion: verified ?? unverified(document),
-      } satisfies M5ResearchDeliveryState,
-      verification: verified ? null : verification?.status === 'failed' ? 'failed' as const : 'checking' as const,
+      } satisfies M5VisibleDeliveryState,
+      verification: verified ? null : verification?.status === 'failed' ? 'failed' as const
+        : verification || autoVerify ? 'checking' as const : 'outdated' as const,
       historyPending: detail === null ? current?.failure ? 'unavailable' as const : 'loading' as const : null,
       failure: null,
       refresh,
@@ -224,7 +295,11 @@ export function useM5DeliveryReads(
   return {
     // A different displayed revision is not a receipt. Block stale formal
     // completion/export only, preserving other controls and their original CAS.
-    state: changedRevision ? { ...state, completion: unverified(state.document) } : state,
+    state: changedRevision ? {
+      ...state,
+      proposals: state.proposals.filter(proposal => proposal.status !== 'pending'),
+      completion: unverified(state.document),
+    } : state,
     verification: changedRevision ? 'outdated' as const : null,
     historyPending: null,
     failure: current?.failure ?? null,

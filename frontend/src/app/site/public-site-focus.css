@@ -1,0 +1,5 @@
+/* Keyboard focus on the public site, not the application shell. */
+:where(.site-header, .product-site) {
+  --qx-public-site-focus-outline: 2px solid light-dark(#356b95, #b1cee3);
+  --qx-public-site-focus-offset: 5px;
+}

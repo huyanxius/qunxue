@@ -1,3 +1,5 @@
+@import "./public-site-focus.css";
+
 .site-header {
   --site-ink: light-dark(#25343e, #e2e5e7);
   --site-muted: light-dark(#60717c, #a8b2b9);
@@ -22,7 +24,7 @@
 .site-login { color: inherit; padding: 0 12px; }
 .site-account .site-start { color: var(--qx-color-on-accent); background: var(--qx-color-accent); padding: 0 20px; border-radius: 28px; gap: 6px; }
 .site-account .site-start:hover { background: var(--qx-color-accent-hover); }
-.site-header :is(a,button):focus-visible { outline: 2px solid light-dark(#356b95, #b1cee3); outline-offset: 5px; }
+.site-header :is(a,button):focus-visible { outline: var(--qx-public-site-focus-outline); outline-offset: var(--qx-public-site-focus-offset); }
 .site-header--open { background: var(--site-glass); backdrop-filter: blur(24px) saturate(115%); -webkit-backdrop-filter: blur(24px) saturate(115%); }
 .site-menu { position: relative; z-index: 2; background: var(--site-glass); border-bottom: 1px solid var(--site-line); box-shadow: 0 24px 50px rgb(0 0 0 / 10%); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); animation: site-menu-in 180ms ease-out; }
 .site-menu__inner { width: min(1280px, calc(100% - 2 * clamp(24px, 5vw, 76px))); margin: auto; display: grid; grid-template-columns: 1fr 1.75fr; gap: 72px; padding: 42px 0 52px; }
