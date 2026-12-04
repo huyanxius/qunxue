@@ -3,21 +3,45 @@ import './course-home-layout.css'
 import { CourseWorkshop } from './CourseWorkshop'
 import { courseWorkshops } from './courseWorkshops'
 import { courseArtwork, courseTemplates } from './courseTemplates'
-import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { ArrowRightIcon, BookOpenIcon, CheckCircleIcon, FileTextIcon } from '@phosphor-icons/react'
 import type { SharedCourse } from '../../modules/shared-knowledge'
-import { getTeachingSettings, listTeachingActivities, type TeachingActivity, type TeachingSettings } from '../../modules/teaching-assistant'
+import { getTeachingSettings, listTeachingActivities } from '../../modules/teaching-assistant'
+
+const overviewReadOptions = {
+  retry: false,
+  gcTime: 0,
+  staleTime: 0,
+  refetchOnMount: 'always',
+  refetchOnWindowFocus: false,
+  refetchOnReconnect: false,
+  networkMode: 'always',
+} as const
 
 export function CourseHome({ course, onRead, onMaterials, onTeaching }: { course: SharedCourse; onRead: (id: string) => void; onMaterials: () => void; onTeaching: () => void }) {
-  const [settings, setSettings] = useState<TeachingSettings | null>(null)
-  const [activities, setActivities] = useState<TeachingActivity[]>([])
-  const [error, setError] = useState('')
-  const [loaded, setLoaded] = useState(false)
-  useEffect(() => {
-    let current = true
-    void Promise.all([getTeachingSettings(course.id), listTeachingActivities(course.id)]).then(([nextSettings, nextActivities]) => { if (current) { setSettings(nextSettings); setActivities(nextActivities); setLoaded(true) } }).catch((reason) => { if (current) setError(reason instanceof Error ? reason.message : '教学记录暂时无法读取。') })
-    return () => { current = false }
-  }, [course.id])
+  const overviewKey = usePrivateQueryKey('teaching', 'course-overview', course.id, course.access)
+  const [, userId, sessionId] = overviewKey
+  const enabled = Boolean(userId && sessionId)
+  // Keep both reads cancellable on their own, even if the other one fails first.
+  const settingsRead = useQuery({
+    ...overviewReadOptions,
+    queryKey: [...overviewKey, 'settings'],
+    queryFn: ({ signal }) => getTeachingSettings(course.id, signal),
+    enabled,
+  })
+  const activitiesRead = useQuery({
+    ...overviewReadOptions,
+    queryKey: [...overviewKey, 'activities'],
+    queryFn: ({ signal }) => listTeachingActivities(course.id, signal),
+    enabled,
+  })
+  const loaded = settingsRead.isSuccess && activitiesRead.isSuccess
+  const settings = loaded ? settingsRead.data : undefined
+  const activities = loaded ? activitiesRead.data ?? [] : []
+  const firstFailure = activitiesRead.isError && (!settingsRead.isError || activitiesRead.errorUpdatedAt < settingsRead.errorUpdatedAt)
+    ? activitiesRead.error : settingsRead.error
+  const error = firstFailure ? firstFailure instanceof Error ? firstFailure.message : '教学记录暂时无法读取。' : ''
   const teacher = course.access === 'owner'
   const template = course.description?.includes('基于群学致知示范课程创建') ? courseTemplates.find((item) => item.title === course.name) : undefined
   const objectiveLines = (settings?.objectives || template?.outcomes.join('；') || '').split(/[；;\n]/).map((line) => line.trim()).filter(Boolean)
