@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from typing import Any
 
 import httpx
 
+from qunxue_api.adapters.research_agent.web_research import (
+    _ensure_public_url,
+    _resolve_public_addresses,
+)
 from qunxue_api.modules.transcription import (
     ParsedTranscript,
     ProcessingLocation,
@@ -27,6 +32,7 @@ class DashScopeTranscriptionProvider:
         timeout_seconds: float = 180,
         poll_interval_seconds: float = 2,
         client: httpx.Client | None = None,
+        storage_transport: httpx.BaseTransport | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
@@ -35,6 +41,7 @@ class DashScopeTranscriptionProvider:
         self._timeout_seconds = timeout_seconds
         self._poll_interval_seconds = poll_interval_seconds
         self._client = client or httpx.Client(timeout=timeout_seconds)
+        self._storage_transport = storage_transport
 
     @property
     def available(self) -> bool:
@@ -59,9 +66,7 @@ class DashScopeTranscriptionProvider:
             audio_url = self._upload(filename=filename, media_type=media_type, content=content)
             task_id = self._submit(audio_url)
             result_url = self._wait_for_result(task_id)
-            response = self._client.get(result_url)
-            response.raise_for_status()
-            segments = self._segments(response.json())
+            segments = self._segments(json.loads(self._storage_request("GET", result_url)))
         except TranscriptionError:
             raise
         except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
@@ -78,7 +83,8 @@ class DashScopeTranscriptionProvider:
         policy = response.json()["data"]
         safe_filename = Path(filename).name
         object_key = f"{policy['upload_dir'].rstrip('/')}/{safe_filename}"
-        upload = self._client.post(
+        self._storage_request(
+            "POST",
             policy["upload_host"],
             data={
                 "OSSAccessKeyId": policy["oss_access_key_id"],
@@ -91,8 +97,28 @@ class DashScopeTranscriptionProvider:
             },
             files={"file": (safe_filename, content, media_type)},
         )
-        upload.raise_for_status()
         return f"oss://{object_key}"
+
+    def _storage_request(self, method: str, url: str, **kwargs) -> bytes:
+        target = _ensure_public_url(url)
+        if target.scheme != "https" or target.port not in (None, 443):
+            raise ValueError("transcription storage requires public HTTPS")
+        _resolve_public_addresses(target)
+        # Retain hostname/TLS and deployment proxies; never share API headers or cookies.
+        # DNS is re-resolved by the transport/proxy: egress policy must also block private IPs.
+        with httpx.Client(timeout=self._timeout_seconds, transport=self._storage_transport,
+                          follow_redirects=False, trust_env=True) as client, client.stream(
+            method, target, headers={"Accept-Encoding": "identity"}, **kwargs,
+        ) as response:
+            if response.is_redirect:
+                raise ValueError("unexpected storage redirect")
+            response.raise_for_status()
+            content = bytearray()
+            for chunk in response.iter_bytes(chunk_size=65536):
+                if len(content) + len(chunk) > 8 * 1024 * 1024:
+                    raise ValueError("transcription storage response too large")
+                content.extend(chunk)
+            return bytes(content)
 
     def _submit(self, audio_url: str) -> str:
         response = self._client.post(

@@ -512,3 +512,43 @@ test('an ordinary assignment citation still opens the original tab and anchors t
   expect(button).toHaveFocus()
   expect(api.getTeachingSource).toHaveBeenCalledTimes(2)
 })
+
+test('the English assignment queue and review translate controls without changing feedback or requests', async () => {
+  const record = citedActivity('assignment', '保留课程作业的标题')
+  vi.mocked(api.listTeachingActivities).mockResolvedValue([record])
+  vi.mocked(api.getTeachingActivity).mockResolvedValue(record)
+  vi.mocked(api.getTeachingSource).mockResolvedValue(sourceBody('证据'))
+  vi.mocked(api.updateTeachingActivity)
+    .mockRejectedValueOnce(new Error('原样显示的后端冲突说明'))
+    .mockResolvedValueOnce({ ...record, version: 2, state: 'reviewed' })
+  vi.mocked(api.publishTeachingActivity).mockResolvedValue({ ...record, version: 3, state: 'published' })
+  render(teacherPanel(course, session, 'en-US'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Assignments' }))
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search assignments' }), { target: { value: 'no matching title' } })
+  expect(screen.getByText('No matching assignments.')).toBeVisible()
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search assignments' }), { target: { value: '保留' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Open assignment' }))
+  expect(await screen.findByRole('heading', { name: '保留课程作业的标题 · Ready for review' })).toBeVisible()
+  expect(screen.getByText('示例反馈', { selector: 'p' })).toBeVisible()
+  expect(screen.getByRole('button', { name: /assignment第一段引文.*Open original/ })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Publish feedback' })).toBeDisabled()
+
+  fireEvent.change(screen.getByLabelText(/^Feedback for the student/), { target: { value: '保留老师手写反馈' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save feedback' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('There was a problem with this assignment: 原样显示的后端冲突说明')
+  expect(screen.getByLabelText(/^Feedback for the student/)).toHaveValue('保留老师手写反馈')
+  expect(screen.queryByText('Feedback saved.')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Publish feedback' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }))
+  expect(await screen.findByText('Review complete. You can publish feedback now.')).toBeVisible()
+  const requestBody = {
+    version: 1, teacher_scores: record.result?.suggested_scores,
+    teacher_feedback: '保留老师手写反馈',
+  }
+  expect(api.updateTeachingActivity).toHaveBeenNthCalledWith(1, record.id, { ...requestBody, reviewed: false })
+  expect(api.updateTeachingActivity).toHaveBeenNthCalledWith(2, record.id, { ...requestBody, reviewed: true })
+  fireEvent.click(screen.getByRole('button', { name: 'Publish feedback' }))
+  expect(await screen.findByRole('heading', { name: '保留课程作业的标题 · Published' })).toBeVisible()
+  expect(api.publishTeachingActivity).toHaveBeenCalledWith(record.id, { version: 2 })
+  expect(screen.getByLabelText(/^Feedback for the student/)).toBeDisabled()
+})

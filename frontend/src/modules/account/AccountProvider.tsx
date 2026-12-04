@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PropsWithChildren } from 'react'
 
 import { privateQueryPrefix, PrivateQuerySessionContext } from '../../query/privateQueryKey'
@@ -16,6 +16,10 @@ import type { AccountSession, AccountSessionState } from './types'
 
 const sessionQueryKey = ['account', 'session'] as const
 
+function sessionOwner(session: AccountSession | null | undefined) {
+  return session ? JSON.stringify([session.user.userId, session.sessionId]) : null
+}
+
 function clearPrivateQueries(queryClient: QueryClient) {
   const filters = { queryKey: privateQueryPrefix }
   void queryClient.cancelQueries(filters)
@@ -25,6 +29,7 @@ function clearPrivateQueries(queryClient: QueryClient) {
 export function AccountProvider({ children }: PropsWithChildren) {
   const queryClient = useQueryClient()
   const [expired, setExpired] = useState(false)
+  const pendingLogouts = useRef(new Map<string, Promise<boolean>>())
   const sessionQuery = useQuery({
     queryKey: sessionQueryKey,
     queryFn: async ({ signal }) => {
@@ -77,9 +82,25 @@ export function AccountProvider({ children }: PropsWithChildren) {
     },
     sendRegistrationCode: (email) => registrationCodeMutation.mutateAsync(email),
     async logout(onSucceeded) {
-      await logoutMutation.mutateAsync()
-      replaceSession(null, false)
-      onSucceeded?.()
+      const currentOwner = () => sessionOwner(queryClient.getQueryData<AccountSession | null>(sessionQueryKey))
+      const owner = currentOwner()
+      const inFlight = pendingLogouts.current
+      let pending = owner === null ? undefined : inFlight.get(owner)
+      if (!pending) {
+        const operation = logoutMutation.mutateAsync().then(() => {
+          // A late success belongs to the session that started the request.
+          if (currentOwner() !== owner) return false
+          replaceSession(null, false)
+          return true
+        })
+        pending = operation
+        if (owner !== null) {
+          inFlight.set(owner, operation)
+          const release = () => { inFlight.delete(owner) }
+          void operation.then(release, release)
+        }
+      }
+      if (await pending) onSucceeded?.()
     },
     retrySession: () => void sessionQuery.refetch(),
     verifyCurrentSession: (signal) => getCurrentSessionViaApi(signal, true),
@@ -88,6 +109,7 @@ export function AccountProvider({ children }: PropsWithChildren) {
     logoutMutation,
     registerMutation,
     registrationCodeMutation,
+    queryClient,
     replaceSession,
     sessionQuery,
     sessionState,

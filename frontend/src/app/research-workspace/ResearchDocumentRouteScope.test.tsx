@@ -10,12 +10,14 @@ import { PrivateQuerySessionContext } from '../../query/privateQueryKey'
 import { ResearchDocumentDraftProvider } from './ResearchDocumentDraftProvider'
 import { ResearchDocumentWorkbench } from './ResearchDocumentWorkbench'
 import { ResearchProjectWorkspacePage } from './ResearchProjectWorkspacePage'
-import type { M5ConfirmationReceipt } from './useM5DeliveryReads'
+import type { M5RevisionReceipt } from './useM5DeliveryReads'
 
 vi.mock('../agent/ResearchAgentConversationPage', () => ({ ResearchAgentConversationPage: () => null }))
 vi.mock('./M5ResearchDeliveryController', () => ({
-  M5ResearchDeliveryController: ({ receipt, scope }: { receipt: M5ConfirmationReceipt | null; scope: M5ConfirmationReceipt['scope'] }) => (
-    receipt?.scope === scope ? <output aria-label="交付确认凭据">{receipt.document.documentId}:{receipt.document.version}</output> : null
+  M5ResearchDeliveryController: ({ receipt, scope, displayed }: {
+    receipt: M5RevisionReceipt | null; scope: M5RevisionReceipt['scope']; displayed: { revisionId: string; version: number } | null
+  }) => (
+    receipt?.scope === scope && displayed?.revisionId === receipt.document.revisionId && displayed.version === receipt.document.version ? <output aria-label="交付确认凭据">{receipt.document.documentId}:{receipt.document.version}</output> : null
   ),
 }))
 vi.mock('./ResearchMapCanvas', () => ({
@@ -62,7 +64,7 @@ type ConfirmationFixture = 'matching' | 'wrong-theory' | 'wrong-version' | {
 }
 
 function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitialProposals = false, withDraftRecovery = false,
-  confirmAs?: ConfirmationFixture) {
+  confirmAs?: ConfirmationFixture, draftRace = false) {
   const a = document('draft-a', 'theory-a')
   const b = document('draft-b', 'theory-b')
   const task = {
@@ -70,10 +72,13 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
     lifecycle_status: 'active', project_title: '合成项目', status: 'framework_draft', version: 1, allowed_actions: [],
   }
   const nav = {
-    ...task, allowed_actions: [], current_match_run_id: null, current_theory_plan_id: confirmAs ? a.theory_plan_id : b.theory_plan_id,
+    ...task, allowed_actions: [], current_match_run_id: null, current_theory_plan_id: confirmAs || draftRace ? a.theory_plan_id : b.theory_plan_id,
     current_framework_id: a.document_id, knowledge_release_id: a.knowledge_release_id, resume_path: '/research/' + taskId + '/framework',
   }
   const items = { items: [a, b] }
+  let saved = a
+  let currentAvailable = true
+  let refreshKey = 0
   let reads = 0
   let held = 0
   let gate: Promise<void> | null = null
@@ -98,6 +103,12 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
     const path = new URL(request.url).pathname
     if (request.method !== 'GET') {
       mutations.push(request.method + ' ' + path)
+      if (draftRace && request.method === 'PATCH' && path === '/api/research-documents/draft-a') {
+        const body = await request.json()
+        expect(body.expected_version).toBe(saved.version)
+        saved = { ...saved, version: saved.version + 1, revision_id: 'draft-a-' + (saved.version + 1), sections: body.sections }
+        return Response.json(saved)
+      }
       if (confirmAs && request.method === 'POST' && path === '/api/research-documents/draft-a/confirm') {
         confirmationVersions.push((await request.json()).expected_version)
         if (typeof confirmAs === 'object') {
@@ -132,17 +143,18 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
     }
     if (path === taskPath + '/research-documents') {
       reads += 1
+      const snapshot = draftRace ? { items: currentAvailable ? [saved, b] : [] } : items
       if (gate) { held += 1; await gate }
-      return Response.json(items)
+      return Response.json(snapshot)
     }
     return Response.json({ items: [] })
   }))
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const workspaceRouter = (
+  const workspaceRouter = () => (
     <MemoryRouter initialEntries={[workspace + initialTool + '?document_id=' + (initialTool === 'writing' ? a.document_id : b.document_id) + '&section_id=research_question&version=3']}>
       <Routes>
         <Route path="/research/:task_id/workspace/:tool" element={standalone
-          ? <ResearchDocumentWorkbench embedded workspaceMode="framework" focusDocument initialDocumentId={a.document_id} userId="fixture-user" />
+          ? <ResearchDocumentWorkbench embedded workspaceMode="framework" focusDocument initialDocumentId={a.document_id} userId="fixture-user" refreshKey={refreshKey} />
           : <ResearchProjectWorkspacePage userId="fixture-user" />} />
       </Routes>
       <Link to={workspace + 'writing?document_id=draft-b&section_id=research_question&version=3'}>乙稿测试深链</Link>
@@ -152,9 +164,9 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
   const app = (sessionId: string) => (
     <QueryClientProvider client={query}>
       {withDraftRecovery
-        ? <AccountProvider><ResearchDocumentDraftProvider>{workspaceRouter}</ResearchDocumentDraftProvider></AccountProvider>
+        ? <AccountProvider><ResearchDocumentDraftProvider>{workspaceRouter()}</ResearchDocumentDraftProvider></AccountProvider>
         : <PrivateQuerySessionContext.Provider value={{ sessionId, user: { userId: 'fixture-user' } }}>
-          {workspaceRouter}
+          {workspaceRouter()}
         </PrivateQuerySessionContext.Provider>}
     </QueryClientProvider>
   )
@@ -174,6 +186,12 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
     sessionReads: () => sessionReads.length, sessionRequestModes: () => sessionReads, rotateCookie: () => { authenticatedSessionId = 'fixture-replacement-session' },
     reads: () => reads, held: () => held, mutations, confirmationVersions, heldProposalRead: () => heldProposalRead, releaseProposals,
     diagnosticRequests, finishDiagnostic, diagnosticDocument,
+    refresh: () => { refreshKey += 1; view.rerender(app('fixture-session')) },
+    advanceCurrent: () => {
+      saved = { ...saved, version: saved.version + 1, revision_id: 'draft-a-' + (saved.version + 1),
+        sections: saved.sections.map(section => ({ ...section, content: '服务器上更新的正文' })) }
+    },
+    removeCurrent: () => { currentAvailable = false },
   }
 }
 
@@ -247,6 +265,35 @@ it('preserves the same resolved editor and its Undo, but never borrows Undo from
   await act(async () => { expect(b.commands.undo()).toBe(false) })
   expect(b.getMarkdown()).toBe('draft-b 合成正文')
   expect(f.mutations).toEqual([])
+})
+
+it('keeps a persisted draft when a same-visit older background list finishes, but does not keep an absent document', async () => {
+  const f = setup('writing', true, false, false, undefined, true)
+  await f.awaitReady()
+  const release = f.hold()
+  f.refresh()
+  await waitFor(() => expect(f.held()).toBe(1))
+
+  fireEvent.click(screen.getByRole('button', { name: '编辑本节' }))
+  const editor = await activeEditor()
+  await act(async () => { editor.commands.insertContent('已实际保存的新文字') })
+  await waitFor(() => expect(screen.getByLabelText('交付确认凭据')).toHaveTextContent('draft-a:4'), { timeout: 4000 })
+  const nativeCurrent = () => globalThis.document.querySelector('.document-versions li')?.textContent
+  expect(nativeCurrent()).toContain('v4')
+
+  await release()
+  expect(nativeCurrent()).toContain('v4')
+  expect(screen.getByLabelText('交付确认凭据')).toHaveTextContent('draft-a:4')
+  expect(editor.getMarkdown()).toContain('已实际保存的新文字')
+
+  f.advanceCurrent()
+  f.refresh()
+  await waitFor(() => expect(nativeCurrent()).toContain('v5'))
+  expect(screen.queryByLabelText('交付确认凭据')).not.toBeInTheDocument()
+  f.removeCurrent()
+  f.refresh()
+  await waitFor(() => expect(nativeCurrent()).toBeUndefined())
+  expect(f.mutations).toEqual(['PATCH /api/research-documents/draft-a'])
 })
 
 it('drops Undo and staged editor state when the same user has a new private session', async () => {

@@ -4,6 +4,7 @@ import {
   getAccountCreditSummaryViaApi,
   getAccountProfileViaApi,
   listAccountDeviceSessionsViaApi,
+  revokeAccountSessionViaApi,
   updateAccountPreferencesViaApi,
   updateAccountProfileViaApi,
 } from './accountApi'
@@ -159,11 +160,7 @@ export const accountManagementApi: AccountManagementApi = {
 
   listSessions: listAccountDeviceSessionsViaApi,
 
-  async revokeSession(sessionId, intent) {
-    await requestJson('POST', `/api/account/sessions/${encodeURIComponent(sessionId)}/revoke`, {
-      idempotencyKey: intent.idempotencyKey,
-    })
-  },
+  revokeSession: revokeAccountSessionViaApi,
 
   async requestDataExport(intent) {
     const result = await requestJson<{

@@ -1738,12 +1738,18 @@ class ResearchAnalysisApplication:
         task_id: UUID,
     ) -> ResearchAnalysisHandoff:
         self._require_task(user_id=user_id, task_id=task_id)
-        snapshot = self._analysis.snapshot(user_id=user_id, task_id=task_id)
-        annotations = cast(tuple[AnalysisAnnotation, ...], snapshot["annotations"])
+        annotations = self._analysis.list_annotations(user_id=user_id, task_id=task_id)
+        anchors = tuple(
+            (annotation.material_id, annotation.parse_id, annotation.segment_id)
+            for annotation in annotations
+        )
+        sources = self._materials.read_analysis_anchor_sources(
+            anchors, user_id=user_id, task_id=task_id
+        )
         unavailable = tuple(
             annotation.annotation_id
-            for annotation in annotations
-            if not self._annotation_is_readable(annotation)
+            for annotation, anchor in zip(annotations, anchors, strict=True)
+            if not _matches_annotation_source(annotation, sources.get(anchor))
         )
         return self._analysis.formal_handoff(
             user_id=user_id,

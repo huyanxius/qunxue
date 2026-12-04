@@ -19,12 +19,12 @@
   .app-frame .mobile-only { display: flex; }
   .app-frame .page-shell { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: max(24px, env(safe-area-inset-bottom, 0px)); }
   .app-frame .page-shell--workspace { flex: none; overflow: hidden; padding-bottom: 0; }
-  .app-frame .mobile-masthead { top: var(--qunxue-mobile-offset-top, 0px); height: var(--mobile-top); display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 8px; padding: env(safe-area-inset-top, 0px) max(8px, env(safe-area-inset-right, 0px)) 0 max(8px, env(safe-area-inset-left, 0px)); border-bottom: 0; background: var(--app-canvas); }
+  .app-frame .mobile-masthead { top: var(--qunxue-mobile-offset-top, 0px); height: var(--mobile-top); display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 8px; padding: env(safe-area-inset-top, 0px) max(8px, env(safe-area-inset-right, 0px)) 0 max(8px, env(safe-area-inset-left, 0px)); border-bottom: 0; background: var(--qx-color-canvas); }
   .app-frame .mobile-masthead .wordmark { justify-self: center; min-width: 0; font-size: 16px; }
-  .app-frame .mobile-masthead__action { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; color: var(--app-ink); background: transparent; cursor: pointer; text-decoration: none; }
-  .app-frame .mobile-drawer-backdrop { position: fixed; z-index: 55; inset: 0; width: 100%; border: 0; border-radius: 0; background: color-mix(in srgb, var(--app-ink) 30%, transparent); }
-  .app-frame .desktop-rail { position: fixed; z-index: 60; inset: var(--qunxue-mobile-offset-top, 0px) auto auto 0; display: flex; width: min(86vw, 340px); height: var(--qunxue-mobile-height, 100dvh); min-height: 0; padding-top: env(safe-area-inset-top, 0px); padding-bottom: max(8px, env(safe-area-inset-bottom, 0px)); background: var(--app-sidebar); transform: translateX(-100%); visibility: hidden; transition: none; }
-  .app-frame .desktop-rail--mobile-open { transform: none; visibility: visible; box-shadow: 8px 0 32px color-mix(in srgb, var(--app-ink) 12%, transparent); }
+  .app-frame .mobile-masthead__action { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; color: var(--qx-color-ink); background: transparent; cursor: pointer; text-decoration: none; }
+  .app-frame .mobile-drawer-backdrop { position: fixed; z-index: 55; inset: 0; width: 100%; border: 0; border-radius: 0; background: color-mix(in srgb, var(--qx-color-ink) 30%, transparent); }
+  .app-frame .desktop-rail { position: fixed; z-index: 60; inset: var(--qunxue-mobile-offset-top, 0px) auto auto 0; display: flex; width: min(86vw, 340px); height: var(--qunxue-mobile-height, 100dvh); min-height: 0; padding-top: env(safe-area-inset-top, 0px); padding-bottom: max(8px, env(safe-area-inset-bottom, 0px)); background: var(--qx-color-surface-muted); transform: translateX(-100%); visibility: hidden; transition: none; }
+  .app-frame .desktop-rail--mobile-open { transform: none; visibility: visible; box-shadow: 8px 0 32px color-mix(in srgb, var(--qx-color-ink) 12%, transparent); }
   .app-frame .desktop-rail__topbar { height: 56px; }
   .app-frame .desktop-rail__collapse { width: 44px; height: 44px; }
   .app-frame .desktop-rail__body { overflow-y: auto; overscroll-behavior: contain; }
@@ -33,10 +33,10 @@
   .app-frame .navigation-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .app-frame .desktop-rail__secondary { display: block; flex: none; margin-top: 20px; }
   .app-frame .desktop-rail__secondary .agent-conversation-history { height: auto; min-height: 0; overflow: visible; }
-  .app-frame .desktop-rail__account { margin: 8px 8px 0; padding: 4px; border-radius: 16px; background: var(--app-canvas); box-shadow: 0 2px 12px color-mix(in srgb, var(--app-ink) 8%, transparent); }
+  .app-frame .desktop-rail__account { margin: 8px 8px 0; padding: 4px; border-radius: 16px; background: var(--qx-color-canvas); box-shadow: 0 2px 12px color-mix(in srgb, var(--qx-color-ink) 8%, transparent); }
   .app-frame .desktop-rail__account > button { flex-basis: 44px; min-height: 44px; }
   .app-frame .desktop-rail__identity { min-height: 48px; }
-  .app-frame .desktop-rail__notification-panel { left: 0; bottom: calc(100% + 8px); width: min(340px, calc(100vw - 32px)); max-height: calc(var(--qunxue-mobile-height, 100dvh) - var(--mobile-top) - 80px); background: var(--app-canvas); }
+  .app-frame .desktop-rail__notification-panel { left: 0; bottom: calc(100% + 8px); width: min(340px, calc(100vw - 32px)); max-height: calc(var(--qunxue-mobile-height, 100dvh) - var(--mobile-top) - 80px); background: var(--qx-color-canvas); }
   .app-frame .mobile-notifications-close { float: right; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; color: inherit; background: transparent; }
   .app-frame .desktop-rail__notification-tabs button { min-height: 44px; }
   .app-frame .skip-link { left: 8px; }

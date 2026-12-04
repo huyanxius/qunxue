@@ -25,6 +25,20 @@ const report = {
 afterEach(() => vi.restoreAllMocks())
 
 describe('shared print policy', () => {
+  it('drops active markup and event attributes while preserving ordinary research text', () => {
+    const doc = parse(sanitizePrintMarkup(
+      '<script>alert(1)</script><iframe srcdoc="bad"></iframe><svg onload="bad()"><a>bad</a></svg>' +
+      '<form action="/api/session/logout"><input name="x"></form>' +
+      '<p onclick="bad()" style="background:url(https://evil.invalid)">Normal <strong>text</strong></p>' +
+      '<a href="java&#x09;script:alert(1)" onmouseover="bad()">Unsafe link</a>' +
+      '<img src="https://evil.invalid/track" onerror="bad()" alt="Safe caption">',
+    ))
+    expect(doc.querySelector('script,iframe,svg,form,input,img,[onclick],[onerror],[onmouseover],[style]')).toBeNull()
+    expect(doc.querySelector('a')?.hasAttribute('href')).toBe(false)
+    expect(doc.querySelector('strong')?.textContent).toBe('text')
+    expect(doc.body.textContent).toContain('Safe caption')
+  })
+
   it.each([regular, 'http://example.test/info', '/paper#note', '../appendix', '#end'])(
     'preserves ordinary links: %s',
     (url) => expect(printLinkHref(url)).toBe(url),

@@ -1,4 +1,5 @@
 # ruff: noqa: F811
+import json
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -10,8 +11,8 @@ from test_durable_billing import wallet  # noqa: F401
 
 from qunxue_api.adapters.model.metering import OperationScope, current_operation
 from qunxue_api.adapters.research_agent.course_organization import (
+    CourseKnowledgeGenerator,
     CourseOrganizationWorker,
-    CourseWorkCancelled,
 )
 from qunxue_api.adapters.sqlite.shared_knowledge import (
     SharedDocumentRow,
@@ -21,7 +22,16 @@ from qunxue_api.adapters.sqlite.shared_knowledge import (
 from qunxue_api.modules.billing import BillingContextMissing
 
 
-@pytest.mark.parametrize("lose_lease", [False, True, "unconfigured"])
+@pytest.mark.parametrize(
+    "lose_lease",
+    [
+        False,
+        True,
+        "deleted",
+        "checkpoint",
+        "unconfigured",
+    ],
+)
 def test_course_final_job_fence_prevents_charging_undelivered_job(wallet, lose_lease):
     runtime, engine = wallet
     # Only independent course tables; no catalog import or external model service.
@@ -73,6 +83,8 @@ def test_course_final_job_fence_prevents_charging_undelivered_job(wallet, lose_l
                 parse_id=str(uuid4()),
                 status="ready",
                 segments=[{"segment_id": "s0", "text": "synthetic"}],
+                knowledge={"summary": "original synthetic knowledge"},
+                knowledge_checkpoints={"synthetic": "original checkpoint"},
                 created_at=now,
             )
         )
@@ -84,6 +96,34 @@ def test_course_final_job_fence_prevents_charging_undelivered_job(wallet, lose_l
 
     db = Database()
     db.session = session
+    generated = []
+    invalidated = []
+
+    def document_state():
+        with engine.connect() as c:
+            return c.execute(
+                text(
+                    "SELECT knowledge, knowledge_checkpoints, knowledge_status, knowledge_error, "
+                    "job_token, job_started_at FROM shared_documents"
+                )
+            ).one()
+
+    def invalidate():
+        with session() as s:
+            if lose_lease in (True, "checkpoint"):
+                s.execute(
+                    update(SharedDocumentRow)
+                    .where(SharedDocumentRow.id == document_id)
+                    .values(
+                        job_token=str(uuid4()),
+                        knowledge_status="running",
+                        knowledge_error="synthetic current owner",
+                        knowledge_checkpoints={"synthetic": "current checkpoint"},
+                    )
+                )
+            elif lose_lease == "deleted":
+                s.execute(update(SharedKnowledgeBaseRow).values(deleted_at=now))
+        invalidated.append(document_state())
 
     class Billing:
         def open(self, **kwargs):
@@ -95,6 +135,7 @@ def test_course_final_job_fence_prevents_charging_undelivered_job(wallet, lose_l
             )
 
     def generate(document):
+        generated.append(document.id)
         scope = current_operation(required=True)
         attempt = scope.before_attempt_payload(
             {"model": "gpt-6-luna", "messages": [], "max_tokens": 100},
@@ -115,34 +156,65 @@ def test_course_final_job_fence_prevents_charging_undelivered_job(wallet, lose_l
             outcome="success",
         )
         if lose_lease:
-            with session() as s:
-                s.execute(
-                    update(SharedDocumentRow)
-                    .where(SharedDocumentRow.id == document_id)
-                    .values(job_token=str(uuid4()))
-                )
+            invalidate()
         return {
             "summary": "synthetic",
             "topics": [{"title": "synthetic", "summary": "synthetic", "segment_ids": ["s0"]}],
             "relations": [],
         }
 
-    worker = CourseOrganizationWorker(db, generate=generate, billing=Billing())
-    if lose_lease is True:
-        with pytest.raises(CourseWorkCancelled):
-            worker.run_once()
-    else:
-        assert worker.run_once()
+    class CheckpointGenerator(CourseKnowledgeGenerator):
+        def __init__(self):
+            pass
+
+        def __call__(self, document, *, checkpoints=None, on_checkpoint=None):
+            generate(document)
+            on_checkpoint({"synthetic": "stale result must not be saved"})
+            pytest.fail("Lost checkpoint ownership must stop generation")
+
+    worker = CourseOrganizationWorker(
+        db,
+        generate=CheckpointGenerator() if lose_lease == "checkpoint" else generate,
+        billing=Billing(),
+    )
+    # True means a work item was handled, including safe abandonment, not delivery.
+    assert worker.run_once() is True
+    if invalidated:
+        assert document_state() == invalidated[0]
+    assert len(generated) == (0 if lose_lease == "unconfigured" else 1)
+    if lose_lease != "unconfigured":
+        with engine.connect() as c:
+            run_id = c.scalar(text("SELECT run_id FROM billing_operations"))
+        outcome = "error" if lose_lease else "success"
+        # Repeated settlement cannot turn abandonment into a debit or charge twice.
+        assert runtime.finish(run_id=run_id, outcome=outcome) == outcome
+        assert runtime.finish(run_id=run_id, outcome=outcome) == outcome
     with engine.connect() as c:
         assert c.scalar(text("SELECT balance FROM credit_accounts")) == (
             10000 if lose_lease else 9999
         )
+        assert c.scalar(text("SELECT count(*) FROM credit_ledger")) == (0 if lose_lease else 1)
         if lose_lease == "unconfigured":
             assert c.scalar(text("SELECT count(*) FROM billing_operations")) == 0
             assert c.scalar(text("SELECT knowledge_status FROM shared_documents")) == "failed"
             assert c.scalar(text("SELECT job_token FROM shared_documents")) is None
+            assert json.loads(c.scalar(text("SELECT knowledge FROM shared_documents"))) == {
+                "summary": "original synthetic knowledge"
+            }
             return
         assert c.scalar(text("SELECT status FROM billing_operations")) == (
             "error" if lose_lease else "success"
         )
+        assert c.execute(
+            text("SELECT hold_points, charged_points, credit_pico FROM billing_operations")
+        ).one() == (0, 0 if lose_lease else 1, "0" if lose_lease else "1500000000000")
+        assert c.scalar(text("SELECT billable FROM billing_attempts")) == (0 if lose_lease else 1)
         assert c.scalar(text("SELECT reference_cost_pico FROM billing_attempts")) == 150000000
+        if not lose_lease:
+            assert c.scalar(text("SELECT knowledge_status FROM shared_documents")) == "ready"
+            assert c.scalar(text("SELECT job_token FROM shared_documents")) is None
+            assert json.loads(c.scalar(text("SELECT knowledge FROM shared_documents"))) == {
+                "summary": "synthetic",
+                "topics": [{"title": "synthetic", "summary": "synthetic", "segment_ids": ["s0"]}],
+                "relations": [],
+            }
