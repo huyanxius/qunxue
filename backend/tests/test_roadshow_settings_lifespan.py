@@ -1,7 +1,10 @@
 """Exercise the Roadshow HTTP file owner through real app lifespans."""
 
+import errno
 import json
 import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -20,6 +23,9 @@ from qunxue_api.api.roadshow_settings_files import RoadshowSettingsFiles
 from qunxue_api.api.routes import roadshow
 from qunxue_api.bootstrap import create_app
 from qunxue_api.settings import Settings
+
+if sys.platform == "linux":
+    import fcntl
 
 
 class _LocalSettings(Settings):
@@ -153,25 +159,53 @@ def test_two_first_lookups_preserve_one_original_and_reset_restores_it(
     local_case: _Case, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     case = local_case
-    actual = Path.hardlink_to
     staged: list[Path] = []
+    locked_inodes: list[tuple[int, int]] = []
     barrier = Barrier(2, timeout=8)
-
-    def rendezvous(destination: Path, temporary: Path):
-        if destination == case.original:
-            staged.append(temporary)
-            barrier.wait()
-        return actual(destination, temporary)
 
     assert not case.original.exists()
     with monkeypatch.context() as hold, ThreadPoolExecutor(max_workers=2) as pool:
-        hold.setattr(Path, "hardlink_to", rendezvous)
+        if sys.platform == "linux":
+            actual_flock = fcntl.flock
+            actual_replace = Path.replace
+
+            def rendezvous(fd: int, operation: int) -> None:
+                if operation == fcntl.LOCK_EX:
+                    stat = os.fstat(fd)
+                    locked_inodes.append((stat.st_dev, stat.st_ino))
+                    barrier.wait()
+                actual_flock(fd, operation)
+
+            def record_replace(temporary: Path, destination: Path) -> Path:
+                if destination == case.original:
+                    staged.append(temporary)
+                return actual_replace(temporary, destination)
+
+            hold.setattr(fcntl, "flock", rendezvous)
+            hold.setattr(Path, "replace", record_replace)
+        else:
+            actual_link = Path.hardlink_to
+
+            def rendezvous_link(destination: Path, temporary: Path) -> Path:
+                if destination == case.original:
+                    staged.append(temporary)
+                    barrier.wait()
+                return actual_link(destination, temporary)
+
+            hold.setattr(Path, "hardlink_to", rendezvous_link)
         a = pool.submit(case.a.get, "/api/roadshow")
         b = pool.submit(case.b.get, "/api/roadshow")
         assert [response.status_code for response in (a.result(), b.result())] == [200, 200]
-    assert len(set(staged)) == 2
-    assert all(path.parent == case.path.parent for path in staged)
-    assert not any(path.exists() for path in staged)
+    if sys.platform == "linux":
+        directory = case.path.parent.stat()
+        assert locked_inodes == [(directory.st_dev, directory.st_ino)] * 2
+        assert len(staged) == 1
+    else:
+        assert len(set(staged)) == 2
+    assert all(path.parent == case.path.parent and not path.exists() for path in staged)
+    assert {path.name for path in case.path.parent.iterdir()} == {
+        case.path.name, case.original.name,
+    }
 
     preserved = case.original.read_bytes()
     identity = (case.original.stat().st_ino, case.original.stat().st_mtime_ns)
@@ -184,6 +218,76 @@ def test_two_first_lookups_preserve_one_original_and_reset_restores_it(
     assert (case.original.stat().st_ino, case.original.stat().st_mtime_ns) == identity
     if os.name == "posix":
         assert case.original.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Exercises the Linux publication path")
+def test_first_read_and_save_on_replace_capable_storage_without_hardlinks(
+    local_case: _Case, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = local_case
+    before = case.path.read_bytes()
+
+    def reject_links(destination: Path, staging: Path) -> Path:
+        raise OSError(errno.EOPNOTSUPP, "This fixture does not provide hard links", destination)
+
+    with monkeypatch.context() as fixture:
+        fixture.setattr(Path, "hardlink_to", reject_links)
+        first = case.a.get("/api/roadshow")
+        assert first.status_code == 200
+        assert first.json()["cases"][0]["answer"] == "original"
+        assert case.path.read_bytes() == before
+        assert json.loads(case.original.read_bytes()) == json.loads(before)
+        assert _save(case.b, case.payload, "saved without links").status_code == 200
+    assert _serialized_answer(case.path) == "saved without links"
+    assert _serialized_answer(case.original) == "original"
+    assert {path.name for path in case.path.parent.iterdir()} == {
+        case.path.name, case.original.name,
+    }
+
+
+def _assert_linux_directory_is_unlocked(directory: Path) -> None:
+    assert sys.platform == "linux"
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        os.close(fd)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Exercises process exit under Linux flock")
+def test_process_exit_before_snapshot_replace_does_not_block_http_retry(
+    local_case: _Case,
+) -> None:
+    case = local_case
+    before = case.path.read_bytes()
+    crashed = subprocess.run(
+        [sys.executable, "-B", "-c", """
+import os
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from qunxue_api.api.roadshow_settings_files import RoadshowSettingsFiles
+
+def stop_before_replace(staging, target):
+    assert staging.is_file() and not target.exists()
+    os._exit(73)
+
+store = RoadshowSettingsFiles(Path(sys.argv[1]))
+with patch.object(Path, "replace", stop_before_replace):
+    store.preserve_original({"never_publish": True})
+""", str(case.path)],
+        check=False, timeout=15,
+    )
+    assert crashed.returncode == 73
+    assert not case.original.exists() and case.path.read_bytes() == before
+    # A killed process cannot unlink its private stage. Never publish or sweep it
+    # while recovering a subsequent request.
+    (stale,) = case.path.parent.glob(f".{case.original.name}-*.tmp")
+    assert json.loads(stale.read_bytes()) == {"never_publish": True}
+    _assert_linux_directory_is_unlocked(case.path.parent)
+    assert case.a.get("/api/roadshow").status_code == 200
+    assert json.loads(case.original.read_bytes()) == json.loads(before)
+    assert json.loads(stale.read_bytes()) == {"never_publish": True}
 
 
 def test_filesystem_replace_failure_removes_only_its_private_staging_file(
@@ -214,7 +318,37 @@ def test_filesystem_replace_failure_removes_only_its_private_staging_file(
     assert len(fail) == 1
     assert (case.path.read_bytes(), case.original.read_bytes()) == before
     assert {p.name for p in case.path.parent.iterdir()} == paths
+    read_after = case.b.get("/api/roadshow")
+    assert read_after.status_code == 200 and read_after.json()["cases"][0]["answer"] == "original"
     assert _save(case.b, case.payload, "successful retry").status_code == 200
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Exercises Linux directory locking")
+def test_first_snapshot_replace_failure_releases_lock_and_cleans_its_stage(
+    local_case: _Case, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = local_case
+    before = case.path.read_bytes()
+    unowned_stage = case.path.with_name(f".{case.original.name}-unowned.tmp")
+    unowned_stage.write_text("separate stage")
+    blocked = case.path.with_name("replace-obstruction")
+    blocked.mkdir()
+    actual = Path.replace
+
+    def obstruct(stage: Path, destination: Path) -> Path:
+        return actual(stage, blocked if destination == case.original else destination)
+
+    with monkeypatch.context() as faults:
+        faults.setattr(Path, "replace", obstruct)
+        assert case.a.get("/api/roadshow").status_code == 500
+    assert not case.original.exists()
+    assert case.path.read_bytes() == before
+    assert list(case.path.parent.glob("*.tmp")) == [unowned_stage]
+    assert unowned_stage.read_text() == "separate stage"
+    _assert_linux_directory_is_unlocked(case.path.parent)
+    assert case.b.get("/api/roadshow").status_code == 200
+    assert json.loads(case.original.read_bytes()) == json.loads(before)
+    assert unowned_stage.read_text() == "separate stage"
 
 
 def test_owner_and_missing_behavior_survive_reusable_lifespans(
@@ -234,5 +368,6 @@ def test_owner_and_missing_behavior_survive_reusable_lifespans(
     assert case.b.put("/api/roadshow", headers=_key(), json=case.payload).status_code == 404
     assert case.b.post("/api/roadshow/reset", headers=_key()).status_code == 404
     assert case.path.read_bytes() == raw and not case.original.exists()
+    assert {path.name for path in case.path.parent.iterdir()} == {case.path.name}
     case.path.unlink()
     assert case.a.get("/api/roadshow").status_code == 404

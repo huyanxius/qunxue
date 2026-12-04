@@ -1,11 +1,16 @@
 """File ownership for the account-scoped Roadshow settings HTTP resource."""
 
 import json
+import os
+import sys
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import cast
+
+if sys.platform == "linux":
+    import fcntl
 
 type RoadshowSettingsData = dict[str, object]
 
@@ -27,8 +32,23 @@ class RoadshowSettingsFiles:
         return _read(self.original_path) if self.original_path.exists() else None
 
     def preserve_original(self, value: RoadshowSettingsData) -> None:
-        if not self.original_path.exists():
-            _publish(self.original_path, value, create_once=True)
+        target = self.original_path
+        if target.exists():
+            return
+        if sys.platform != "linux":
+            _publish(target, value, create_once=True)
+            return
+
+        # Linux local storage needs directory flock and atomic same-directory
+        # replace, not hard links. The stable directory inode avoids publishing
+        # a second lock file; closing the fd (also on process exit) releases it.
+        directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX)
+            if not target.exists():
+                _publish(target, value)
+        finally:
+            os.close(directory)
 
     def save(self, value: RoadshowSettingsData) -> None:
         _publish(self.path, value)
