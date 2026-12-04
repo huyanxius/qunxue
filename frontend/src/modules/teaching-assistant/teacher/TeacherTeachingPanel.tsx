@@ -18,6 +18,7 @@ import { LessonEditor } from './LessonEditor'
 import { downloadTeachingDocument } from './teachingExport'
 import { TeacherSources } from './TeacherSources'
 import { teacherAssignmentCopy } from './teacherAssignmentCopy'
+import { teacherPreparationCopy } from './teacherPreparationCopy'
 import './teacher-teaching.css'
 import '../classroom-workspace.css'
 
@@ -56,6 +57,7 @@ export function TeacherTeachingPanel(props: PanelProps) {
 function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps & { canPoll: boolean; scope: QueryKey }) {
   const { locale } = useAppLocale()
   const assignment = teacherAssignmentCopy[locale]
+  const prep = teacherPreparationCopy[locale]
   const [settings, setSettings] = useState<TeachingSettings | null>(null)
   const [activitiesRead, setActivitiesRead] = useState<OverviewRead<TeachingActivity[]>>({ state: 'loading' })
   const [summaryRead, setSummaryRead] = useState<OverviewRead<LearningSummary>>({ state: 'loading' })
@@ -374,7 +376,7 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
       if (generation.current !== current) return
       // The draft is already persisted even if generation is still pending or fails.
       invalidateOverviewRead()
-      setActive(next); setForm(false); setDirty(false); setNotice('草稿已保存')
+      setActive(next); setForm(false); setDirty(false); setNotice(kind === 'lesson_plan' ? prep.form.draftSaved : '草稿已保存')
       if (run) {
         try {
           const started = await runTeachingActivity(next.id, { version: next.version })
@@ -417,11 +419,14 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
     } catch (reason) { setError(message(reason)) } finally { setUploading(false) }
   }
   const review = active?.kind === 'assignment_review'
+  const lesson = active?.kind === 'lesson_plan' ? prep.lesson : null
+  const lessonForm = kind === 'lesson_plan' ? prep.form : null
+  const lessonLibrary = workspaceView === 'lessons'
   const assignmentQueue = workspaceView === 'assignments'
-  const activityState = (item: TeachingActivity) => (item.kind === 'assignment_review' ? assignment.states : stateNames)[item.state]
+  const activityState = (item: TeachingActivity) => (item.kind === 'lesson_plan' || item.kind === 'assignment_review' ? assignment.states : stateNames)[item.state]
   const rubric = input.rubric ?? defaultRubric
   const libraryItems = items.filter((item) => (workspaceView === 'lessons' ? item.kind === 'lesson_plan' : workspaceView === 'assignments' ? item.kind === 'assignment_review' : item.kind === 'learning_check') && (!recordQuery || (item.input.title || item.input.objectives || '').includes(recordQuery)))
-  return <section className="teacher-teaching" aria-label="教师教学工作区">
+  return <section className="teacher-teaching" aria-label={prep.workspace}>
     <header className="classroom-heading"><div><span className="classroom-eyebrow">教学工作区</span><h3>备课、批改与教学反馈</h3><p>从课程资料出发，把备课、作业反馈与下一次教学连在一起。</p></div><button type="button" className="qx-button" onClick={() => { if (leave()) { setShowSettings(!showSettings); setActive(null); setForm(false); setDirty(false) } }}><SlidersHorizontalIcon size={17} />课程教学要求</button></header>
     {loading ? <BrandLoading compact message="正在读取教学工作区…" /> : busy ? <BrandLoading compact message="正在处理教学记录…" /> : null}
     <div className="classroom-overview" aria-label="教学概览">
@@ -431,15 +436,15 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
       <div><FilesIcon size={20} /><span>可用课程资料<strong>{course.documents.filter((doc) => doc.status === 'ready').length}<small>份</small></strong></span></div>
     </div>
     <div className="classroom-launchers">
-      <button type="button" aria-label="新建备课" onClick={() => newForm('lesson_plan')}><img className="classroom-launcher-art" src={lessonArtwork} alt="" /><span className="classroom-launcher-icon"><BookOpenIcon size={24} /></span><span><strong>设计下一次课堂</strong><small>教学目标 · 课程讲义 · 可编辑教案</small></span><ArrowUpRightIcon size={20} /></button>
+      <button type="button" aria-label={prep.launcherName} onClick={() => newForm('lesson_plan')}><img className="classroom-launcher-art" src={lessonArtwork} alt="" /><span className="classroom-launcher-icon"><BookOpenIcon size={24} /></span><span><strong>{prep.launcherTitle}</strong><small>{prep.launcherDetail}</small></span><ArrowUpRightIcon size={20} /></button>
       <button type="button" aria-label="批改作业" onClick={() => newForm('assignment_review')}><img className="classroom-launcher-art" src={assignmentArtwork} alt="" /><span className="classroom-launcher-icon"><ClipboardTextIcon size={24} /></span><span><strong>开始一份作业批改</strong><small>原文依据 · 分项评价 · 教师复核</small></span><ArrowUpRightIcon size={20} /></button>
     </div>
-    <nav className="classroom-workspace-tabs" aria-label="教师工作区导航">{([['overview', '教学总览'], ['lessons', '教案文稿'], ['assignments', assignment.tab], ['shared', '学生分享']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={workspaceView === value} onClick={() => { if (leave()) { setWorkspaceView(value); setActive(null); setForm(false); setShowSettings(false); setDirty(false); setRecordQuery('') } }}>{label}</button>)}</nav>
+    <nav className="classroom-workspace-tabs" aria-label={prep.navigation}>{([['overview', '教学总览'], ['lessons', prep.library.title], ['assignments', assignment.tab], ['shared', '学生分享']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={workspaceView === value} onClick={() => { if (leave()) { setWorkspaceView(value); setActive(null); setForm(false); setShowSettings(false); setDirty(false); setRecordQuery('') } }}>{label}</button>)}</nav>
     <div className="classroom-layout"><div className="classroom-main">
-    {workspaceView !== 'overview' && !form && !active && !showSettings && <section className="classroom-library"><header><div><span className="classroom-eyebrow">{workspaceView === 'lessons' ? '课程教案库' : assignmentQueue ? assignment.queue : '学生主动分享'}</span><h3>{workspaceView === 'lessons' ? '教案文稿' : assignmentQueue ? assignment.tab : '学习记录'}</h3></div><label>{assignmentQueue ? assignment.search : '搜索教学记录'}<input type="search" value={recordQuery} onChange={(event) => setRecordQuery(event.target.value)} placeholder={assignmentQueue ? assignment.searchHint : '搜索主题或学习目标'} /></label></header><div className="classroom-table-scroll"><table aria-label={assignmentQueue ? assignment.table : '教学记录列表'}><thead><tr>{(assignmentQueue ? assignment.headings : ['名称', '状态', '更新日期', '操作']).map((heading, index) => <th key={index}>{heading}</th>)}</tr></thead><tbody>{libraryItems.map((item) => <tr key={item.id}><td><strong>{item.input.title || item.input.objectives || (assignmentQueue ? assignment.untitled : '未命名记录')}</strong><small>{item.kind === 'lesson_plan' ? `${item.input.duration_minutes ?? '—'} 分钟 · 文稿版本 ${item.version}` : item.kind === 'assignment_review' ? item.shared_with_teacher ? assignment.studentSubmission : assignment.teacherUpload : '学生授权查看'}</small></td><td><span className="classroom-state" data-state={item.state}>{activityState(item)}</span></td><td><time>{new Date(item.updated_at).toLocaleDateString()}</time></td><td><button className="courses-page__text-button" onClick={() => void openRecord(item.id, 'history')}>{item.kind === 'lesson_plan' ? '打开文稿' : item.kind === 'assignment_review' ? assignment.open : '查看记录'}<ArrowUpRightIcon size={14} /></button></td></tr>)}</tbody></table></div>
-      {activitiesRead.state === 'loading' && <p className="classroom-library-empty">正在读取教学记录…</p>}
-      {activitiesRead.state === 'error' && <p className="classroom-library-empty">教学记录未能读取。</p>}
-      {activitiesRead.state === 'ready' && !libraryItems.length && <p className="classroom-library-empty">{recordQuery ? (assignmentQueue ? assignment.noMatch : '没有找到匹配记录。') : workspaceView === 'lessons' ? '还没有教案。选择上方“设计下一次课堂”，开始准备课程内容。' : assignmentQueue ? assignment.empty : '学生主动分享学习记录后，会出现在这里。'}</p>}</section>}
+    {workspaceView !== 'overview' && !form && !active && !showSettings && <section className="classroom-library"><header><div><span className="classroom-eyebrow">{lessonLibrary ? prep.library.eyebrow : assignmentQueue ? assignment.queue : '学生主动分享'}</span><h3>{lessonLibrary ? prep.library.title : assignmentQueue ? assignment.tab : '学习记录'}</h3></div><label>{lessonLibrary ? prep.library.search : assignmentQueue ? assignment.search : '搜索教学记录'}<input type="search" value={recordQuery} onChange={(event) => setRecordQuery(event.target.value)} placeholder={lessonLibrary ? prep.library.searchHint : assignmentQueue ? assignment.searchHint : '搜索主题或学习目标'} /></label></header><div className="classroom-table-scroll"><table aria-label={lessonLibrary ? prep.library.table : assignmentQueue ? assignment.table : '教学记录列表'}><thead><tr>{(lessonLibrary ? prep.library.headings : assignmentQueue ? assignment.headings : ['名称', '状态', '更新日期', '操作']).map((heading, index) => <th key={index}>{heading}</th>)}</tr></thead><tbody>{libraryItems.map((item) => <tr key={item.id}><td><strong>{item.input.title || item.input.objectives || (lessonLibrary ? prep.library.unnamed : assignmentQueue ? assignment.untitled : '未命名记录')}</strong><small>{item.kind === 'lesson_plan' ? prep.library.metadata(item.input.duration_minutes ?? '—', item.version) : item.kind === 'assignment_review' ? item.shared_with_teacher ? assignment.studentSubmission : assignment.teacherUpload : '学生授权查看'}</small></td><td><span className="classroom-state" data-state={item.state}>{activityState(item)}</span></td><td><time>{new Date(item.updated_at).toLocaleDateString()}</time></td><td><button className="courses-page__text-button" onClick={() => void openRecord(item.id, 'history')}>{item.kind === 'lesson_plan' ? prep.library.open : item.kind === 'assignment_review' ? assignment.open : '查看记录'}<ArrowUpRightIcon size={14} /></button></td></tr>)}</tbody></table></div>
+      {activitiesRead.state === 'loading' && <p className="classroom-library-empty">{lessonLibrary ? prep.library.reading : '正在读取教学记录…'}</p>}
+      {activitiesRead.state === 'error' && <p className="classroom-library-empty">{lessonLibrary ? prep.library.unavailable : '教学记录未能读取。'}</p>}
+      {activitiesRead.state === 'ready' && !libraryItems.length && <p className="classroom-library-empty">{recordQuery ? (lessonLibrary ? prep.library.noMatch : assignmentQueue ? assignment.noMatch : '没有找到匹配记录。') : lessonLibrary ? prep.library.empty : assignmentQueue ? assignment.empty : '学生主动分享学习记录后，会出现在这里。'}</p>}</section>}
 
     {settingsError && <p role="alert">{settingsError}</p>}
     {activitiesRead.state === 'error' && activitiesRead.overviewMessage && <p role="alert">{activitiesRead.overviewMessage}</p>}
@@ -455,38 +460,38 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
     </form>}
     {workspaceView === 'overview' && !form && !active && !showSettings && <section className="classroom-brief"><div className="classroom-section-title"><span><BookOpenIcon size={18} />课堂准备</span><small>从目标到课堂成果</small></div><h4>{settings?.objectives ? '本课程的教学目标' : '为下一次教学做好准备'}</h4><p>{settings?.objectives || '确定教学目标，选择本次讲义，生成可继续编辑和导出的课堂教案。'}</p><ol className="classroom-process"><li><span>1</span><div><strong>明确目标</strong><small>设定课时与学生基础</small></div></li><li><span>2</span><div><strong>结合资料</strong><small>选择讲义与课堂案例</small></div></li><li><span>3</span><div><strong>形成教案</strong><small>编辑、修订与 Word 导出</small></div></li></ol><div className="classroom-brief-footer"><span><FilesIcon size={16} />{course.documents.length} 份课程资料</span><span>教学要求 · 版本 {settings?.version ?? 0}</span></div></section>}
     {form && <form className="courses-page__form" onSubmit={(e) => { e.preventDefault(); void saveDraft(true) }}>
-      <h3>{sourceId ? '创建修订' : kind === 'lesson_plan' ? '备课' : '作业批改'}</h3>
-      <label>主题<input value={input.title ?? ''} onChange={(e) => change('title', e.target.value)} /></label>
-      {kind === 'lesson_plan' ? <>
-        <label>教学目标<textarea required value={input.objectives ?? ''} onChange={(e) => change('objectives', e.target.value)} /></label>
-        <label>课时（分钟）<input type="number" min={1} max={600} value={input.duration_minutes ?? 45} onChange={(e) => change('duration_minutes', Number(e.target.value))} /></label>
-        <label>学生基础<textarea value={input.student_background ?? ''} onChange={(e) => change('student_background', e.target.value)} /></label>
-        {input.improvement_context && <label>本次改进依据<textarea value={input.improvement_context} onChange={(e) => change('improvement_context', e.target.value)} /></label>}
+      <h3>{lessonForm ? (sourceId ? lessonForm.revision : lessonForm.title) : sourceId ? '创建修订' : '作业批改'}</h3>
+      <label>{lessonForm?.topic ?? '主题'}<input value={input.title ?? ''} onChange={(e) => change('title', e.target.value)} /></label>
+      {lessonForm ? <>
+        <label>{lessonForm.objectives}<textarea required value={input.objectives ?? ''} onChange={(e) => change('objectives', e.target.value)} /></label>
+        <label>{lessonForm.duration}<input type="number" min={1} max={600} value={input.duration_minutes ?? 45} onChange={(e) => change('duration_minutes', Number(e.target.value))} /></label>
+        <label>{lessonForm.studentBackground}<textarea value={input.student_background ?? ''} onChange={(e) => change('student_background', e.target.value)} /></label>
+        {input.improvement_context && <label>{lessonForm.improvementBasis}<textarea value={input.improvement_context} onChange={(e) => change('improvement_context', e.target.value)} /></label>}
       </> : <>
         <label>作业要求<textarea required value={input.requirements ?? ''} onChange={(e) => change('requirements', e.target.value)} /></label>
         <label>作业正文（也可上传文件）<textarea value={input.submission_text ?? ''} onChange={(e) => change('submission_text', e.target.value)} /></label>
         <RubricFields rubric={rubric} onChange={(next) => change('rubric', next)} />
         <p className="courses-page__hint">教师上传的作业仅自己可见，可导出反馈交付；学生提交按其账号关联。</p>
       </>}
-      <fieldset><legend>本次课程资料</legend>
-        {course.documents.length ? course.documents.map((doc) => <label key={doc.id} className="teaching-check"><input type="checkbox" disabled={doc.status !== 'ready'} checked={input.course_document_ids?.includes(doc.id) ?? false} onChange={(e) => change('course_document_ids', e.target.checked ? [...(input.course_document_ids ?? []), doc.id] : input.course_document_ids?.filter((id) => id !== doc.id))} />{doc.filename}{doc.status !== 'ready' && '（未解析完成）'}</label>) : <p>未结合课程资料，将生成通用内容。</p>}
+      <fieldset><legend>{lessonForm?.courseMaterials ?? '本次课程资料'}</legend>
+        {course.documents.length ? course.documents.map((doc) => <label key={doc.id} className="teaching-check"><input type="checkbox" disabled={doc.status !== 'ready'} checked={input.course_document_ids?.includes(doc.id) ?? false} onChange={(e) => change('course_document_ids', e.target.checked ? [...(input.course_document_ids ?? []), doc.id] : input.course_document_ids?.filter((id) => id !== doc.id))} />{doc.filename}{doc.status !== 'ready' && (lessonForm?.courseMaterialUnavailable ?? '（未解析完成）')}</label>) : <p>{lessonForm?.noCourseMaterials ?? '未结合课程资料，将生成通用内容。'}</p>}
       </fieldset>
-      <fieldset><legend>本次个人材料</legend>
-        <label>上传讲义或作业<input type="file" accept={RESEARCH_MATERIAL_ACCEPT} disabled={uploading} onChange={(e) => { const file = e.target.files?.[0]; if (file) void upload(file); e.target.value = '' }} /></label>
-        {uploading && <BrandLoading compact message="正在上传和解析资料…" />}
-        {materialRead.state === 'loading' && <BrandLoading compact message="正在读取个人材料…" />}
+      <fieldset><legend>{lessonForm?.personalMaterials ?? '本次个人材料'}</legend>
+        <label>{lessonForm?.uploadMaterial ?? '上传讲义或作业'}<input type="file" accept={RESEARCH_MATERIAL_ACCEPT} disabled={uploading} onChange={(e) => { const file = e.target.files?.[0]; if (file) void upload(file); e.target.value = '' }} /></label>
+        {uploading && <BrandLoading compact message={lessonForm?.uploading ?? '正在上传和解析资料…'} />}
+        {materialRead.state === 'loading' && <BrandLoading compact message={lessonForm?.readingMaterials ?? '正在读取个人材料…'} />}
         {materialRead.state === 'error' && <>
           <p role="alert">{materialRead.message}</p>
-          <button type="button" className="qx-button" onClick={() => retryMaterials((attempt) => attempt + 1)}>重试读取个人材料</button>
+          <button type="button" className="qx-button" onClick={() => retryMaterials((attempt) => attempt + 1)}>{lessonForm?.retryMaterials ?? '重试读取个人材料'}</button>
         </>}
-        {materials.map((material) => <label key={material.materialId} className="teaching-check"><input type="checkbox" disabled={material.status !== 'ready'} checked={input.material_ids?.includes(material.materialId) ?? false} onChange={(e) => change('material_ids', e.target.checked ? [...(input.material_ids ?? []), material.materialId] : input.material_ids?.filter((id) => id !== material.materialId))} />{material.filename}{material.status !== 'ready' && '（尚不可用）'}</label>)}
+        {materials.map((material) => <label key={material.materialId} className="teaching-check"><input type="checkbox" disabled={material.status !== 'ready'} checked={input.material_ids?.includes(material.materialId) ?? false} onChange={(e) => change('material_ids', e.target.checked ? [...(input.material_ids ?? []), material.materialId] : input.material_ids?.filter((id) => id !== material.materialId))} />{material.filename}{material.status !== 'ready' && (lessonForm?.personalMaterialUnavailable ?? '（尚不可用）')}</label>)}
       </fieldset>
-      <div className="courses-page__actions"><button type="button" className="qx-button" disabled={busy || uploading} onClick={() => void saveDraft(false)}>保存草稿</button><button className="research-hub__new" disabled={busy || uploading}>保存并生成</button></div>
+      <div className="courses-page__actions"><button type="button" className="qx-button" disabled={busy || uploading} onClick={() => void saveDraft(false)}>{lessonForm?.saveDraft ?? '保存草稿'}</button><button className="research-hub__new" disabled={busy || uploading}>{lessonForm?.saveAndGenerate ?? '保存并生成'}</button></div>
     </form>}
-    {active && <section className="classroom-activity" aria-label={review ? assignment.activity : '当前教学活动'}>
-      <h3>{active.input.title || (review ? assignment.assignment : active.kind === 'learning_check' ? '学生分享的学习记录' : '课堂教案')} · {activityState(active)}</h3>
-      {active.source_activity_id && <p>{review ? assignment.revision : '修订自记录'} <button className="courses-page__text-button" onClick={() => void openRecord(active.source_activity_id!, 'revision')}>{review ? assignment.previous : '查看上一版'}</button></p>}
-      {active.state === 'running' && <div><BrandLoading compact message={review ? assignment.running : '助手正在执行，刷新后可继续查看。'} />{active.agent_run_id && <button type="button" className="courses-page__text-button" onClick={() => void action(async () => { await stopAgentRun(active.agent_run_id!); setNotice(review ? assignment.stopped : '已请求停止，等待执行器保存终态。') })}>{review ? assignment.stop : '停止生成'}</button>}</div>}
+    {active && <section className="classroom-activity" aria-label={review ? assignment.activity : lesson?.activityName ?? '当前教学活动'}>
+      <h3>{active.input.title || (review ? assignment.assignment : active.kind === 'learning_check' ? '学生分享的学习记录' : lesson?.defaultTitle ?? '课堂教案')} · {activityState(active)}</h3>
+      {active.source_activity_id && <p>{review ? assignment.revision : lesson?.revision ?? '修订自记录'} <button className="courses-page__text-button" onClick={() => void openRecord(active.source_activity_id!, 'revision')}>{review ? assignment.previous : lesson?.previous ?? '查看上一版'}</button></p>}
+      {active.state === 'running' && <div><BrandLoading compact message={review ? assignment.running : lesson?.running ?? '助手正在执行，刷新后可继续查看。'} />{active.agent_run_id && <button type="button" className="courses-page__text-button" onClick={() => void action(async () => { await stopAgentRun(active.agent_run_id!); setNotice(review ? assignment.stopped : lesson?.stopped ?? '已请求停止，等待执行器保存终态。') })}>{review ? assignment.stop : lesson?.stop ?? '停止生成'}</button>}</div>}
       {active.state === 'failed' && <p role="alert">{active.error_message}</p>}
       {review && ['draft', 'failed'].includes(active.state) && <form className="courses-page__form" onSubmit={(e) => { e.preventDefault(); void action(async () => {
         const next = await updateTeachingActivity(active.id, { version: active.version, input: { ...active.input, requirements: input.requirements ?? active.input.requirements, rubric: input.rubric ?? active.input.rubric } })
@@ -496,12 +501,12 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
         <RubricFields rubric={input.rubric ?? active.input.rubric ?? defaultRubric} onChange={(next) => change('rubric', next)} />
         <button className="qx-button" disabled={busy || !dirty}>{assignment.saveCriteria}</button>
       </form>}
-      {['draft', 'failed'].includes(active.state) && active.kind !== 'learning_check' && <div className="courses-page__actions"><button className="research-hub__new" disabled={busy || dirty} onClick={() => void runActive()}>{(review ? (active.state === 'failed' ? assignment.retry : assignment.start) : (active.state === 'failed' ? '重试生成' : '开始生成'))}</button>{!review && <button className="qx-button" onClick={() => newForm(active.kind as 'lesson_plan' | 'assignment_review', active)}>修改输入并创建修订</button>}</div>}
+      {['draft', 'failed'].includes(active.state) && active.kind !== 'learning_check' && <div className="courses-page__actions"><button className="research-hub__new" disabled={busy || dirty} onClick={() => void runActive()}>{(review ? (active.state === 'failed' ? assignment.retry : assignment.start) : (active.state === 'failed' ? prep.lesson.retry : prep.lesson.start))}</button>{!review && <button className="qx-button" onClick={() => newForm(active.kind as 'lesson_plan' | 'assignment_review', active)}>{prep.lesson.reviseInputs}</button>}</div>}
       {active.kind === 'lesson_plan' && active.result?.markdown && active.state !== 'running' && <LessonEditor activity={active} busy={busy} onDirty={setDirty}
         onSave={async (markdown) => { const next = await updateTeachingActivity(active.id, { version: active.version, document_markdown: markdown }); setActive(next); setDirty(false); await reload() }}
         onRevise={async (markdown, instruction, selected) => { const next = await updateTeachingActivity(active.id, { version: active.version, document_markdown: markdown, revision_instruction: instruction, selected_text: selected }); setActive(await runTeachingActivity(next.id, { version: next.version })); setDirty(false) }} />}
-      {active.kind === 'lesson_plan' && !!active.result?.citations?.length && <section aria-label="教案资料依据">
-        <h4>资料依据</h4>{active.result.citations.map((cite, i) => <button key={i} className="courses-page__text-button" onClick={() => void readActivitySource(active.id, { segmentId: cite.segment_id, showSourceTab: false })}>{cite.title} · {cite.quote}</button>)}
+      {active.kind === 'lesson_plan' && !!active.result?.citations?.length && <section aria-label={prep.lesson.source}>
+        <h4>{prep.lesson.evidence}</h4>{active.result.citations.map((cite, i) => <button key={i} className="courses-page__text-button" onClick={() => void readActivitySource(active.id, { segmentId: cite.segment_id, showSourceTab: false })}>{cite.title} · {cite.quote}</button>)}
         {currentSource?.segmentId && <TeacherSources source={currentSource.state === 'ready' ? currentSource.content : null}
           loading={currentSource.state === 'loading'} unavailable={currentSource.state === 'error'} selected={currentSource.segmentId} />}
       </section>}
@@ -544,7 +549,7 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
       {activitiesRead.state === 'loading' && <p className="courses-page__hint">正在读取教学记录…</p>}
       {activitiesRead.state === 'error' && <p className="courses-page__hint">教学记录未能读取。</p>}
       {activitiesRead.state === 'ready' && !items.length && <p className="courses-page__hint">还没有教学记录，从备课或一份作业开始。</p>}
-      <div className="teacher-teaching__history">{items.map((item) => <button key={item.id} type="button" className="courses-page__text-button" onClick={() => void openRecord(item.id, 'history')} aria-current={active?.id === item.id ? 'true' : undefined}><span className="classroom-record-title">{item.kind === 'lesson_plan' ? <BookOpenIcon size={17} /> : <ClipboardTextIcon size={17} />}<strong>{item.input.title || (item.kind === 'lesson_plan' ? '课堂教案' : item.kind === 'assignment_review' ? assignment.assignment : '学习记录')}</strong></span><span className="classroom-record-meta"><span className="classroom-state" data-state={item.state}>{activityState(item)}</span><time>{new Date(item.updated_at).toLocaleDateString()}</time></span></button>)}</div>
+      <div className="teacher-teaching__history">{items.map((item) => <button key={item.id} type="button" className="courses-page__text-button" onClick={() => void openRecord(item.id, 'history')} aria-current={active?.id === item.id ? 'true' : undefined}><span className="classroom-record-title">{item.kind === 'lesson_plan' ? <BookOpenIcon size={17} /> : <ClipboardTextIcon size={17} />}<strong>{item.input.title || (item.kind === 'lesson_plan' ? prep.lesson.defaultTitle : item.kind === 'assignment_review' ? assignment.assignment : '学习记录')}</strong></span><span className="classroom-record-meta"><span className="classroom-state" data-state={item.state}>{activityState(item)}</span><time>{new Date(item.updated_at).toLocaleDateString()}</time></span></button>)}</div>
     </section></aside></div>
   </section>
 }
