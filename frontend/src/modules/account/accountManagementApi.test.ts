@@ -32,6 +32,50 @@ const rawAccount = {
 } as const
 
 describe('account management API adapter', () => {
+  it('keeps device revocation as one credentialed POST with a caller key and no JSON body', async () => {
+    const sessionId = '570772ee-7b21-4c78-8557-77f7051e58ac'
+    const fetchMock = vi.fn(async (_input: Request) => Response.json({
+      session_id: sessionId, revoked: true,
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(accountManagementApi.revokeSession(sessionId, {
+      idempotencyKey: 'own-device-intent',
+    })).resolves.toBeUndefined()
+    expect(fetchMock).toHaveBeenCalledOnce()
+    const request = fetchMock.mock.calls[0][0]
+    expect(new URL(request.url).pathname).toBe(`/api/account/sessions/${sessionId}/revoke`)
+    expect(request.method).toBe('POST')
+    expect(request.credentials).toBe('include')
+    expect(request.headers.get('Accept')).toBe('application/json')
+    expect(request.headers.get('Idempotency-Key')).toBe('own-device-intent')
+    expect(request.headers.get('Content-Type')).toBeNull()
+    expect(await request.text()).toBe('')
+  })
+
+  it.each([
+    [401, 'unauthenticated'],
+    [404, 'not_found'],
+    [409, 'idempotency_conflict'],
+    [422, 'validation_error'],
+  ] as const)('keeps a revoke %i / %s on the existing error and notification contract', async (status, code) => {
+    const listener = vi.fn()
+    const unsubscribe = watchSessionRejection(listener)
+    const fetchMock = vi.fn(async (_input: Request) => Response.json({
+      error: { code, message: 'original error' },
+    }, { status }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      await expect(accountManagementApi.revokeSession('570772ee-7b21-4c78-8557-77f7051e58ac', {
+        idempotencyKey: 'unchanged-device-intent',
+      })).rejects.toMatchObject({ status, code, message: 'original error' })
+      expect(listener).toHaveBeenCalledTimes(status === 401 ? 1 : 0)
+      expect(fetchMock).toHaveBeenCalledOnce()
+    } finally {
+      unsubscribe()
+    }
+  })
+
   it.each([
     ['member', 'active'],
     ['admin', 'disabled'],
