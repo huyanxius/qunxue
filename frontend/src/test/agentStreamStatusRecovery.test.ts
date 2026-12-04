@@ -23,7 +23,10 @@ describe('Agent raw streaming HTTP rejection', () => {
     const notify = vi.fn()
     const unsubscribe = subscribeToSessionRejected(notify)
     const onEvent = vi.fn()
-    const response = new Response('raw error body', { status, headers: { 'Retry-After': '120' } })
+    // A gateway may send status headers before completing the error body.
+    const cancel = vi.fn(() => new Promise<void>(() => undefined))
+    const body = new ReadableStream<Uint8Array>({ cancel })
+    const response = new Response(body, { status, headers: { 'Retry-After': '120' } })
     const read = vi.spyOn(response, 'text')
     const fetch = vi.fn(async () => response)
     vi.stubGlobal('fetch', fetch)
@@ -36,6 +39,8 @@ describe('Agent raw streaming HTTP rejection', () => {
       expect(notify).toHaveBeenCalledTimes(status === 401 ? 1 : 0)
       expect(onEvent).not.toHaveBeenCalled()
       expect(read).not.toHaveBeenCalled()
+      expect(cancel).toHaveBeenCalledOnce()
+      expect(body.locked).toBe(false)
     } finally {
       unsubscribe()
     }
