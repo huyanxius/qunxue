@@ -1,5 +1,5 @@
 from typing import Annotated
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, File, Form, Header, Query, Request, UploadFile, status
 from fastapi.responses import JSONResponse, Response
@@ -20,6 +20,7 @@ from qunxue_api.api.dependencies import (
     ProfessionalMaterialsApplicationDependency,
     ResearchMaterialApplicationDependency,
 )
+from qunxue_api.api.request_id import request_id_for
 from qunxue_api.api.routes.stubs import IdempotencyKey
 from qunxue_api.modules.research_materials import (
     MaterialFormat,
@@ -134,12 +135,14 @@ def _public_error_code(code: str | ErrorCode) -> ErrorCode:
         return ErrorCode.VALIDATION_ERROR
 
 
-def _error(status_code: int, code: str | ErrorCode, message: str) -> JSONResponse:
+def _error(
+    request: Request, status_code: int, code: str | ErrorCode, message: str
+) -> JSONResponse:
     body = ErrorResponse(
         error=ErrorDetail(
             code=_public_error_code(code),
             message=message,
-            trace_id=str(uuid4()),
+            trace_id=request_id_for(request),
         )
     )
     return JSONResponse(status_code=status_code, content=body.model_dump(mode="json"))
@@ -203,12 +206,13 @@ async def upload_research_material(
     if len(content) > upload_limit:
         limit_mb = upload_limit // (1024 * 1024)
         return _error(
+            request,
             413,
             "research_material_too_large",
             f"单份研究材料不能超过 {limit_mb} MB。",
         )
     if not content:
-        return _error(422, ErrorCode.NO_EXTRACTABLE_TEXT, "材料为空，无法解析。")
+        return _error(request, 422, ErrorCode.NO_EXTRACTABLE_TEXT, "材料为空，无法解析。")
     try:
         material = application.upload(
             user_id=current.user.user_id,
@@ -222,19 +226,20 @@ async def upload_research_material(
         )
     except UnsupportedMaterialFormat as error:
         return _error(
+            request,
             422,
             error.code,
             "仅支持 PDF、DOCX、TXT、Markdown、MP3、M4A、WAV、MP4 和 WebM。",
         )
     except DomainMaterialParseError as error:
-        return _error(422, error.code, str(error).split(": ", 1)[-1])
+        return _error(request, 422, error.code, str(error).split(": ", 1)[-1])
     except MaterialIdempotencyConflict as error:
-        return _error(409, error.code, str(error))
+        return _error(request, 409, error.code, str(error))
     except MaterialVersionConflict as error:
         # A second request can observe an in-flight parse for the same
         # idempotency key. Keep that normal race explicit and retryable instead
         # of leaking it as an unhandled 500.
-        return _error(409, error.code, str(error))
+        return _error(request, 409, error.code, str(error))
     archive.ensure_profile(
         user_id=current.user.user_id,
         task_id=task_id,
@@ -285,7 +290,10 @@ def list_research_materials(
         pagination = parse_material_page(request.query_params, user_id=user_id, task_id=task_id)
     except ValueError:
         return _error(
-            422, ErrorCode.VALIDATION_ERROR, "Invalid material pagination. Refresh the list."
+            request,
+            422,
+            ErrorCode.VALIDATION_ERROR,
+            "Invalid material pagination. Refresh the list.",
         )
     if pagination is None:
         summaries = application.list_summaries(user_id=user_id, task_id=task_id)
@@ -385,6 +393,7 @@ def search_research_materials(
 )
 def get_research_material_content(
     task_id: UUID,
+    request: Request,
     material_id: UUID,
     _task: OwnedResearchTaskDependency,
     current: CurrentSessionDependency,
@@ -417,7 +426,7 @@ def get_research_material_content(
             material_id=material_id,
         )
     except MaterialNotFound:
-        return _error(404, "research_material_not_found", "研究材料不存在或无权访问。")
+        return _error(request, 404, "research_material_not_found", "研究材料不存在或无权访问。")
     if range_header is None:
         return Response(content=content, media_type=material.media_type, headers=headers)
     bounds = _resolve_byte_range(range_header, len(content))
@@ -437,6 +446,7 @@ def get_research_material_content(
 )
 def get_research_material(
     task_id: UUID,
+    request: Request,
     material_id: UUID,
     _task: OwnedResearchTaskDependency,
     current: CurrentSessionDependency,
@@ -450,7 +460,7 @@ def get_research_material(
             material_id=material_id,
         )
     except MaterialNotFound:
-        return _error(404, "research_material_not_found", "研究材料不存在或无权访问。")
+        return _error(request, 404, "research_material_not_found", "研究材料不存在或无权访问。")
     try:
         return _material_response(
             application,
@@ -459,7 +469,9 @@ def get_research_material(
             parse_id=parse_id,
         )
     except MaterialNotFound:
-        return _error(404, "research_material_not_found", "原文解析版本不存在或无权访问。")
+        return _error(
+            request, 404, "research_material_not_found", "原文解析版本不存在或无权访问。"
+        )
 
 
 @router.get(
@@ -469,6 +481,7 @@ def get_research_material(
 )
 def get_research_material_segment(
     task_id: UUID,
+    request: Request,
     material_id: UUID,
     segment_id: str,
     _task: OwnedResearchTaskDependency,
@@ -485,7 +498,7 @@ def get_research_material_segment(
             parse_id=parse_id,
         )
     except MaterialNotFound:
-        return _error(404, "research_material_not_found", "原文片段不存在或无权访问。")
+        return _error(request, 404, "research_material_not_found", "原文片段不存在或无权访问。")
     return ResearchMaterialSegmentResponse.from_domain(block)
 
 
@@ -496,6 +509,7 @@ def get_research_material_segment(
 )
 def reparse_research_material(
     task_id: UUID,
+    request: Request,
     material_id: UUID,
     _task: OwnedResearchTaskDependency,
     current: CurrentSessionDependency,
@@ -510,13 +524,13 @@ def reparse_research_material(
             idempotency_key=idempotency_key,
         )
     except MaterialNotFound:
-        return _error(404, "research_material_not_found", "研究材料不存在或无权访问。")
+        return _error(request, 404, "research_material_not_found", "研究材料不存在或无权访问。")
     except DomainMaterialParseError as error:
-        return _error(422, error.code, str(error).split(": ", 1)[-1])
+        return _error(request, 422, error.code, str(error).split(": ", 1)[-1])
     except MaterialVersionConflict as error:
-        return _error(409, error.code, str(error))
+        return _error(request, 409, error.code, str(error))
     except MaterialIdempotencyConflict as error:
-        return _error(409, error.code, str(error))
+        return _error(request, 409, error.code, str(error))
     return _material_response(application, material)
 
 
@@ -529,6 +543,7 @@ def reparse_research_material(
 )
 def delete_research_material(
     task_id: UUID,
+    request: Request,
     material_id: UUID,
     _task: OwnedResearchTaskDependency,
     current: CurrentSessionDependency,
@@ -543,7 +558,7 @@ def delete_research_material(
             idempotency_key=idempotency_key,
         )
     except MaterialNotFound:
-        return _error(404, "research_material_not_found", "研究材料不存在或无权访问。")
+        return _error(request, 404, "research_material_not_found", "研究材料不存在或无权访问。")
     except MaterialIdempotencyConflict as error:
-        return _error(409, error.code, str(error))
+        return _error(request, 409, error.code, str(error))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
