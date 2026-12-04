@@ -1,9 +1,12 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { PropsWithChildren, ReactElement } from 'react'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import type { listResearchDocuments } from '../api/researchWorkspace'
 import { mapM5ResearchDocument } from '../api/m5ResearchDelivery'
 import { subscribeToSessionRejected } from '../api/sessionEvents'
+import { AccountProvider, useAccount } from '../modules/account'
 import { M5ResearchDeliveryController } from '../app/research-workspace/M5ResearchDeliveryController'
 import { useM5DeliveryReads, type M5ConfirmationReceipt, type M5DeliveryScope, type M5DraftReceipt, type M5KnownHistory, type M5RevisionReceipt } from '../app/research-workspace/useM5DeliveryReads'
 
@@ -70,6 +73,14 @@ function presentation(scope: M5DeliveryScope, receipt: M5RevisionReceipt | null 
       displayed={{ revisionId: revision(scope, version).revision_id, version }}
       knownHistory={knownHistory} conversationId={null} saveState="saved" onChanged={vi.fn()} />
   )
+}
+
+function renderController(ui: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  function Wrapper({ children }: PropsWithChildren) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  }
+  return render(ui, { wrapper: Wrapper })
 }
 
 function fixture(
@@ -142,7 +153,7 @@ it('publishes the confirmed revision independently of a stale broad result and p
   const broad = controlledReply()
   const narrow = controlledReply()
   const { gateRequests, all } = fixture([a], (scope, _, ordinal) => ordinal === 1 ? broad.response : ordinal === 2 ? narrow.response : gate(scope, 99, true), undefined, false, true)
-  const view = render(presentation(a))
+  const view = renderController(presentation(a))
   await waitFor(() => expect(gateRequests).toHaveLength(1))
   const receipt = confirmation(a)
   view.rerender(presentation(a, receipt, 14))
@@ -171,7 +182,7 @@ it.each(['wrong-document', 'older-revision', 'newer-revision', 'unavailable'])(
         : kind === 'newer-revision' ? gate(a, 15, true)
           : Response.json({ error: { message: 'Unavailable' } }, { status: 503 })
     const { all, gateRequests } = fixture([a], (_, __, ordinal) => ordinal === 1 ? gate(a, 13, true) : ordinal === 2 ? bad : gate(a, 14, false))
-    const view = render(presentation(a))
+    const view = renderController(presentation(a))
     await latestHistoryAfterLoad()
     const receipt = confirmation(a)
     view.rerender(presentation(a, receipt, 14))
@@ -200,7 +211,7 @@ it.each([200, 401, 404])('aborts a held narrow response (%i) before leaving a vi
   const sessionRejected = vi.fn()
   notices.push(subscribeToSessionRejected(sessionRejected))
   const { gateRequests } = fixture([a, b], (scope, _, ordinal) => ordinal === 2 ? pending.response : gate(scope, 13, false, '新打开的交付条件'))
-  const view = render(presentation(a))
+  const view = renderController(presentation(a))
   await latestHistoryAfterLoad()
   const receipt = confirmation(a)
   view.rerender(presentation(a, receipt, 14))
@@ -225,7 +236,7 @@ it('keeps session rejection for a genuinely current 401', async () => {
   const sessionRejected = vi.fn()
   notices.push(subscribeToSessionRejected(sessionRejected))
   const { gateRequests } = fixture([a], (_, __, ordinal) => ordinal === 1 ? gate(a, 13, false) : Response.json({}, { status: 401 }))
-  const view = render(presentation(a))
+  const view = renderController(presentation(a))
   await latestHistoryAfterLoad()
   view.rerender(presentation(a, confirmation(a), 14))
   await waitFor(() => expect(sessionRejected).toHaveBeenCalledTimes(1))
@@ -236,7 +247,7 @@ it('never treats an ordinary displayed draft, re-render, or foreign receipt as c
   const a = makeScope('session-a')
   const unrelated = makeScope('session-a', 'other')
   const { gateRequests } = fixture([a], () => gate(a, 13, true))
-  const view = render(presentation(a))
+  const view = renderController(presentation(a))
   await latestHistoryAfterLoad()
   view.rerender(presentation(a, null, 14))
   expect(status().getByText('交付状态和当前文稿的版本不一致，请重新检查。')).toBeVisible()
@@ -248,7 +259,7 @@ it('never treats an ordinary displayed draft, re-render, or foreign receipt as c
 it('leaves ordinary proposal/restore writes with their original CAS and never offers an old pending proposal after confirmation', async () => {
   const a = makeScope('session-a')
   const { gateRequests, writes } = fixture([a], (scope, _, ordinal) => gate(scope, ordinal === 1 ? 13 : 14, false), undefined, true)
-  const view = render(presentation(a))
+  const view = renderController(presentation(a))
   await latestHistoryAfterLoad()
   const pending = within(screen.getByRole('article', { name: '旧版待审建议修改建议' }))
   expect(pending.getByRole('button', { name: '接受建议' })).toBeEnabled()
@@ -292,7 +303,7 @@ it('downloads only the verified revision and fails closed on server conflict or 
   Object.defineProperty(url, 'createObjectURL', { configurable: true, value: blob })
   Object.defineProperty(url, 'revokeObjectURL', { configurable: true, value: vi.fn() })
   try {
-    const view = render(presentation(a))
+    const view = renderController(presentation(a))
     await latestHistoryAfterLoad()
     view.rerender(presentation(a, confirmation(a), 14))
     await waitFor(() => expect(markdown()).toBeEnabled())
@@ -329,7 +340,7 @@ it.each([200, 401])('never starts an obsolete download after a session changes (
   const blob = vi.fn(() => 'blob:fixture')
   Object.defineProperty(globalThis.URL, 'createObjectURL', { configurable: true, value: blob })
   try {
-    const view = render(presentation(a))
+    const view = renderController(presentation(a))
     await latestHistoryAfterLoad()
     view.rerender(presentation(a, confirmation(a), 14))
     await waitFor(() => expect(markdown()).toBeEnabled())
@@ -354,6 +365,129 @@ it.each([200, 401])('never starts an obsolete download after a session changes (
 })
 
 
+it.each([['same user', 200], ['same user', 401], ['another user', 200], ['another user', 401]] as const)(
+  'retires an M5 export before the replacement session reaches the document view (%s, old %i)',
+  async (replacement, statusCode) => {
+    const a = makeScope('delivery-session-a')
+    const b = makeScope('delivery-session-b')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const oldResponse = controlledReply()
+    const { exports, writes } = fixture([a], scope => gate(scope, 13, true), () => oldResponse.response)
+    const documentFetch = globalThis.fetch
+    const oldRejection = vi.fn()
+    notices.push(subscribeToSessionRejected(oldRejection))
+    let nextSession = false
+    let sessionGets = 0
+    vi.stubGlobal('fetch', vi.fn(async (request: Request) => {
+      if (new URL(request.url).pathname !== '/api/session') return documentFetch(request)
+      sessionGets += 1
+      return Response.json({
+        session_id: nextSession ? b.account : a.account,
+        version: 1, status: 'active', allowed_actions: ['logout'], expires_at: '2030-01-01T00:00:00Z',
+        user: {
+          user_id: nextSession && replacement === 'another user' ? 'second-fixture-user' : 'first-fixture-user',
+          email: 'delivery-fixture@example.invalid', display_name: 'Fixture',
+        },
+      })
+    }))
+
+    function SessionView() {
+      const { retrySession, sessionState } = useAccount()
+      const sessionId = sessionState.status === 'authenticated' ? sessionState.session.sessionId : sessionState.status
+      return <>
+        <output aria-label="交付会话">{sessionId}</output>
+        <button type="button" onClick={() => { nextSession = true; retrySession() }}>重读交付账号</button>
+        {sessionId === a.account ? presentation(a, confirmation(a, 13), 13) : null}
+      </>
+    }
+
+    const label = () => screen.getByLabelText('交付会话').textContent
+    const url = globalThis.URL
+    const make = Object.getOwnPropertyDescriptor(url, 'createObjectURL')
+    const release = Object.getOwnPropertyDescriptor(url, 'revokeObjectURL')
+    const blob = vi.fn(() => 'blob:fixture-export')
+    Object.defineProperty(url, 'createObjectURL', { configurable: true, value: blob })
+    Object.defineProperty(url, 'revokeObjectURL', { configurable: true, value: vi.fn() })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    let atRelease: { visible: string | null; cancelled: boolean } | undefined
+    let stop = () => {}
+    try {
+      render(<QueryClientProvider client={client}><AccountProvider><SessionView /></AccountProvider></QueryClientProvider>)
+      await waitFor(() => expect(markdown()).toBeEnabled())
+      fireEvent.click(markdown())
+      await waitFor(() => expect(exports).toHaveLength(1))
+      expect(new URL(exports[0].url).searchParams.get('version')).toBe('13')
+      expect(exports[0].signal.aborted).toBe(false)
+      stop = client.getQueryCache().subscribe(event => {
+        if (atRelease || event.type !== 'updated' || event.query.queryKey.join('/') !== 'account/session') return
+        if ((event.query.state.data as { sessionId?: string } | undefined)?.sessionId !== b.account) return
+        atRelease = { visible: label(), cancelled: exports[0].signal.aborted }
+        // A buffered transport response may still resolve after native abort.
+        oldResponse.respond(statusCode === 200 ? packageReply(a, 13) : Response.json({}, { status: 401 }))
+      })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重读交付账号' })) })
+      expect(atRelease).toEqual({ visible: a.account, cancelled: true })
+      await waitFor(() => expect(label()).toBe(b.account))
+      expect(click).not.toHaveBeenCalled()
+      expect(blob).not.toHaveBeenCalled()
+      expect(oldRejection).not.toHaveBeenCalled()
+      expect(writes).toEqual([])
+      expect(exports).toHaveLength(1)
+      expect(sessionGets).toBe(2)
+      await waitFor(() => expect(client.getQueryCache().findAll({ queryKey: ['private'] })).toHaveLength(0))
+    } finally {
+      stop()
+      if (make) Object.defineProperty(url, 'createObjectURL', make)
+      else Reflect.deleteProperty(url, 'createObjectURL')
+      if (release) Object.defineProperty(url, 'revokeObjectURL', release)
+      else Reflect.deleteProperty(url, 'revokeObjectURL')
+    }
+  },
+)
+
+
+it.each([200, 401])('cancels an in-flight export when the approved revision changes (%i)', async statusCode => {
+  const a = makeScope('same-delivery-visit')
+  const old = controlledReply()
+  let version = 13
+  let downloadsRequested = 0
+  const { exports, writes } = fixture([a], scope => gate(scope, version, true), () => {
+    downloadsRequested += 1
+    return downloadsRequested === 1 ? old.response : packageReply(a, version)
+  })
+  const rejected = vi.fn()
+  notices.push(subscribeToSessionRejected(rejected))
+  const url = globalThis.URL
+  const make = Object.getOwnPropertyDescriptor(url, 'createObjectURL')
+  const release = Object.getOwnPropertyDescriptor(url, 'revokeObjectURL')
+  Object.defineProperty(url, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:fixture-export') })
+  Object.defineProperty(url, 'revokeObjectURL', { configurable: true, value: vi.fn() })
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+  try {
+    const view = renderController(presentation(a, confirmation(a, 13), 13))
+    await waitFor(() => expect(markdown()).toBeEnabled())
+    fireEvent.click(markdown())
+    await waitFor(() => expect(exports).toHaveLength(1))
+    version = 14
+    view.rerender(presentation(a, confirmation(a, version), version))
+    expect(exports[0].signal.aborted).toBe(true)
+    await act(async () => { old.respond(statusCode === 200 ? packageReply(a, 13) : Response.json({}, { status: 401 })) })
+    expect(click).not.toHaveBeenCalled()
+    expect(rejected).not.toHaveBeenCalled()
+    await waitFor(() => expect(markdown()).toBeEnabled())
+    fireEvent.click(markdown())
+    expect(await exportRegion().findByText('Markdown 成果包已下载。')).toBeVisible()
+    expect(exports.map(request => new URL(request.url).searchParams.get('version'))).toEqual(['13', '14'])
+    expect(click).toHaveBeenCalledTimes(1)
+    expect(writes).toEqual([])
+  } finally {
+    if (make) Object.defineProperty(url, 'createObjectURL', make)
+    else Reflect.deleteProperty(url, 'createObjectURL')
+    if (release) Object.defineProperty(url, 'revokeObjectURL', release)
+    else Reflect.deleteProperty(url, 'revokeObjectURL')
+  }
+})
+
 function savedDraft(scope: M5DeliveryScope, version: number, autoVerify = true): M5DraftReceipt {
   return { kind: 'saved-draft', scope, document: mapM5ResearchDocument(revision(scope, version)), autoVerify }
 }
@@ -371,7 +505,7 @@ it('advances both saved drafts and confirmation with complete earlier receipts a
   const initial = controlledReply(), saving = controlledReply(), restoring = controlledReply(), confirming = controlledReply()
   const replies = [initial, saving, restoring, confirming]
   const { all, gateRequests } = fixture([a], (_scope, _, ordinal) => replies[ordinal - 1].response, undefined, true)
-  const view = render(presentation(a))
+  const view = renderController(presentation(a))
   await waitFor(() => expect(gateRequests).toHaveLength(1))
   await waitFor(() => expect(all.some(r => new URL(r.url).pathname.endsWith('/versions'))).toBe(true))
   view.rerender(presentation(a, savedDraft(a, 16), 16, remembered(a, 14, 15, 16)))
@@ -413,7 +547,7 @@ it.each([401, 200])('discards a late draft check (%i) and remembered history fro
   const { gateRequests } = fixture([a], (scope, _, ordinal) => ordinal === 2 ? held.response : gate(scope, 13, false, '本次打开的状态'))
   const draft = savedDraft(a, 16)
   const history = remembered(a, 14, 15, 16)
-  const view = render(presentation(a))
+  const view = renderController(presentation(a))
   await latestHistoryAfterLoad()
   view.rerender(presentation(a, draft, 16, history))
   await waitFor(() => expect(gateRequests).toHaveLength(2))
@@ -434,7 +568,7 @@ it.each(['wrong-version', 'unavailable'])(
   const initialFailure = kind === 'unavailable' ? Response.json({}, { status: 503 }) : gate(a, 15, true)
   const { all, gateRequests } = fixture([a], (scope, _, ordinal) => ordinal === 1 ? gate(scope, 13, true)
     : ordinal === 2 ? initialFailure : gate(scope, 16, false, '手动核对的当前结果'))
-  const view = render(presentation(a))
+  const view = renderController(presentation(a))
   await latestHistoryAfterLoad()
   view.rerender(presentation(a, savedDraft(a, 16, false), 16, remembered(a, 14, 15)))
   const recheck = status().getByRole('button', { name: '重新检查交付状态' })
@@ -481,7 +615,7 @@ it('conditionally reads proposal details, lets the researcher reject a stale sug
     })
     throw new Error('Unexpected proposal read')
   }))
-  const view = render(presentation(a, null, 15))
+  const view = renderController(presentation(a, null, 15))
   await latestHistoryAfterLoad()
   const accept = () => screen.getByRole('button', { name: '接受建议' })
   const reject = () => screen.getByRole('button', { name: '拒绝建议' })
