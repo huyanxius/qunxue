@@ -165,6 +165,189 @@ describe('ResearchMaterialsPanel', () => {
     expect(screen.getByText('3 个可定位片段')).toBeVisible()
   })
 
+  describe('material text search ownership', () => {
+    const oldQuery = '蓝鲸晨钟'
+    const newQuery = '雪豹晚铃'
+
+    function reply(query: string, title: string | null, taskId = 'task-1') {
+      const items = title ? [{
+        material_id: 'material-1', parse_id: 'parse-1', segment_id: 'segment-2',
+        title, material_kind: 'interview_transcript', material_format: 'docx',
+        excerpt: query + '：访谈原文', locator: { paragraph: 2 }, score: 0.8,
+      }] : []
+      return response({ task_id: taskId, query, total: items.length, items })
+    }
+
+    async function setupSearch(handle: (req: Request) => Promise<Response>) {
+      vi.useFakeTimers()
+      const searches: Request[] = []
+      vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const req = requestOf(input, init)
+        const url = new URL(req.url)
+        const taskId = url.pathname.split('/')[3]
+        if (url.pathname.endsWith('/materials/search')) {
+          searches.push(req)
+          return handle(req)
+        }
+        if (url.pathname.endsWith('/materials')) {
+          return Promise.resolve(response({ task_id: taskId, items: [{ ...material, task_id: taskId }] }))
+        }
+        return Promise.resolve(response({ annotations: [], codes: [], memos: [] }))
+      }))
+      let mounted!: ReturnType<typeof render>
+      await act(async () => { mounted = render(<ResearchMaterialsPanel taskId="task-1" />) })
+      const search = () => screen.getByRole('searchbox', { name: '检索全部材料' })
+      const enter = (value: string) => fireEvent.change(search(), { target: { value } })
+      return { searches, search, enter, mounted }
+    }
+
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    const results = () => screen.queryAllByRole('button', { name: /打开检索结果/ })
+    const empty = () => screen.queryByText('没有找到匹配原文')
+    const pending = () => screen.queryByText('正在检索', { selector: '[role="status"]' })
+
+    it('only offers current matches after the existing debounce; never shows an unsearched term as empty', async () => {
+      const next = deferred<Response>()
+      const { enter, search, searches } = await setupSearch((req) => (
+        new URL(req.url).searchParams.get('q') === oldQuery
+          ? Promise.resolve(reply(oldQuery, '甲.txt'))
+          : next.promise
+      ))
+      search().focus()
+      enter(oldQuery)
+      expect(empty()).not.toBeInTheDocument()
+      expect(pending()).toBeVisible()
+      expect(searches).toHaveLength(0)
+      await advance(200)
+      expect(results()).toHaveLength(1)
+      expect(results()[0]).toHaveAccessibleName(/甲\.txt/)
+
+      enter(newQuery)
+      expect(results()).toHaveLength(0)
+      expect(empty()).not.toBeInTheDocument()
+      expect(pending()).toBeVisible()
+      expect(search()).toHaveFocus()
+      await advance(199)
+      expect(searches).toHaveLength(1)
+      await advance(1)
+      expect(searches).toHaveLength(2)
+      expect(new URL(searches[1].url).search).toBe('?q=' + encodeURIComponent(newQuery) + '&limit=50&offset=0')
+      expect(pending()).toBeVisible()
+      expect(empty()).not.toBeInTheDocument()
+      await act(async () => { next.resolve(reply(newQuery, null)) })
+      expect(pending()).not.toBeInTheDocument()
+      expect(empty()).toBeVisible()
+      expect(search()).toHaveFocus()
+    })
+
+    it('discards only the old error immediately and admits the real current error', async () => {
+      const { enter, searches } = await setupSearch(() => Promise.resolve(response({ detail: '检索服务暂时不可用' }, 503)))
+      enter(oldQuery)
+      await advance(200)
+      expect(screen.getByRole('alert')).toHaveTextContent('检索服务暂时不可用')
+      enter(newQuery)
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(pending()).toBeVisible()
+      await advance(200)
+      expect(screen.getByRole('alert')).toHaveTextContent('检索服务暂时不可用')
+      enter('  ')
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(pending()).not.toBeInTheDocument()
+      expect(empty()).not.toBeInTheDocument()
+      await advance(201)
+      expect(searches).toHaveLength(2)
+    })
+
+    it('keeps whitespace edits in one search but waits again after leaving and returning to the same term', async () => {
+      const { enter, searches } = await setupSearch(() => Promise.resolve(reply(oldQuery, '甲.txt')))
+      enter(oldQuery)
+      await advance(200)
+      expect(results()).toHaveLength(1)
+      enter('  ' + oldQuery + ' ')
+      expect(results()).toHaveLength(1)
+      await advance(250)
+      expect(searches).toHaveLength(1)
+
+      enter(newQuery)
+      enter(oldQuery)
+      expect(pending()).toBeVisible()
+      expect(results()).toHaveLength(0)
+      await advance(200)
+      expect(results()).toHaveLength(1)
+      expect(searches.map((req) => new URL(req.url).searchParams.get('q'))).toEqual([oldQuery, oldQuery])
+    })
+
+    it('cannot activate a browsing row during search; clearing restores the same list', async () => {
+      const { enter, mounted, search, searches } = await setupSearch(() => Promise.resolve(reply(oldQuery, '甲.txt')))
+      const browseList = () => mounted.container.querySelector('.qx-library__list')
+      const label = { name: '查看材料：社区访谈.docx' }
+      expect(screen.getByRole('button', label)).toBeVisible()
+      expect(browseList()).toBeInTheDocument()
+      search().focus()
+
+      enter(oldQuery)
+      expect(browseList()).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { ...label, hidden: true })).not.toBeInTheDocument()
+      expect(search()).toHaveFocus()
+      await advance(200)
+      expect(results()).toHaveLength(1)
+      expect(browseList()).not.toBeInTheDocument()
+
+      enter('   ')
+      expect(browseList()).toBeInTheDocument()
+      expect(screen.getByRole('button', label)).toBeVisible()
+      expect(results()).toHaveLength(0)
+      expect(search()).toHaveFocus()
+      await advance(201)
+      expect(searches).toHaveLength(1)
+    })
+
+    it('continues to abort a dispatched read and ignores a late response even when it completes', async () => {
+      const first = deferred<Response>()
+      const { enter, searches } = await setupSearch((req) => (
+        new URL(req.url).searchParams.get('q') === oldQuery
+          ? first.promise
+          : Promise.resolve(reply(newQuery, '乙.txt'))
+      ))
+      enter(oldQuery)
+      await advance(200)
+      const stale = searches[0]
+      const abort = vi.fn()
+      stale.signal.addEventListener('abort', abort)
+      enter(newQuery)
+      expect(stale.signal.aborted).toBe(true)
+      await advance(200)
+      expect(results()[0]).toHaveAccessibleName(/乙\.txt/)
+      await act(async () => { first.resolve(reply(oldQuery, '甲.txt')) })
+      expect(abort).toHaveBeenCalledTimes(1)
+      expect(results()).toHaveLength(1)
+      expect(results()[0]).toHaveAccessibleName(/乙\.txt/)
+    })
+
+    it('does not transfer a pending search or results to another project in the same session', async () => {
+      const previous = deferred<Response>()
+      const { enter, search, mounted, searches } = await setupSearch((req) => (
+        new URL(req.url).pathname.includes('/task-1/')
+          ? previous.promise
+          : Promise.resolve(reply(oldQuery, '另一个项目.txt', 'task-2'))
+      ))
+      enter(oldQuery)
+      await advance(200)
+      await act(async () => { mounted.rerender(<ResearchMaterialsPanel taskId="task-2" />) })
+      expect(search()).toHaveValue('')
+      expect(searches[0].signal.aborted).toBe(true)
+      enter(oldQuery)
+      await advance(200)
+      await act(async () => { previous.resolve(reply(oldQuery, '甲.txt')) })
+      expect(results()).toHaveLength(1)
+      expect(results()[0]).toHaveAccessibleName(/另一个项目\.txt/)
+      expect(searches.map((req) => new URL(req.url).pathname)).toEqual([
+        '/api/research-tasks/task-1/materials/search',
+        '/api/research-tasks/task-2/materials/search',
+      ])
+    })
+  })
+
   it('searches across ready materials and opens the exact matching segment', async () => {
     const segment = {
       segment_id: 'segment-2', material_id: 'material-1', parse_id: 'parse-1', ordinal: 1,

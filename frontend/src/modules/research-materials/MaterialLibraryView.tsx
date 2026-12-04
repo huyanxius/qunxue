@@ -142,6 +142,7 @@ export function MaterialLibraryView({
 }: MaterialLibraryViewProps) {
   const readyCount = materials.filter((material) => material.status === 'ready').length
   const empty = !loading && !materials.length
+  const hasSearchQuery = Boolean(searchQuery.trim())
 
   const fileField = (
     <input
@@ -207,7 +208,7 @@ export function MaterialLibraryView({
             {searchLoading ? <BrandLoading compact message="正在检索" /> : null}
           </label>
           {searchError ? <p className="qx-library__search-note is-error" role="alert">{searchError}</p> : null}
-          {searchQuery.trim() && !searchLoading && !searchError ? (
+          {hasSearchQuery && !searchLoading && !searchError ? (
             <div className="qx-library__search-results" aria-label="材料检索结果">
               <p>{searchResults.length ? `${searchResults.length} 处命中` : '没有找到匹配原文'}</p>
               {searchResults.map((hit) => (
@@ -241,7 +242,7 @@ export function MaterialLibraryView({
         </div>
       ) : (
         <>
-          <ul className="qx-library__list" hidden={Boolean(searchQuery.trim())}>
+          {!hasSearchQuery && <ul className="qx-library__list">
             {materials.map((material) => {
               const status = statusSummary(material)
               const busy = busyMaterialId === material.materialId
@@ -280,9 +281,9 @@ export function MaterialLibraryView({
                 </li>
               )
             })}
-          </ul>
+          </ul>}
 
-          {browseStatus && !loading && !searchQuery.trim() ? (
+          {browseStatus && !loading && !hasSearchQuery ? (
             <div className="qx-library__page-controls">
               {browseStatus === 'next' ? (
                 <button type="button" className="qx-button" disabled={loadingMore || uploading || Boolean(busyMaterialId)} onClick={onLoadMore}>
