@@ -43,7 +43,7 @@ from qunxue_api.api.dependencies import (
     OwnedResearchTaskDependency,
     ResearchAnalysisApplicationDependency,
 )
-from qunxue_api.api.request_id import request_id_for
+from qunxue_api.api.request_id import REQUEST_ID_RESPONSE, request_id_for
 from qunxue_api.api.routes.stubs import IdempotencyKey
 from qunxue_api.modules.research_analysis import (
     AnalysisAnnotation,
@@ -279,6 +279,7 @@ def create_research_analysis_annotation(
     operation_id="create_research_analysis_code",
     response_model=AnalysisCodeResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={status.HTTP_409_CONFLICT: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE}},
 )
 def create_research_analysis_code(
     request: Request,
@@ -310,6 +311,7 @@ def create_research_analysis_code(
     "/codes/{code_id}/decision",
     operation_id="decide_research_analysis_code",
     response_model=AnalysisCodeResponse,
+    responses={status.HTTP_409_CONFLICT: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE}},
 )
 def decide_research_analysis_code(
     request: Request,
