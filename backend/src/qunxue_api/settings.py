@@ -185,6 +185,8 @@ class Settings(BaseSettings):
     resend_api_key: SecretStr | None = None
     email_from: str = "群学致知 <noreply@qunxue.qiyuankaiwu.com>"
     password_reset_origin: str = "https://qunxue.xyz"
+    # Browser-facing origins stay explicit when TLS terminates at a reverse proxy.
+    request_allowed_origins: tuple[str, ...] = ("https://qunxue.xyz",)
     cors_allowed_origins: tuple[str, ...] = (
         "http://127.0.0.1:5173",
         "http://127.0.0.1:5178",
