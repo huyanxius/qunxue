@@ -2,7 +2,7 @@ import { BrandLoading } from '../../../ui/BrandLoading'
 import lessonArtwork from '../../../assets/classroom/humanist-seminar.webp'
 import assignmentArtwork from '../../../assets/classroom/civic-observation.webp'
 import { BookOpenIcon, ClipboardTextIcon, ArrowUpRightIcon, ClockIcon, LockSimpleIcon, CheckCircleIcon, FilesIcon } from '@phosphor-icons/react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { isCancelledError, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { usePrivateQueryKey } from '../../../query/privateQueryKey'
 import type { SharedCourse } from '../../shared-knowledge'
@@ -73,15 +73,20 @@ function StudentWorkspace({ course, onDirtyChange, historyKey: initialHistoryKey
   const mounted = useRef(true)
   const requestKeys = useRef(new Map<string, string>())
   const selectedId = useRef<string | null>(null)
-  const explicitRead = useRef<AbortController | null>(null)
+  const explicitRead = useRef<QueryKey | null>(null)
   useLayoutEffect(() => {
     mounted.current = true
     return () => {
       mounted.current = false
-      explicitRead.current?.abort()
+      const queryKey = explicitRead.current
       explicitRead.current = null
+      if (queryKey) {
+        const filters = { queryKey, exact: true }
+        void queryClient.cancelQueries(filters)
+        queryClient.removeQueries(filters)
+      }
     }
-  }, [])
+  }, [queryClient])
   useEffect(() => {
     if (!dirty) return
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
@@ -116,17 +121,32 @@ function StudentWorkspace({ course, onDirtyChange, historyKey: initialHistoryKey
     try { await work() } catch (e) { if (mounted.current) setError(e instanceof Error ? e.message : '操作失败，请重试。') }
     finally { lock.current = false; if (mounted.current) setBusy(false) }
   }
-  // Explicit detail reads share the keyed workspace owner; writes and polling have their own lifetimes.
+  // The account can cancel private reads before this workspace commits its unmount.
   async function readActivity(id: string) {
-    if (!mounted.current) return
-    const request = new AbortController()
-    explicitRead.current = request
+    if (!mounted.current || !queryClient.getQueryState(historyKey)) return
+    const queryKey = [...historyKey.slice(0, -1), 'explicit-detail', id] as const
+    explicitRead.current = queryKey
+    let activity: Activity | undefined
     try {
-      return await getTeachingActivity(id, request.signal)
+      await queryClient.fetchQuery({
+        queryKey,
+        queryFn: async ({ signal }) => {
+          activity = await getTeachingActivity(id, signal)
+          return null // The full detail stays in this action, not the query cache.
+        },
+        retry: false,
+        staleTime: 0,
+        gcTime: 0,
+        networkMode: 'always',
+      })
+      return activity
     } catch (cause) {
-      if (!request.signal.aborted) throw cause
+      if (!isCancelledError(cause)) throw cause
     } finally {
-      if (explicitRead.current === request) explicitRead.current = null
+      if (explicitRead.current === queryKey) {
+        explicitRead.current = null
+        queryClient.removeQueries({ queryKey, exact: true })
+      }
     }
   }
   function openActivity(id: string) {
