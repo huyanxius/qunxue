@@ -2,7 +2,7 @@ import type { Editor } from '@tiptap/core'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Fragment, type ReactNode } from 'react'
-import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { Link, MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { AccountProvider } from '../../modules/account'
@@ -95,7 +95,7 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
   const pendingDiagnostic = new Promise<Response>(resolve => { finishDiagnostic = resolve })
   const sessionReads: RequestCache[] = []
   let authenticatedSessionId = 'fixture-session'
-  let heldProposalRead = false
+  let heldProposalRequest: Request | null = null
   let releaseProposals!: (value: Response) => void
   const pendingProposals = new Promise<Response>(resolve => { releaseProposals = resolve })
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -137,8 +137,8 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
     }
     if (path === taskPath) return Response.json(task)
     if (path === taskPath + '/navigation') return Response.json(nav)
-    if (path === taskPath + '/research-document-proposals' && holdInitialProposals && !heldProposalRead) {
-      heldProposalRead = true
+    if (path === taskPath + '/research-document-proposals' && holdInitialProposals && !heldProposalRequest) {
+      heldProposalRequest = request
       return pendingProposals
     }
     if (path === taskPath + '/research-documents') {
@@ -184,7 +184,7 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
   return {
     address, routeDoc, hold, awaitReady, rotateSession: () => view.rerender(app('fixture-new-session')),
     sessionReads: () => sessionReads.length, sessionRequestModes: () => sessionReads, rotateCookie: () => { authenticatedSessionId = 'fixture-replacement-session' },
-    reads: () => reads, held: () => held, mutations, confirmationVersions, heldProposalRead: () => heldProposalRead, releaseProposals,
+    reads: () => reads, held: () => held, mutations, confirmationVersions, heldProposalRequest: () => heldProposalRequest, releaseProposals,
     diagnosticRequests, finishDiagnostic, diagnosticDocument,
     refresh: () => { refreshKey += 1; view.rerender(app('fixture-session')) },
     advanceCurrent: () => {
@@ -320,7 +320,7 @@ it('drops Undo and staged editor state when the same user has a new private sess
 it('ignores the initial proposal response after another document route has settled', async () => {
   const f = setup('writing', false, true)
   await f.awaitReady()
-  await waitFor(() => expect(f.heldProposalRead()).toBe(true), { timeout: 4000 })
+  await waitFor(() => expect(f.heldProposalRequest()).not.toBeNull(), { timeout: 4000 })
   fireEvent.click(within(screen.getByRole('navigation', { name: '研究中心工具' })).getByRole('link', { name: '理论' }))
   await waitFor(() => expect(f.routeDoc()).toBe('draft-b'), { timeout: 4000 })
   await f.awaitReady()
@@ -333,6 +333,136 @@ it('ignores the initial proposal response after another document route has settl
   })
   expect(screen.getByText('draft-b 合成正文')).toBeVisible()
   expect(screen.queryByText('只属于甲的迟到建议')).not.toBeInTheDocument()
+  expect(f.heldProposalRequest()?.signal.aborted).toBe(true)
+  expect(f.mutations).toEqual([])
+})
+
+function openRouteReadsFixture(hold: 'primary' | 'match' | 'decisions' | 'proposals' | 'none', failNextNavigation = false) {
+  const aBase = '/api/research-tasks/opening-a'
+  const bBase = '/api/research-tasks/opening-b'
+  const matchPath = '/api/match-runs/opening-match'
+  const initialPaths = ['/navigation', '/research-documents', '/analysis', '/research-cycle']
+  const heldPaths = new Set(hold === 'primary' ? initialPaths.map(path => aBase + path)
+    : hold === 'match' ? [matchPath]
+    : hold === 'decisions' ? [matchPath + '/decisions']
+    : hold === 'proposals' ? [aBase + '/research-document-proposals'] : [])
+  const pending = new Map<string, { request: Request; finish: () => void }>()
+  const cancelled: string[] = []
+  const requests: string[] = []
+  const mutations: string[] = []
+  function get(path: string) {
+    const activeTask = path.startsWith(aBase) ? 'opening-a' : 'opening-b'
+    const draft = document(activeTask + '-draft', activeTask + '-theory')
+    if (path.endsWith('/navigation')) {
+      if (activeTask === 'opening-b' && failNextNavigation) return Response.json({ error: { code: 'fixture_unavailable' } }, { status: 503 })
+      return Response.json({
+        task_id: activeTask, allowed_actions: [], current_match_run_id: activeTask === 'opening-a' ? 'opening-match' : null,
+        current_theory_plan_id: draft.theory_plan_id, current_framework_id: draft.document_id,
+      })
+    }
+    if (path.endsWith('/research-documents')) return Response.json({ items: [{
+      ...draft,
+      task_id: activeTask,
+      sections: [...draft.sections, { ...draft.sections[0], section_id: 'core_phenomenon', key: 'core_phenomenon',
+        title: '核心现象', content: '同稿的第二节' }],
+    }] })
+    // They are optional; an ordinary rejection must not prevent the new document from opening.
+    if (path.endsWith('/analysis') || path.endsWith('/research-cycle')) return Response.json({ error: { code: 'fixture_unavailable' } }, { status: 503 })
+    if (path === matchPath) return Response.json({ match_run_id: 'opening-match', candidate_page: { candidates: [] } })
+    if (path === matchPath + '/decisions') return Response.json({ decision_sets: [] })
+    return Response.json({ items: [] })
+  }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init)
+    const path = new URL(request.url).pathname
+    if (request.method !== 'GET') {
+      mutations.push(request.method + ' ' + path)
+      return Response.json({ error: { code: 'fixture_read_only' } }, { status: 405 })
+    }
+    requests.push(path)
+    if (!heldPaths.has(path)) return get(path)
+    return new Promise<Response>((resolve, reject) => {
+      const abort = () => {
+        cancelled.push(path)
+        reject(request.signal.reason)
+      }
+      request.signal.addEventListener('abort', abort, { once: true })
+      pending.set(path, { request, finish: () => {
+        request.signal.removeEventListener('abort', abort)
+        resolve(get(path))
+      } })
+    })
+  }))
+  function CurrentRoute() {
+    const { task_id } = useParams()
+    const section = new URLSearchParams(useLocation().search).get('section')
+    return <ResearchDocumentWorkbench embedded workspaceMode="match" focusDocument initialDocumentId={task_id + '-draft'} initialSectionId={section} />
+  }
+  const view = render(
+    <MemoryRouter initialEntries={['/research/opening-a/match']}>
+      <Link to="/research/opening-b/match">打开另一个项目</Link>
+      <Link to="/research/opening-a/match?section=core_phenomenon">打开同稿的第二节</Link>
+      <Routes>
+        <Route path="/research/:task_id/match" element={<CurrentRoute />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+  return {
+    view, pending, heldPaths, cancelled, requests, mutations,
+    nextReads: [...initialPaths, '/research-document-proposals'].map(path => bBase + path).sort(),
+    release: async () => { await act(async () => { for (const read of pending.values()) read.finish() }) },
+  }
+}
+
+it.each(['primary', 'match', 'decisions'] as const)('cancels the old route’s pending %s GETs at the transport and opens the new document', async (phase) => {
+  const f = openRouteReadsFixture(phase)
+  await waitFor(() => expect(f.pending.size).toBe(f.heldPaths.size))
+  fireEvent.click(screen.getByRole('link', { name: '打开另一个项目' }))
+  expect(await screen.findByText('opening-b-draft 合成正文')).toBeVisible()
+
+  const cancelled = [...f.cancelled].sort()
+  const signalStates = [...f.pending.values()].map(({ request }) => request.signal.aborted)
+  await f.release()
+  expect(screen.queryByText('opening-a-draft 合成正文')).not.toBeInTheDocument()
+  expect(screen.queryByText(/当前 Agent 运行环境未连接/)).not.toBeInTheDocument()
+  expect(f.requests.filter(path => path.startsWith('/api/research-tasks/opening-b/')).sort()).toEqual(f.nextReads)
+  expect(f.mutations).toEqual([])
+  expect(cancelled).toEqual([...f.heldPaths].sort())
+  expect(signalStates).toEqual(Array(f.heldPaths.size).fill(true))
+})
+
+it('cancels pending opening reads when the workbench unmounts', async () => {
+  const f = openRouteReadsFixture('primary')
+  await waitFor(() => expect(f.pending.size).toBe(f.heldPaths.size))
+  f.view.unmount()
+  const cancelled = [...f.cancelled].sort()
+  await f.release()
+  expect(cancelled).toEqual([...f.heldPaths].sort())
+  expect(f.mutations).toEqual([])
+})
+
+it('does not cancel its proposal read or reopen the document for a same-document section link', async () => {
+  const f = openRouteReadsFixture('proposals')
+  await waitFor(() => expect(f.pending.size).toBe(1))
+  expect(await screen.findByText('opening-a-draft 合成正文')).toBeVisible()
+  const before = [...f.requests]
+
+  fireEvent.click(screen.getByRole('link', { name: '打开同稿的第二节' }))
+  expect(await screen.findByText('同稿的第二节')).toBeVisible()
+  await f.release()
+  expect(f.cancelled).toEqual([])
+  expect(f.requests).toEqual(before)
+  expect(f.mutations).toEqual([])
+})
+
+it('still shows an opening error when the new route itself returns a navigation failure', async () => {
+  const f = openRouteReadsFixture('primary', true)
+  await waitFor(() => expect(f.pending.size).toBe(f.heldPaths.size))
+  fireEvent.click(screen.getByRole('link', { name: '打开另一个项目' }))
+  expect(await screen.findByText(/当前 Agent 运行环境未连接/)).toBeVisible()
+  await f.release()
+  expect(screen.queryByText('opening-a-draft 合成正文')).not.toBeInTheDocument()
+  expect(screen.queryByText('opening-b-draft 合成正文')).not.toBeInTheDocument()
   expect(f.mutations).toEqual([])
 })
 

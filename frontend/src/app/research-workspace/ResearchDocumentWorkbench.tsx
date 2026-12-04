@@ -48,6 +48,7 @@ import {
 } from '../../modules/research-document'
 import { confirmSavedResearchDocument } from './confirmSavedResearchDocument'
 import { type DocumentDraftScope, draftPrincipal, sameDraftRevision } from './documentDraftRuntime'
+import { researchDocumentOpeningReads } from './researchDocumentOpeningReads'
 import { getResearchDocumentWorkbenchCopy } from './researchDocumentWorkbenchCopy'
 import { documentDraftRevision, useResearchDocumentDraft } from './useResearchDocumentDraft'
 import { useResearchDocumentExport } from './useResearchDocumentExport'
@@ -533,16 +534,11 @@ export function ResearchDocumentWorkbench({
       setError('研究任务地址无效。')
       return
     }
-    let disposed = false
-    Promise.all([
-      Promise.resolve().then(() => getResearchTaskNavigation({ path: { task_id: taskId } })),
-      Promise.resolve().then(() => listResearchDocuments({ path: { task_id: taskId } })),
-      mode === 'match'
-        ? Promise.resolve().then(() => getAnalysisSnapshot(taskId)).catch(() => null)
-        : Promise.resolve(null),
-      Promise.resolve().then(() => getResearchCycleSnapshot(taskId)).catch(() => null),
-    ]).then(async ([nav, docs, analysis, cycle]) => {
-      if (disposed || activeRouteDocumentRequest.current !== routeDocumentRequest) return
+    const controller = new AbortController()
+    const isCurrent = () => !controller.signal.aborted && activeRouteDocumentRequest.current === routeDocumentRequest
+    const reads = researchDocumentOpeningReads(taskId, mode, controller.signal)
+    reads.readWorkspace().then(async ([nav, docs, analysis, cycle]) => {
+      if (!isCurrent()) return
       if (!nav.data || !docs.data) throw new Error('研究工作区暂时无法加载。')
       setNavigation(nav.data)
       setAnalysisSnapshot(analysis)
@@ -551,11 +547,11 @@ export function ResearchDocumentWorkbench({
         setActiveSectionId('candidate_theories')
       }
       if (mode === 'match' && nav.data.current_match_run_id) {
-        const match = await getMatchRun({ path: { match_run_id: nav.data.current_match_run_id } })
-        if (disposed || activeRouteDocumentRequest.current !== routeDocumentRequest) return
+        const match = await reads.readMatchRun(nav.data.current_match_run_id)
+        if (!isCurrent()) return
         if (match.data) setMatchRun(match.data)
-        const decisions = await listTheoryDecisions({ path: { match_run_id: nav.data.current_match_run_id } })
-        if (disposed || activeRouteDocumentRequest.current !== routeDocumentRequest) return
+        const decisions = await reads.readDecisions(nav.data.current_match_run_id)
+        if (!isCurrent()) return
         if (decisions.data?.decision_sets.length) {
           const restoredDecisionSet = decisions.data.decision_sets[0]
           setDecisionSet(restoredDecisionSet)
@@ -565,16 +561,16 @@ export function ResearchDocumentWorkbench({
       const current = selectCurrentDocument(docs.data.items, nav.data, mode, documentId)
       setDocument(current)
       setSettledDocumentLoad({ request: routeDocumentRequest, status: 'ready' })
-      const taskProposals = await listResearchTaskDocumentProposals({ path: { task_id: taskId } })
-      if (disposed || activeRouteDocumentRequest.current !== routeDocumentRequest) return
+      const taskProposals = await reads.readProposals()
+      if (!isCurrent()) return
       if (taskProposals.data) setProposals(taskProposals.data.items)
     }).catch(() => {
-      if (!disposed && activeRouteDocumentRequest.current === routeDocumentRequest) {
+      if (isCurrent()) {
         setSettledDocumentLoad({ request: routeDocumentRequest, status: 'error' })
         setError('当前 Agent 运行环境未连接；不会把静态示例当作真实研究结果。')
       }
     })
-    return () => { disposed = true }
+    return () => controller.abort()
   }, [routeDocumentRequest])
 
   const availableAgentPanelWidth = useCallback(() => {
