@@ -634,7 +634,8 @@ class ResearchDocumentApplication:
     ) -> ResearchDocumentDeliveryExport:
         requested = self.get(user_id=user_id, document_id=document_id, version=version)
         self._require_current_document(requested, user_id=user_id)
-        base = self._documents.export_markdown(document_id=document_id, version=version)
+        # Keep the export bound to the authorized version; its latest-version gate still runs.
+        base = self._documents.export_markdown(document_id=document_id, version=requested.version)
         plan = self.get_theory_plan_for_agent(
             user_id=user_id,
             theory_plan_id=requested.theory_plan_id,
