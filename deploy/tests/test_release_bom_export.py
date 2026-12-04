@@ -17,7 +17,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'deploy')]
 from build_release import NOTICE_ROOT, NOTICE_SOURCES, package
 from check_release_chain import ArtifactPin, materialize_release, receipt
-from export_release_bom import NOTICE_LIMIT, bind_project_notices, build_bom
+from export_release_bom import (
+    INLINE_WITNESS_SCOPE,
+    NOTICE_LIMIT,
+    bind_project_notices,
+    build_bom,
+)
 
 FULL = 'a' * 40
 DELTA = 'b' * 40
@@ -26,6 +31,8 @@ BACKEND_SHA = 'd' * 64
 WHEEL = 'wheelhouse/fixture-1.2.3-py3-none-any.whl'
 NOTICE = b'fixture notice\r\n'
 NOTICE_PROPERTY = 'qunxue:project_notices:committed_files'
+INLINE_PIN = 'qunxue:frontend_inline_witness_sha256'
+INLINE_SCOPE = 'qunxue:frontend_inline_witness_scope'
 NPM_PIN = 'sha512-' + base64.b64encode(sha512(b'locked origin fixture').digest()).decode()
 WHEEL_ROW = {'name': 'fixture', 'version': '1.2.3', 'wheel': WHEEL,
              'metadata_sha256': 'e' * 64, 'license_expression': 'MIT', 'legacy_license': None,
@@ -122,9 +129,21 @@ class ReleaseBomTests(unittest.TestCase):
         env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
         return subprocess.run(['git', '-C', str(repo), *args], env=env, check=True, capture_output=True).stdout
 
-    def stock_notices(self):
+    def stock_notices(self, *, inline=False):
         repo = self.root / 'checkout'
+        inline_sources = {}
+        if inline:
+            lock = json.loads(self.npm_lock.read_bytes())
+            lock['packages']['node_modules/@paper-design/shaders'] = {'version': '0.0.78', 'integrity': NPM_PIN}
+            self.npm_lock, self.lock_sha = self.json_file('inline-npm.lock.json', lock)
+            inline_sources = {
+                'frontend/package-lock.json': self.npm_lock.read_bytes(),
+                'frontend/dist/assets/noise.js': b'const noise="data:image/png;base64,c25hcA=="',
+                'frontend/dist/assets/pixel.js': b'const pixel="data:image/gif;base64,dGlueQ=="',
+                'frontend/dist/assets/other.css': b'body{color:red}',
+            }
         for name, body in {
+            **inline_sources,
             **{name: ('fixture for ' + name + '\\r\\n').encode() for name in NOTICE_SOURCES},
             'frontend/dist/index.html': self.files['frontend/index.html'],
             'frontend/dist/assets/out.js': self.files['frontend/assets/out.js'],
@@ -145,7 +164,8 @@ class ReleaseBomTests(unittest.TestCase):
         requirements.write_bytes(self.files['requirements.lock'])
 
         def make_release(name, baseline=None):
-            self.git(repo, 'add', '--', 'backend', 'deploy', *NOTICE_SOURCES)
+            self.git(repo, 'add', '--', 'backend', 'deploy', *NOTICE_SOURCES,
+                     *(['frontend/package-lock.json'] if inline else []))
             self.git(repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
                      'commit', '-qm', name)
             revision = self.git(repo, 'rev-parse', 'HEAD').decode().strip()
@@ -180,14 +200,165 @@ class ReleaseBomTests(unittest.TestCase):
                 archive.addfile(member, BytesIO(body))
         return ArtifactPin(output, digest(output.read_bytes()), pin.revision)
 
-    def cli(self, args, checkout=None, *, exporter=ROOT / 'tools/export_release_bom.py'):
+    def cli(self, args, checkout=None, *, exporter=ROOT / 'tools/export_release_bom.py', inline=(), extra=()):
         archive, rec, rsha, wheel, wsha, js, jsha, vd, vsha, lock = args
         cmd = [sys.executable, '-B', str(exporter), '--archive', str(archive),
                '--receipt', str(rec), rsha, '--backend', str(wheel), wsha, '--frontend', str(js), jsha,
                '--vendor', str(vd), vsha, '--npm-lock', str(lock)]
         if checkout is not None:
             cmd += ['--notice-checkout', str(checkout)]
-        return subprocess.run(cmd, capture_output=True)
+        if inline:
+            witness, pin, repo = inline
+            cmd += ['--inline-witness', str(witness), pin, '--inline-frontend-checkout', str(repo)]
+        return subprocess.run([*cmd, *extra], capture_output=True, check=False)
+
+    def inline_case(self):
+        repo, full, delta, _ = self.stock_notices(inline=True)
+        args = self.evidence(full)
+        js = json.loads(args[5].read_bytes())
+        files = js['frontend_files']
+        tree = self.git(repo, 'rev-parse', full.revision + ':frontend').decode().strip()
+        module = {'package': '@paper-design/shaders', 'version': '0.0.78', 'integrity': NPM_PIN,
+                  'member': 'package/dist/get-shader-noise-texture.js', 'member_sha256': digest(b'fixture module'),
+                  'export': 'getShaderNoiseTexture'}
+        cases = [{'file': path, 'chunk_sha256': files[path], 'mime': mime, 'byte_offset': offset,
+                  'size': len(payload), 'payload_sha256': digest(payload), 'module': origin}
+                 for path, mime, offset, payload, origin in (
+                     ('assets/noise.js', 'image/png', 13, b'snap', module),
+                     ('assets/pixel.js', 'image/gif', 13, b'tiny', None),
+                 )]
+        report = {'schema_version': 1, 'scope': INLINE_WITNESS_SCOPE,
+                  'frontend_revision': full.revision, 'frontend_tree': tree,
+                  'frontend_lock_sha256': self.lock_sha, 'build_tools': js['build_tools'],
+                  'frontend_files': files, 'literals': cases}
+        return repo, full, delta, args, report
+
+    def test_inline_witness_full_and_retained_frontend_delta(self):
+        repo, full, delta, args, report = self.inline_case()
+        witness, sha = self.json_file('inline-witness.json', report)
+        # Worktree-only bytes, or the newer target revision of backend-only
+        # deltas, are not authorities for the historical committed build.
+        (repo / 'frontend/package-lock.json').write_bytes(b'not a committed lock')
+        for pin, inputs in ((full, args), (delta, self.evidence(delta, [full]))):
+            with self.subTest(revision=pin.revision):
+                default, bound = self.cli(inputs), self.cli(inputs, inline=(witness, sha, repo))
+                self.assertEqual(default.returncode, 0, default.stderr)
+                self.assertEqual(bound.returncode, 0, bound.stderr)
+                self.assertEqual(default.stdout, self.cli(inputs).stdout)
+                self.assertEqual(digest(pin.path.read_bytes()), pin.sha256)
+                out = json.loads(bound.stdout)
+                props = out['metadata']['properties']
+                inline = {p['name']: p['value'] for p in props if p['name'] in {INLINE_PIN, INLINE_SCOPE}}
+                self.assertEqual(inline, {INLINE_PIN: sha,
+                                          INLINE_SCOPE: 'pinned module observation for PNG; final GIF origin unknown'})
+                props[:] = [p for p in props if p['name'] not in inline]
+                self.assertEqual(out, json.loads(default.stdout))
+                for hidden in (str(repo), str(witness), 'getShaderNoiseTexture', 'base64,c25hcA=='):
+                    self.assertNotIn(hidden.encode(), bound.stdout)
+                with tarfile.open(pin.path) as archive:
+                    self.assertFalse(any('inline-witness' in name or name.endswith('.map') for name in archive.getnames()))
+
+    def test_inline_witness_rejects_repinned_extra_missing_and_nonliteral_css_byte(self):
+        repo, full, _, _, report = self.inline_case()
+        witness, sha = self.json_file('stale-witness.json', report)
+
+        def extra(contents, manifest):
+            path = 'frontend/assets/extra.css'
+            contents[path] = b'body{}'
+            manifest['files'][path] = digest(contents[path])
+
+        def missing(contents, manifest):
+            path = 'frontend/assets/other.css'
+            del contents[path], manifest['files'][path]
+
+        def byte_changed(contents, manifest):
+            path = 'frontend/assets/other.css'
+            before = contents[path]
+            contents[path] = before.replace(b'red', b'xed')
+            self.assertEqual(len(before), len(contents[path]))
+            self.assertEqual(sum(old != new for old, new in zip(before, contents[path], strict=True)), 1)
+            manifest['files'][path] = digest(contents[path])
+
+        for revise in (extra, missing, byte_changed):
+            with self.subTest(case=revise.__name__):
+                # Repin each different archive and independently create all the
+                # ordinary evidence again. Only the old witness remains.
+                pin = self.repin(full, 'inline-' + revise.__name__, revise)
+                args = self.evidence(pin, label=revise.__name__)
+                plain, bound = self.cli(args), self.cli(args, inline=(witness, sha, repo))
+                self.assertEqual(plain.returncode, 0, plain.stderr)
+                self.assertEqual(bound.returncode, 1, bound.stderr)
+                self.assertEqual(bound.stdout, b'')
+                self.assertIn(b'complete frontend file map', bound.stderr)
+
+    def test_inline_witness_rejects_wrong_tree_build_lock_and_an_upgraded_gif(self):
+        repo, full, delta, args, report = self.inline_case()
+        cases = (
+            (dict(report, frontend_tree='f' * 40), b'pinned frontend tree'),
+            (dict(report, frontend_revision=delta.revision), b'different frontend build revision'),
+            (dict(report, frontend_lock_sha256='e' * 64), b'verified npm lock'),
+            (dict(report, build_tools={**report['build_tools'], 'vite': '0.0.0'}), b'verified build tools'),
+            (dict(report, literals=[report['literals'][0],
+                                    dict(report['literals'][1], module=report['literals'][0]['module'])]), b'remain unresolved'),
+            (dict(report, literals=[dict(report['literals'][0], chunk_sha256='e' * 64), report['literals'][1]]), b'pinned chunk'),
+        )
+        for i, (wrong, reason) in enumerate(cases):
+            with self.subTest(reason=reason):
+                witness, sha = self.json_file('wrong-witness-' + str(i) + '.json', wrong)
+                out = self.cli(args, inline=(witness, sha, repo))
+                self.assertEqual(out.returncode, 1, out.stderr)
+                self.assertEqual(out.stdout, b'')
+                self.assertIn(reason, out.stderr)
+
+        # Even a freshly repinned lock/report pair is not the lock read
+        # directly from the archive-selected Git object.
+        lock = json.loads(self.npm_lock.read_bytes())
+        lock['name'] = 'different synthetic lock, same dependencies'
+        self.npm_lock, self.lock_sha = self.json_file('repinned-lock.json', lock)
+        args = self.evidence(full, label='repinned-lock')
+        witness, sha = self.json_file('repinned-lock-witness.json', dict(report, frontend_lock_sha256=self.lock_sha))
+        self.assertEqual(self.cli(args).returncode, 0)
+        out = self.cli(args, inline=(witness, sha, repo))
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertEqual(out.stdout, b'')
+        self.assertIn(b'Verified npm lock differs from the pinned frontend commit', out.stderr)
+
+    def test_inline_witness_will_not_bind_a_map_even_when_every_pin_agrees(self):
+        repo, full, _, _, report = self.inline_case()
+        path = 'frontend/assets/noise.js.map'
+        body = b'{"version":3,"sources":[],"names":[],"mappings":""}'
+
+        def add_map(contents, manifest):
+            contents[path] = body
+            manifest['files'][path] = digest(body)
+
+        archive = self.repin(full, 'with-map', add_map)
+        args = self.evidence(archive, label='with-map')
+        report['frontend_files'][path.removeprefix('frontend/')] = digest(body)
+        witness, sha = self.json_file('with-map-witness.json', report)
+        self.assertEqual(self.cli(args).returncode, 0)
+        out = self.cli(args, inline=(witness, sha, repo))
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertEqual(out.stdout, b'')
+        self.assertIn(b'without private build metadata', out.stderr)
+
+    def test_inline_witness_checksum_and_schema_errors_do_not_echo_private_inputs(self):
+        repo, _, _, args, report = self.inline_case()
+        secure = 'private-local-placeholder'
+        fake = self.root / f'{secure}.json'
+        fake.write_bytes(('{"' + secure + '": 1, "' + secure + '": 2}').encode())
+        original, original_sha = self.json_file('inline.json', report)
+        attempts = (
+            self.cli(args, inline=(fake, original_sha, repo)),
+            self.cli(args, inline=(fake, digest(fake.read_bytes()), repo)),
+            self.cli(args, inline=(self.root / secure / 'absent.json', original_sha, repo)),
+            self.cli(args, extra=('--inline-witness', str(original), original_sha)),
+            self.cli(args, extra=('--inline-frontend-checkout', str(repo))),
+        )
+        for out in attempts:
+            self.assertNotEqual(out.returncode, 0)
+            self.assertEqual(out.stdout, b'')
+            self.assertNotIn(secure.encode(), out.stderr)
 
     def test_project_notice_binding_stock_full_and_delta_agrees_with_target_commit(self):
         repo, full, delta, changed = self.stock_notices()
