@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render as renderWithProviders, screen, waitFor, within } from '@testing-library/react'
 import { Fragment, type ReactNode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -29,6 +30,13 @@ vi.mock('../agent/ResearchAgentConversationPage', () => ({
     </aside>
   ),
 }))
+
+function render(ui: ReactNode) {
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return renderWithProviders(ui, {
+    wrapper: ({ children }) => <QueryClientProvider client={query}>{children}</QueryClientProvider>,
+  })
+}
 
 afterEach(() => {
   cleanup()
@@ -466,7 +474,7 @@ describe('ResearchDocumentWorkbench', () => {
     fireEvent.click(screen.getByRole('button', { name: '完成 Agent 回合' }))
 
     expect(await screen.findByRole('heading', { name: '社会资本理论' })).toBeVisible()
-    expect(getMatchRun).toHaveBeenCalledWith({ path: { match_run_id: 'match-from-agent' } })
+    expect(getMatchRun).toHaveBeenCalledWith({ path: { match_run_id: 'match-from-agent' }, signal: expect.any(AbortSignal) })
   })
 
   it('clears decisions from a superseded match after an Agent turn', async () => {

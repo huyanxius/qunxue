@@ -410,6 +410,7 @@ function openRouteReadsFixture(hold: 'primary' | 'match' | 'decisions' | 'propos
     const section = new URLSearchParams(useLocation().search).get('section')
     return <ResearchDocumentWorkbench embedded workspaceMode="match" focusDocument initialDocumentId={task_id + '-draft'} initialSectionId={section} />
   }
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const view = render(
     <MemoryRouter initialEntries={['/research/opening-a/match']}>
       <Link to="/research/opening-b/match">打开另一个项目</Link>
@@ -418,6 +419,7 @@ function openRouteReadsFixture(hold: 'primary' | 'match' | 'decisions' | 'propos
         <Route path="/research/:task_id/match" element={<CurrentRoute />} />
       </Routes>
     </MemoryRouter>,
+    { wrapper: ({ children }) => <QueryClientProvider client={query}>{children}</QueryClientProvider> },
   )
   return {
     view, pending, heldPaths, cancelled, requests, mutations,
@@ -610,4 +612,222 @@ it.each([false, true])('does not submit an explicitly restored draft; changed co
       else Reflect.deleteProperty(Range.prototype, key)
     }
   }
+})
+
+type BackgroundPhase = 'workspace' | 'match' | 'proposals'
+function backgroundReadFixture(phase: BackgroundPhase, proposalAcceptance = false) {
+  const theory = document('background-theory', 'background-plan')
+  const writing = document('background-writing', theory.theory_plan_id)
+  const acceptedTheory = { ...theory, version: 4, revision_id: 'theory-4',
+    sections: [{ ...theory.sections[0], content: '已接受修改的理论正文' }] }
+  const proposal = {
+    proposal_id: 'background-proposal', kind: 'revise', status: 'pending', task_id: taskId,
+    document_id: theory.document_id, theory_plan_id: theory.theory_plan_id, title: theory.title,
+    base_document_version: 3, proposed_sections: acceptedTheory.sections, rationale: '合成的待接受修订',
+  }
+  const acceptPath = '/api/research-document-proposals/' + proposal.proposal_id + '/accept'
+  const match = '/api/match-runs/background-match'
+  const proposals = taskPath + '/research-document-proposals'
+  const initial = [taskPath + '/navigation', taskPath + '/research-documents', taskPath + '/analysis', taskPath + '/research-cycle']
+  const heldPaths = phase === 'workspace' ? initial : phase === 'match' ? [match, match + '/decisions'] : [proposals]
+  const oldResponse = (status: number) => Response.json({ error: { code: 'fixture_late' } }, { status })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const requests: string[] = []
+  const writes: string[] = []
+  const held: { path: string; request: Request; respond: (value: Response) => void }[] = []
+  const accepts: { idempotencyKey: string | null; body: unknown }[] = []
+  let accepted = false
+  let hold = false
+  let newerTheory = false
+  let session = 'background-session-a'
+  let sessionReads = 0
+  function response(path: string) {
+    if (path === '/api/session') {
+      sessionReads += 1
+      return Response.json({ session_id: session, version: 1, status: 'active', allowed_actions: ['logout'],
+        expires_at: '2030-01-01T00:00:00Z',
+        user: { user_id: 'same-background-owner', email: 'fixture@example.invalid', display_name: '测试用户' } })
+    }
+    if (path === taskPath + '/navigation') return Response.json({
+      task_id: taskId, allowed_actions: [], current_match_run_id: 'background-match',
+      current_theory_plan_id: theory.theory_plan_id, current_framework_id: writing.document_id,
+      knowledge_release_id: 'fixture-release', resume_path: workspace + 'theory',
+    })
+    if (path === taskPath + '/research-documents') {
+      const latest = accepted ? acceptedTheory : !newerTheory ? theory : { ...theory, version: 4, revision_id: 'theory-4',
+        sections: [{ ...theory.sections[0], content: '当前刷新取得的理论正文' }] }
+      return Response.json({ items: [latest, writing] })
+    }
+    if (path === taskPath + '/analysis' || path === taskPath + '/research-cycle') return oldResponse(503)
+    if (path === match) return Response.json({
+      match_run_id: 'background-match', status: 'awaiting_decision', candidate_page: { candidates: [] },
+      knowledge_release_id: 'fixture-release', failed_candidate_ids: [], allowed_actions: [],
+    })
+    if (path === match + '/decisions') return Response.json({ decision_sets: [] })
+    if (path === proposals && proposalAcceptance && !accepted) return Response.json({ items: [proposal] })
+    return Response.json({ items: [] })
+  }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init)
+    const path = new URL(request.url).pathname
+    if (request.method !== 'GET') {
+      writes.push(request.method + ' ' + path)
+      if (proposalAcceptance && request.method === 'POST' && path === acceptPath) {
+        accepts.push({ idempotencyKey: request.headers.get('Idempotency-Key'), body: await request.json() })
+        accepted = true
+        return Response.json({ document: acceptedTheory, proposal: { ...proposal, status: 'accepted' } })
+      }
+      return oldResponse(405)
+    }
+    requests.push(path)
+    // Deliberately ignore early cancellation at this synthetic transport: a
+    // delayed 401 can still enter the real SDK's global session interceptor.
+    if (hold && heldPaths.includes(path)) return new Promise<Response>(respond => held.push({ path, request, respond }))
+    return response(path)
+  }))
+  let refreshKey = 0
+  function Scopes() {
+    const { pathname } = useLocation()
+    const { sessionState } = useAccount()
+    const writingRoute = pathname.endsWith('/writing')
+    return sessionState.status === 'authenticated' ? <ResearchDocumentWorkbench
+      embedded workspaceMode={writingRoute ? 'framework' : 'match'} focusDocument refreshKey={refreshKey}
+      initialDocumentId={writingRoute ? writing.document_id : theory.document_id}
+    /> : null
+  }
+  function SessionProbe() {
+    const { retrySession, sessionState } = useAccount()
+    return <>
+      <button type="button" onClick={() => { session = 'background-session-b'; retrySession() }}>切换同一用户的测试会话</button>
+      <output aria-label="当前背景会话">{sessionState.status === 'authenticated' ? sessionState.session.sessionId : sessionState.status}</output>
+    </>
+  }
+  const app = () => <QueryClientProvider client={client}><AccountProvider>
+    <MemoryRouter initialEntries={[workspace + 'theory']}>
+      <Link to={workspace + 'writing'}>打开另一份文稿</Link>
+      <SessionProbe /><LocationProbe />
+      <Routes><Route path="/research/:task_id/workspace/:tool" element={<Scopes />} /></Routes>
+    </MemoryRouter>
+  </AccountProvider></QueryClientProvider>
+  const view = render(app())
+  return {
+    view, client, held, heldPaths, requests, writes, accepts, acceptPath, acceptedTheory, sessionReads: () => sessionReads,
+    navigationReads: () => requests.filter(path => path === taskPath + '/navigation').length,
+    async acceptProposal() {
+      const accept = await screen.findByRole('button', { name: '接受局部修改' })
+      await waitFor(() => expect(accept).toBeEnabled())
+      hold = true
+      fireEvent.click(accept)
+      await waitFor(() => expect(held.map(read => read.path).sort()).toEqual([...heldPaths].sort()))
+    },
+    async start() {
+      expect(await screen.findByText(theory.sections[0].content)).toBeVisible()
+      await waitFor(() => expect(requests).toContain(proposals))
+      hold = true
+      refreshKey += 1
+      view.rerender(app())
+      await waitFor(() => expect(held.map(read => read.path).sort()).toEqual([...heldPaths].sort()))
+    },
+    finishAfterChange() { hold = false },
+    refreshAgain() { hold = false; newerTheory = true; refreshKey += 1; view.rerender(app()) },
+    release(status: 200 | 401 = 401) { for (const item of held) item.respond(status === 200 ? response(item.path) : oldResponse(401)) },
+    expectCancelled() { expect(held.every(read => read.request.signal.aborted)).toBe(true) },
+  }
+}
+
+it.each(['workspace', 'match', 'proposals'] as const)('cancels the old background %s reads before accepting a late 401', async (phase) => {
+  const f = backgroundReadFixture(phase)
+  await f.start()
+  f.finishAfterChange()
+  fireEvent.click(screen.getByRole('link', { name: '打开另一份文稿' }))
+  expect(await screen.findByText('background-writing 合成正文')).toBeVisible()
+  await act(async () => { f.release() })
+  expect(screen.getByLabelText('当前背景会话')).toHaveTextContent('background-session-a')
+  expect(screen.getByLabelText('当前地址')).toHaveTextContent(workspace + 'writing')
+  f.expectCancelled()
+  expect(f.writes).toEqual([])
+})
+
+it('preempts the previous background refresh when a new refresh takes the same route', async () => {
+  const f = backgroundReadFixture('workspace')
+  await f.start()
+  f.refreshAgain()
+  expect(await screen.findByText('当前刷新取得的理论正文')).toBeVisible()
+  await act(async () => { f.release() })
+  expect(screen.getByLabelText('当前背景会话')).toHaveTextContent('background-session-a')
+  expect(screen.getByText('当前刷新取得的理论正文')).toBeVisible()
+  expect(screen.getByLabelText('当前地址')).toHaveTextContent(workspace + 'theory')
+  f.expectCancelled()
+  expect(f.writes).toEqual([])
+})
+
+it('cancels a background batch before the replacement session commits its DOM', async () => {
+  const f = backgroundReadFixture('workspace')
+  await f.start()
+  f.finishAfterChange()
+  let inTransition: { view: string | null; allCancelled: boolean } | undefined
+  const unsubscribe = f.client.getQueryCache().subscribe((event) => {
+    if (inTransition || event.type !== 'updated' || event.query.queryKey.join('/') !== 'account/session') return
+    if ((event.query.state.data as { sessionId?: string } | undefined)?.sessionId !== 'background-session-b') return
+    inTransition = {
+      view: screen.getByLabelText('当前背景会话').textContent,
+      allCancelled: f.held.every(read => read.request.signal.aborted),
+    }
+    f.release()
+  })
+  try {
+    fireEvent.click(screen.getByRole('button', { name: '切换同一用户的测试会话' }))
+    await waitFor(() => expect(inTransition?.view).toBe('background-session-a'))
+    await waitFor(() => expect(screen.getByLabelText('当前背景会话')).toHaveTextContent('background-session-b'))
+    expect(inTransition?.allCancelled).toBe(true)
+    expect(f.sessionReads()).toBe(2)
+    expect(f.writes).toEqual([])
+  } finally { unsubscribe() }
+})
+
+it('keeps a genuinely current background 401 and cancels on actual unmount', async () => {
+  const current = backgroundReadFixture('workspace')
+  await current.start()
+  expect(current.held.every(read => !read.request.signal.aborted)).toBe(true)
+  await act(async () => { current.release() })
+  await waitFor(() => expect(screen.getByLabelText('当前背景会话')).toHaveTextContent('expired'))
+  expect(current.writes).toEqual([])
+  current.view.unmount()
+
+  const leaving = backgroundReadFixture('proposals')
+  await leaving.start()
+  leaving.view.unmount()
+  leaving.expectCancelled()
+  await act(async () => { leaving.release() })
+  expect(leaving.writes).toEqual([])
+})
+
+
+it('does not start a stale resume read when an accepted proposal refresh is retired', async () => {
+  const f = backgroundReadFixture('workspace', true)
+  await f.acceptProposal()
+  expect(f.accepts).toEqual([{ idempotencyKey: expect.any(String), body: { expected_document_version: 3 } }])
+  const beforeSwitch = f.navigationReads()
+  f.finishAfterChange()
+  // Current writing still opens with its own navigation. The retired acceptance
+  // must not add another unowned navigation read, even as its awaits settle.
+  await act(async () => { fireEvent.click(screen.getByRole('link', { name: '打开另一份文稿' })) })
+  expect(await screen.findByText('background-writing 合成正文')).toBeVisible()
+  expect(f.navigationReads() - beforeSwitch).toBe(1)
+  await act(async () => { f.release(200) })
+  expect(f.navigationReads() - beforeSwitch).toBe(1)
+  expect(screen.getByLabelText('当前背景会话')).toHaveTextContent('background-session-a')
+  expect(f.writes).toEqual(['POST ' + f.acceptPath])
+})
+
+it('keeps a current accepted proposal refresh and its server resume', async () => {
+  const f = backgroundReadFixture('workspace', true)
+  await f.acceptProposal()
+  const beforeResume = f.navigationReads()
+  f.finishAfterChange()
+  await act(async () => { f.release(200) })
+  expect(await screen.findByText(f.acceptedTheory.sections[0].content)).toBeVisible()
+  await waitFor(() => expect(f.navigationReads() - beforeResume).toBe(1))
+  expect(screen.getByLabelText('当前地址')).toHaveTextContent(workspace + 'theory')
+  expect(f.writes).toEqual(['POST ' + f.acceptPath])
 })

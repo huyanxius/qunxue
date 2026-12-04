@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { Fragment, type ReactNode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
@@ -66,7 +67,10 @@ function setup() {
       </PrivateQuerySessionContext.Provider>
     </AppLocaleContext.Provider>
   )
-  const ui = render(view(a.document_id))
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const ui = render(view(a.document_id), {
+    wrapper: ({ children }) => <QueryClientProvider client={query}>{children}</QueryClientProvider>,
+  })
   async function request(id: string, index: number) {
     await waitFor(() => expect(requestHistory.filter(item => item.id === id)[index]).toBeDefined())
     return requestHistory.filter(item => item.id === id)[index]
