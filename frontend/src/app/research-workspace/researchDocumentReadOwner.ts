@@ -3,7 +3,7 @@ import { useCallback, useId, useRef } from 'react'
 
 import { privateQueryPrefix } from '../../query/privateQueryKey'
 
-type ReadKind = 'opening' | 'background' | 'history'
+type ReadKind = 'opening' | 'background' | 'history' | 'export'
 type ReadScope = { signal: AbortSignal; isRetired: () => boolean }
 type Read<T> = Pick<ReadScope, 'isRetired'> & { result: Promise<T>; cancel: () => void }
 
