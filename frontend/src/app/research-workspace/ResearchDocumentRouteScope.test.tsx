@@ -349,7 +349,7 @@ it('ignores the initial proposal response after another document route has settl
   expect(f.mutations).toEqual([])
 })
 
-function openRouteReadsFixture(hold: 'primary' | 'match' | 'decisions' | 'proposals' | 'none', failNextNavigation = false) {
+function openRouteReadsFixture(hold: 'primary' | 'match' | 'decisions' | 'proposals' | 'none', failNextNavigation = false, proposalCase?: 'success' | 'failure', actualWorkspace = false) {
   const aBase = '/api/research-tasks/opening-a'
   const bBase = '/api/research-tasks/opening-b'
   const matchPath = '/api/match-runs/opening-match'
@@ -358,6 +358,9 @@ function openRouteReadsFixture(hold: 'primary' | 'match' | 'decisions' | 'propos
     : hold === 'match' ? [matchPath]
     : hold === 'decisions' ? [matchPath + '/decisions']
     : hold === 'proposals' ? [aBase + '/research-document-proposals'] : [])
+  const bProposal = bBase + '/research-document-proposals'
+  let firstB = true
+  if (proposalCase && !actualWorkspace) heldPaths.add(bProposal)
   const pending = new Map<string, { request: Request; finish: () => void }>()
   const cancelled: string[] = []
   const requests: string[] = []
@@ -365,11 +368,28 @@ function openRouteReadsFixture(hold: 'primary' | 'match' | 'decisions' | 'propos
   function get(path: string) {
     const activeTask = path.startsWith(aBase) ? 'opening-a' : 'opening-b'
     const draft = document(activeTask + '-draft', activeTask + '-theory')
+    const task = { task_id: activeTask, entry_mode: 'existing_research', entry_type: 'direct_input',
+      last_central_tool: 'framework', lifecycle_status: 'active', project_title: activeTask + ' 合成项目',
+      status: 'framework_draft', version: 1, allowed_actions: [] }
+    if (path === aBase || path === bBase) return Response.json(task)
+    if (proposalCase && path.endsWith('/research-document-proposals')) {
+      if (path === bProposal && firstB && (!actualWorkspace || heldPaths.has(path))) {
+        firstB = false
+        heldPaths.delete(path)
+        if (proposalCase === 'failure') return Response.json({ error: { code: 'fixture_unavailable', message: '合成建议读取失败' } }, { status: 503 })
+      }
+      return Response.json({ items: [{
+        proposal_id: activeTask + '-proposal', task_id: activeTask, document_id: draft.document_id,
+        theory_plan_id: draft.theory_plan_id, title: draft.title, status: 'pending', kind: 'revise_section',
+        base_document_version: 3, rationale: activeTask + ' 归属验收建议', proposed_sections: [],
+      }] })
+    }
     if (path.endsWith('/navigation')) {
       if (activeTask === 'opening-b' && failNextNavigation) return Response.json({ error: { code: 'fixture_unavailable' } }, { status: 503 })
       return Response.json({
-        task_id: activeTask, allowed_actions: [], current_match_run_id: activeTask === 'opening-a' ? 'opening-match' : null,
+        ...task, current_match_run_id: !actualWorkspace && activeTask === 'opening-a' ? 'opening-match' : null,
         current_theory_plan_id: draft.theory_plan_id, current_framework_id: draft.document_id,
+        knowledge_release_id: 'fixture-release', resume_path: '/research/' + activeTask + '/framework',
       })
     }
     if (path.endsWith('/research-documents')) return Response.json({ items: [{
@@ -377,7 +397,9 @@ function openRouteReadsFixture(hold: 'primary' | 'match' | 'decisions' | 'propos
       task_id: activeTask,
       sections: [...draft.sections, { ...draft.sections[0], section_id: 'core_phenomenon', key: 'core_phenomenon',
         title: '核心现象', content: '同稿的第二节' }],
-    }] })
+    }, ...(proposalCase && activeTask === 'opening-a' ? [{
+      ...document('opening-a-sibling', 'opening-a-theory'), task_id: 'opening-a',
+    }] : [])] })
     // They are optional; an ordinary rejection must not prevent the new document from opening.
     if (path.endsWith('/analysis') || path.endsWith('/research-cycle')) return Response.json({ error: { code: 'fixture_unavailable' } }, { status: 503 })
     if (path === matchPath) return Response.json({ match_run_id: 'opening-match', candidate_page: { candidates: [] } })
@@ -407,22 +429,28 @@ function openRouteReadsFixture(hold: 'primary' | 'match' | 'decisions' | 'propos
   }))
   function CurrentRoute() {
     const { task_id } = useParams()
-    const section = new URLSearchParams(useLocation().search).get('section')
-    return <ResearchDocumentWorkbench embedded workspaceMode="match" focusDocument initialDocumentId={task_id + '-draft'} initialSectionId={section} />
+    const params = new URLSearchParams(useLocation().search)
+    return <ResearchDocumentWorkbench embedded workspaceMode="match" focusDocument initialDocumentId={params.get('document') ?? task_id + '-draft'} initialSectionId={params.get('section')} />
   }
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const realPath = (task: string) => '/research/' + task + '/workspace/writing?document_id=' + task + '-draft&section_id=research_question&version=3'
   const view = render(
-    <MemoryRouter initialEntries={['/research/opening-a/match']}>
+    <MemoryRouter initialEntries={[actualWorkspace ? realPath('opening-b') : '/research/opening-a/match']}>
       <Link to="/research/opening-b/match">打开另一个项目</Link>
+      <Link to="/research/opening-a/match">打开原项目</Link>
+      <Link to="/research/opening-a/match?document=opening-a-sibling">打开原项目另一文稿</Link>
       <Link to="/research/opening-a/match?section=core_phenomenon">打开同稿的第二节</Link>
+      <Link to={realPath('opening-a')}>实际工作区甲</Link>
+      <Link to={realPath('opening-b')}>实际工作区乙</Link>
       <Routes>
+        <Route path="/research/:task_id/workspace/:tool" element={<ResearchProjectWorkspacePage userId="fixture-user" />} />
         <Route path="/research/:task_id/match" element={<CurrentRoute />} />
       </Routes>
     </MemoryRouter>,
     { wrapper: ({ children }) => <QueryClientProvider client={query}>{children}</QueryClientProvider> },
   )
   return {
-    view, pending, heldPaths, cancelled, requests, mutations,
+    view, pending, heldPaths, cancelled, requests, mutations, bProposal,
     nextReads: [...initialPaths, '/research-document-proposals'].map(path => bBase + path).sort(),
     release: async () => { await act(async () => { for (const read of pending.values()) read.finish() }) },
   }
@@ -951,4 +979,65 @@ it.each(['opening', 'history'] as const)('still expires a genuinely current sess
     expect(f.readsOf(f.heldPath)).toBe(1)
     expect(f.writes).toEqual([])
   } finally { f.stopObserving() }
+})
+
+it.each(['success', 'failure'] as const)('keeps settled proposals scoped to a project visit during navigation (%s)', async (scenario) => {
+  const f = openRouteReadsFixture('none', false, scenario)
+  const aRationale = 'opening-a 归属验收建议'
+  const bRationale = 'opening-b 归属验收建议'
+  await screen.findByText(aRationale)
+  fireEvent.click(screen.getByRole('link', { name: '打开另一个项目' }))
+  await screen.findByText('opening-b-draft 合成正文')
+  const bPath = '/api/research-tasks/opening-b/research-document-proposals'
+  await waitFor(() => expect(f.pending.has(bPath)).toBe(true))
+  const pendingView = [screen.queryAllByText(aRationale).length, screen.queryAllByText(bRationale).length]
+  await f.release()
+  if (scenario === 'success') await screen.findByText(bRationale)
+  const settled = [screen.queryAllByText(aRationale).length, screen.queryAllByText(bRationale).length]
+  expect(pendingView).toEqual([0, 0])
+  expect(settled).toEqual(scenario === 'success' ? [0, 1] : [0, 0])
+  expect(f.requests.filter(path => path === bPath)).toHaveLength(1)
+  expect(screen.getByText('opening-b-draft 合成正文')).toBeVisible()
+  expect(f.mutations).toEqual([])
+  if (scenario === 'failure') {
+    fireEvent.click(screen.getByRole('link', { name: '打开原项目' }))
+    await screen.findByText('opening-a-draft 合成正文')
+    fireEvent.click(screen.getByRole('link', { name: '打开另一个项目' }))
+    await screen.findByText(bRationale)
+    expect(screen.queryByText(aRationale)).not.toBeInTheDocument()
+    expect(f.mutations).toEqual([])
+  }
+})
+
+it('keeps task-level suggestions when changing documents inside one project', async () => {
+  const f = openRouteReadsFixture('none', false, 'success')
+  const rationale = 'opening-a 归属验收建议'
+  await screen.findByText(rationale)
+  fireEvent.click(screen.getByRole('link', { name: '打开原项目另一文稿' }))
+  await screen.findByText('opening-a-sibling 合成正文')
+  const visible = screen.queryAllByText(rationale).length
+  expect(visible).toBe(1)
+  expect(f.mutations).toEqual([])
+})
+
+it.each(['success', 'failure'] as const)('keeps prior proposals out of a warm workspace revisit (%s)', async (scenario) => {
+  const f = openRouteReadsFixture('none', false, scenario, true)
+  const aRationale = 'opening-a 归属验收建议'
+  const bRationale = 'opening-b 归属验收建议'
+  await screen.findByText(bRationale)
+  fireEvent.click(screen.getByRole('link', { name: '实际工作区甲' }))
+  await screen.findByText(aRationale)
+  f.heldPaths.add(f.bProposal)
+  fireEvent.click(screen.getByRole('link', { name: '实际工作区乙' }))
+  await screen.findByText('opening-b-draft 合成正文')
+  await waitFor(() => expect(f.pending.has(f.bProposal)).toBe(true))
+  const live = [screen.queryAllByText(aRationale).length, screen.queryAllByText(bRationale).length]
+  await f.release()
+  if (scenario === 'success') await screen.findByText(bRationale)
+  const settled = [screen.queryAllByText(aRationale).length, screen.queryAllByText(bRationale).length]
+  expect(screen.getByText('opening-b-draft 合成正文')).toBeVisible()
+  expect(f.mutations).toEqual([])
+  expect(live).toEqual([0, 0])
+  expect(settled).toEqual(scenario === 'success' ? [0, 1] : [0, 0])
+  expect(f.requests.filter(path => path === f.bProposal)).toHaveLength(2)
 })
