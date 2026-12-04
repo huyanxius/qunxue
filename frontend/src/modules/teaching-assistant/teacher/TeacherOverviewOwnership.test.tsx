@@ -1,6 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { PrivateQuerySessionContext } from '../../../query/privateQueryKey'
+import { privateQueryPrefix, PrivateQuerySessionContext } from '../../../query/privateQueryKey'
 import { addResearchLibraryMaterial, listAgentMaterials, prepareAgentMaterialContext, type ResearchMaterial } from '../../research-materials'
 import type { SharedCourse } from '../../shared-knowledge'
 import * as api from '../teachingApi'
@@ -33,17 +34,19 @@ const material = (materialId: string, filename: string): ResearchMaterial => ({
 })
 const firstMaterial = material('first', '可选讲义.txt')
 const failure = '个人材料暂时无法读取'
+let queryClient: QueryClient
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => { resolve = done })
-  return { promise, resolve }
+  let reject!: (reason: Error) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
 
 function panel(selected: SharedCourse = course, identity: typeof session | null = session) {
-  return <PrivateQuerySessionContext.Provider value={identity}>
+  return <QueryClientProvider client={queryClient}><PrivateQuerySessionContext.Provider value={identity}>
     <TeacherTeachingPanel course={selected} />
-  </PrivateQuerySessionContext.Provider>
+  </PrivateQuerySessionContext.Provider></QueryClientProvider>
 }
 function openForm() { fireEvent.click(screen.getByRole('button', { name: '新建备课' })) }
 function closeForm() { fireEvent.click(screen.getByRole('button', { name: '教学总览' })) }
@@ -52,6 +55,9 @@ function materialChoices() { return within(screen.getByRole('group', { name: '�
 function lastMaterialSignal() { return vi.mocked(listAgentMaterials).mock.lastCall?.[0] }
 
 beforeEach(() => {
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: 3, retryDelay: 0, staleTime: 30_000 } },
+  })
   vi.resetAllMocks()
   vi.mocked(api.getTeachingSettings).mockResolvedValue({ course_id: course.id, version: 2, objectives: '原课程教学目标', rubric: [] })
   vi.mocked(api.listTeachingActivities).mockResolvedValue([old])
@@ -313,4 +319,81 @@ test('a save acknowledged after the session changed does not generate or show a 
   expect(api.runTeachingActivity).not.toHaveBeenCalled()
   expect(history().queryByRole('button', { name: /保存后的访谈问题/ })).not.toBeInTheDocument()
   expect(screen.queryByRole('region', { name: '当前教学活动' })).not.toBeInTheDocument()
+})
+
+test('a terminal record refresh cancels both reads when leaving the teaching workspace', async () => {
+  const running = { ...old, state: 'running' as const }
+  const refreshedItems = deferred<api.TeachingActivity[]>()
+  const refreshedSummary = deferred<api.LearningSummary>()
+  vi.mocked(api.listTeachingActivities).mockResolvedValueOnce([running]).mockReturnValueOnce(refreshedItems.promise)
+  vi.mocked(api.getLearningSummary).mockResolvedValueOnce(summary(3)).mockReturnValueOnce(refreshedSummary.promise)
+  vi.mocked(api.getTeachingActivity).mockResolvedValueOnce(running).mockResolvedValueOnce({ ...running, state: 'ready', version: 2 })
+  vi.mocked(api.getTeachingSource).mockResolvedValue({ items: [] })
+  const top = render(panel())
+  fireEvent.click(await history().findByRole('button', { name: /已有访谈问题/ }))
+  await waitFor(() => expect(api.getLearningSummary).toHaveBeenCalledTimes(2), { timeout: 3400 })
+  const reads = [vi.mocked(api.listTeachingActivities).mock.lastCall?.[1], vi.mocked(api.getLearningSummary).mock.lastCall?.[1]]
+  expect(reads.map((signal) => signal?.aborted)).toEqual([false, false])
+  expect(api.getTeachingActivity).toHaveBeenCalledTimes(2)
+  top.unmount()
+  expect(reads.map((signal) => signal?.aborted)).toEqual([true, true])
+  await act(async () => { refreshedItems.reject(new Error('上一课堂迟到的错误')); refreshedSummary.resolve(summary(5)) })
+  expect(api.getTeachingSettings).toHaveBeenCalledTimes(1)
+  expect(api.listTeachingActivities).toHaveBeenCalledTimes(2)
+  expect(api.getLearningSummary).toHaveBeenCalledTimes(2)
+  expect(api.createTeachingActivity).not.toHaveBeenCalled()
+})
+
+test.each(['pending', 'after-list-503'] as const)('a saved draft overview cancels every unfinished read at session cache retirement (%s)', async (phase) => {
+  const refreshedItems = deferred<api.TeachingActivity[]>()
+  const refreshedSummary = deferred<api.LearningSummary>()
+  vi.mocked(api.listTeachingActivities).mockResolvedValueOnce([old]).mockReturnValueOnce(refreshedItems.promise)
+  vi.mocked(api.getLearningSummary).mockResolvedValueOnce(summary(3)).mockReturnValueOnce(refreshedSummary.promise)
+  vi.mocked(api.createTeachingActivity).mockResolvedValueOnce(saved)
+  const top = render(panel())
+  await history().findByRole('button', { name: /已有访谈问题/ })
+  openForm()
+  fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+  expect(await screen.findByRole('heading', { name: '保存后的访谈问题 · 草稿' })).toBeVisible()
+  await waitFor(() => expect(api.getLearningSummary).toHaveBeenCalledTimes(2))
+  const list = vi.mocked(api.listTeachingActivities).mock.lastCall?.[1]
+  const learning = vi.mocked(api.getLearningSummary).mock.lastCall?.[1]
+  if (phase === 'after-list-503') {
+    await act(async () => refreshedItems.reject(new Error('活动列表暂时无法读取')))
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getByRole('alert')).toHaveTextContent('活动列表暂时无法读取')
+  }
+  // Retire the private cache exactly as AccountProvider does, before the same-user DOM remounts.
+  void queryClient.cancelQueries({ queryKey: privateQueryPrefix })
+  queryClient.removeQueries({ queryKey: privateQueryPrefix })
+  expect(screen.getByRole('heading', { name: '保存后的访谈问题 · 草稿' })).toBeVisible()
+  expect(learning?.aborted).toBe(true)
+  if (phase === 'pending') {
+    expect(list?.aborted).toBe(true)
+    await act(async () => refreshedItems.reject(new Error('旧会话迟到的列表错误')))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  }
+  await act(async () => refreshedSummary.resolve(summary(99)))
+  expect(screen.queryByText(/当前样本 99 份/)).not.toBeInTheDocument()
+  expect(api.createTeachingActivity).toHaveBeenCalledTimes(1)
+  expect(api.listTeachingActivities).toHaveBeenCalledTimes(2)
+  expect(api.getLearningSummary).toHaveBeenCalledTimes(2)
+  top.rerender(panel(course, { ...session, sessionId: 'session-b' }))
+  expect(await history().findByRole('button', { name: /已有访谈问题/ })).toBeVisible()
+  expect(screen.queryByRole('heading', { name: '保存后的访谈问题 · 草稿' })).not.toBeInTheDocument()
+})
+
+test('a confirmed write does not restart overview reads after the private cache is retired', async () => {
+  const writing = deferred<api.TeachingActivity>()
+  vi.mocked(api.createTeachingActivity).mockReturnValueOnce(writing.promise)
+  render(panel())
+  await history().findByRole('button', { name: /已有访谈问题/ })
+  openForm()
+  fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+  expect(api.createTeachingActivity).toHaveBeenCalledTimes(1)
+  void queryClient.cancelQueries({ queryKey: privateQueryPrefix })
+  queryClient.removeQueries({ queryKey: privateQueryPrefix })
+  await act(async () => writing.resolve(saved))
+  expect(api.listTeachingActivities).toHaveBeenCalledTimes(1)
+  expect(api.getLearningSummary).toHaveBeenCalledTimes(1)
 })

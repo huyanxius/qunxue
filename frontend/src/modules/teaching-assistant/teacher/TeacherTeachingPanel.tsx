@@ -2,6 +2,7 @@ import { BrandLoading } from '../../../ui/BrandLoading'
 import lessonArtwork from '../../../assets/classroom/humanist-seminar.webp'
 import assignmentArtwork from '../../../assets/classroom/civic-observation.webp'
 import { ArrowUpRightIcon, BookOpenIcon, FilesIcon, SlidersHorizontalIcon, ClipboardTextIcon, ChartBarIcon, ClockIcon, CheckCircleIcon } from '@phosphor-icons/react'
+import { isCancelledError, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useAppLocale } from '../../../i18n/appLocale'
 import { usePrivateQueryKey } from '../../../query/privateQueryKey'
@@ -41,6 +42,7 @@ type OverviewRead<T> =
   | { state: 'loading'; data?: T }
   | { state: 'ready'; data: T }
   | { state: 'error'; overviewMessage?: string }
+const overviewQueryOptions = { retry: false, networkMode: 'always', staleTime: 0, gcTime: 0 } as const
 type PollLease = { id: string; signal: AbortSignal; cancel: () => void }
 type MaterialRead = { state: 'idle' | 'loading' | 'ready' } | { state: 'error'; message: string }
 
@@ -48,10 +50,10 @@ export function TeacherTeachingPanel(props: PanelProps) {
   const scope = usePrivateQueryKey('teaching', 'teacher', props.course.id, 'workspace')
   const [, userId, sessionId] = scope
   if (props.course.access !== 'owner') return null
-  return <TeacherWorkspace key={JSON.stringify(scope)} {...props} canPoll={Boolean(userId && sessionId)} />
+  return <TeacherWorkspace key={JSON.stringify(scope)} {...props} canPoll={Boolean(userId && sessionId)} scope={scope} />
 }
 
-function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { canPoll: boolean }) {
+function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps & { canPoll: boolean; scope: QueryKey }) {
   const { locale } = useAppLocale()
   const assignment = teacherAssignmentCopy[locale]
   const [settings, setSettings] = useState<TeachingSettings | null>(null)
@@ -90,6 +92,16 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
   const [recordQuery, setRecordQuery] = useState('')
   const requestKey = useRef(crypto.randomUUID())
   const generation = useRef(0)
+  const queryClient = useQueryClient()
+  const [overviewKey] = useState(() => [...scope, 'overview', crypto.randomUUID()])
+  const [overviewEntryKey] = useState(() => [...overviewKey, 'entry'])
+  // AccountProvider removes the entry before React commits a new session.
+  const ownsOverview = useCallback(() => queryClient.getQueryState(overviewEntryKey) !== undefined, [queryClient, overviewEntryKey])
+  useLayoutEffect(() => () => {
+    const filters = { queryKey: overviewKey }
+    void queryClient.cancelQueries(filters)
+    queryClient.removeQueries(filters)
+  }, [queryClient, overviewKey])
   const overviewReadVersion = useRef(0)
   const invalidateOverviewRead = useCallback(() => { ++overviewReadVersion.current }, [])
   // Request ownership here is synchronous: React may batch a new selection and an old poll result.
@@ -130,48 +142,64 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
     showActive(next)
   }, [cancelSourceRead])
   const canManage = course.access === 'owner'
-  const reload = useCallback(async (showAsOverviewError = false, signal?: AbortSignal) => {
+  const reload = useCallback(async (showAsOverviewError = false, entrySignal?: AbortSignal) => {
+    if (!ownsOverview()) return
     const version = ++overviewReadVersion.current
-    const isCurrent = () => !signal?.aborted && overviewReadVersion.current === version
+    const isCurrent = () => ownsOverview() && !entrySignal?.aborted && overviewReadVersion.current === version
     // Each section owns its result, while the same scope/version fences a superseded refresh.
     setActivitiesRead((read) => ({ state: 'loading', data: read.state === 'error' ? undefined : read.data }))
     setSummaryRead((read) => ({ state: 'loading', data: read.state === 'error' ? undefined : read.data }))
-    function read<T>(request: Promise<T>, update: (next: OverviewRead<T>) => void) {
-      return request.then((data) => {
-        if (isCurrent()) update({ state: 'ready', data })
-      }, (reason: unknown) => {
-        if (!isCurrent()) return
+    function read<T>(slot: 'activities' | 'summary', request: (signal: AbortSignal) => Promise<T>, update: (next: OverviewRead<T>) => void) {
+      const consume = async (signal: AbortSignal) => {
+        const data = await request(signal)
+        if (!signal.aborted && isCurrent()) update({ state: 'ready', data })
+        return null // Keep the overview response in the workspace, not in the query cache.
+      }
+      // A refresh failure must not release ownership of its still-pending sibling.
+      const read = entrySignal ? consume(entrySignal) : queryClient.fetchQuery({
+        ...overviewQueryOptions, queryKey: [...overviewKey, version, slot], queryFn: ({ signal }) => consume(signal),
+      })
+      return read.catch((reason: unknown) => {
+        if (!isCurrent() || isCancelledError(reason)) return
         // A write or poll still owns its original detailed alert. This zone only marks the failed read.
         update({ state: 'error', overviewMessage: showAsOverviewError ? message(reason) : undefined })
         if (!showAsOverviewError) throw reason
       })
     }
     await Promise.all([
-      read(listTeachingActivities(course.id, signal), setActivitiesRead),
-      read(getLearningSummary(course.id, signal), setSummaryRead),
+      read('activities', (signal) => listTeachingActivities(course.id, signal), setActivitiesRead),
+      read('summary', (signal) => getLearningSummary(course.id, signal), setSummaryRead),
     ])
-  }, [course.id])
+  }, [course.id, overviewKey, ownsOverview, queryClient])
   useEffect(() => {
     if (!canManage) return
     const work = record.current
     const current = ++generation.current
     setLoading(true); setError(''); setActive(null); setForm(false); setDirty(false)
-    const overview = new AbortController()
-    const { signal } = overview
-    const isCurrent = () => generation.current === current && !signal.aborted
-    const readSettings = getTeachingSettings(course.id, signal)
-      .then((nextSettings) => { if (isCurrent()) setSettings(nextSettings) })
-      .catch((reason) => { if (isCurrent()) setSettingsError(message(reason)) })
-    void Promise.all([readSettings, reload(true, signal)])
+    const isCurrent = () => generation.current === current && ownsOverview()
+    void queryClient.fetchQuery({
+      ...overviewQueryOptions,
+      queryKey: overviewEntryKey,
+      // Keep the entry as the scope's liveness check until cleanup, without caching any course data.
+      gcTime: Infinity,
+      queryFn: async ({ signal }) => {
+        const readSettings = getTeachingSettings(course.id, signal)
+          .then((nextSettings) => { if (!signal.aborted && isCurrent()) setSettings(nextSettings) })
+          .catch((reason) => { if (!signal.aborted && isCurrent()) setSettingsError(message(reason)) })
+        await Promise.allSettled([readSettings, reload(true, signal)])
+        return null
+      },
+    }).catch((reason: unknown) => {
+      if (isCurrent() && !isCancelledError(reason)) setError(message(reason))
+    })
       .finally(() => { if (isCurrent()) setLoading(false) })
     return () => {
       generation.current = current + 1
       invalidateOverviewRead()
-      overview.abort()
       work.opening?.controller.abort()
       work.opening = null
     }
-  }, [course.id, canManage, invalidateOverviewRead, reload, setActive])
+  }, [course.id, canManage, invalidateOverviewRead, overviewEntryKey, ownsOverview, queryClient, reload, setActive])
   useEffect(() => {
     if (!form || !canPoll || materialsLoaded.current) return
     const controller = new AbortController()
