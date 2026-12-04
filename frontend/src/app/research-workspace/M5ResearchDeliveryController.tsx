@@ -12,9 +12,11 @@ import {
   type M5ResearchDocument,
 } from '../../api/m5ResearchDelivery'
 import { streamAgentTurn, type AgentEvent } from '../../modules/research-agent'
+import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { BrandLoading } from '../../ui/BrandLoading'
 import type { M5GenerationAttempt } from './M5GenerationState'
 import { M5ResearchDeliveryPanel } from './M5ResearchDeliveryPanel'
+import { useResearchDocumentReadOwner } from './researchDocumentReadOwner'
 import { useM5DeliveryReads, type M5DeliveryScope, type M5KnownHistory, type M5RevisionReceipt } from './useM5DeliveryReads'
 
 type Props = {
@@ -30,6 +32,10 @@ type Props = {
 
 function requestKey() {
   return globalThis.crypto?.randomUUID?.() ?? `m5-${Date.now()}`
+}
+
+function exportSelectionChanged() {
+  return new DOMException('Export selection changed', 'AbortError')
 }
 
 function download(filename: string, mediaType: string, content: string) {
@@ -62,13 +68,15 @@ export function M5ResearchDeliveryController({
   const exportTarget = useMemo(() => exportable && documentId && revisionId && version !== undefined
     ? { scope, documentId, revisionId, version } : null, [scope, exportable, documentId, revisionId, version])
   const activeExport = useRef<typeof exportTarget>(null)
-  const exporting = useRef<AbortController | null>(null)
+  const [, userId, sessionId] = usePrivateQueryKey()
+  const ownRead = useResearchDocumentReadOwner(userId, sessionId)
+  const exporting = useRef<{ cancel(): void } | null>(null)
 
   useLayoutEffect(() => {
     activeExport.current = exportTarget
     return () => {
       activeExport.current = null
-      exporting.current?.abort()
+      exporting.current?.cancel()
       exporting.current = null
     }
   }, [exportTarget])
@@ -144,24 +152,31 @@ export function M5ResearchDeliveryController({
   }
 
   async function exportPackage(format: M5ExportFormat) {
-    if (!exportTarget || activeExport.current !== exportTarget) throw new DOMException('Export selection changed', 'AbortError')
-    const controller = new AbortController()
-    exporting.current = controller
-    try {
+    if (!exportTarget || activeExport.current !== exportTarget) throw exportSelectionChanged()
+    // The view still owns the selected revision. The session lease also retires
+    // this read before AccountProvider publishes a replacement session.
+    const read = ownRead('export', async ({ signal, isRetired }) => {
       const result = await exportM5ResearchDocument({
         documentId: exportTarget.documentId,
         version: exportTarget.version,
-        signal: controller.signal,
+        signal,
       })
-      if (activeExport.current !== exportTarget || controller.signal.aborted) throw new DOMException('Export selection changed', 'AbortError')
+      if (isRetired() || activeExport.current !== exportTarget) throw exportSelectionChanged()
       if (result.documentId !== exportTarget.documentId || result.version !== exportTarget.version
         || result.taskId !== taskId || result.theoryPlanId !== theoryPlanId) {
         throw new Error('成果包与已核对的文稿版本不一致。')
       }
       const serialized = serializeM5ResearchExport(result, format)
       download(serialized.filename, serialized.mediaType, serialized.content)
+    })
+    exporting.current = read
+    try {
+      await read.result
+    } catch (reason) {
+      if (read.isRetired()) throw exportSelectionChanged()
+      throw reason
     } finally {
-      if (exporting.current === controller) exporting.current = null
+      if (exporting.current === read) exporting.current = null
     }
   }
 
