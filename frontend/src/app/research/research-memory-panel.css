@@ -49,9 +49,9 @@
 .research-memory__history { display: grid; gap: 18px; margin-top: 16px; color: var(--app-muted); }
 .research-memory__history small { font-size: 10px; }
 .research-memory__history p { margin: 6px 0; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; white-space: pre-wrap; }
-.research-memory__delete { margin-top: 18px; text-align: right; }
-.research-memory__delete p { text-align: left; line-height: 1.7; font-size: 12px; }
-.research-memory button.research-memory__danger { color: var(--app-danger); }
+.research-memory__delete-dialog { color: var(--qx-color-ink); font-family: var(--qx-font-ui); }
+.research-memory__delete-dialog :is(h2, p) { margin: 0; overflow-wrap: anywhere; }
+.research-memory__delete-dialog button[aria-disabled='true'] { opacity: .5; cursor: wait; }
 .research-memory__editor { display: grid; gap: 16px; }
 .research-memory__editor header { display: flex; align-items: center; justify-content: space-between; }
 .research-memory__editor header strong { font-size: 13px; font-weight: 550; }
