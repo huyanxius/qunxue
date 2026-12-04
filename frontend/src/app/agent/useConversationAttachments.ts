@@ -23,6 +23,12 @@ type MaterialLists = {
   attached: ResearchMaterial[]
 }
 
+type AttachmentStatusRead = {
+  key: string
+  generation: number
+  controller: AbortController
+}
+
 function materialKey({ taskId, materialId }: ResearchMaterial) {
   return taskId + '/' + materialId
 }
@@ -70,6 +76,7 @@ export function useConversationAttachments({
   const pickerRequest = useRef<{ controller: AbortController; generation: number } | null>(null)
   const [materials, setMaterials] = useState<MaterialLists>({ available: [], attached: [] })
   const { available: availableMaterials, attached: attachedMaterials } = materials
+  const attachmentStatusReads = useRef(new Set<AttachmentStatusRead>())
   const materialContextKey = useRef<string | null>(null)
   const uploadTaskId = useRef<string | null>(null)
   const [materialUploading, setMaterialUploading] = useState(false)
@@ -215,7 +222,28 @@ export function useConversationAttachments({
       if (uploadRequest.current === request) releaseMaterialUpload()
     }
   }
+  const attachedMaterialKeys = attachedMaterials.map(materialKey).join(',')
   const pendingAttachedMaterials = attachedMaterials.filter(isAwaitingParse).map(materialKey).join(',')
+
+  useEffect(() => {
+    const reads = attachmentStatusReads.current
+    return () => {
+      for (const read of reads) read.controller.abort()
+      reads.clear()
+    }
+  }, [])
+
+  useEffect(() => {
+    const attachedKeys = new Set(attachedMaterialKeys.split(','))
+    const generation = conversationLoadGeneration.current
+    // Regrouping the polling batch must not abort requests for materials that
+    // remain attached to this visit. Only release reads without that owner.
+    for (const read of attachmentStatusReads.current) {
+      if (read.generation === generation && attachedKeys.has(read.key)) continue
+      attachmentStatusReads.current.delete(read)
+      read.controller.abort()
+    }
+  }, [attachedMaterialKeys, conversationLoadGeneration])
 
   useEffect(() => {
     if (!pendingAttachedMaterials) return undefined
@@ -225,10 +253,18 @@ export function useConversationAttachments({
       if (running) return
       running = true
       const generation = conversationLoadGeneration.current
+      const reads = attachmentStatusReads.current
       const results = await Promise.allSettled(pendingAttachedMaterials.split(',').map(async (key) => {
         const [sourceTaskId, materialId] = key.split('/')
-        const observed = await getAgentAttachmentMaterial(sourceTaskId, materialId)
-        return materialKey(observed) === key ? observed : null
+        const controller = new AbortController()
+        const read = { key, generation, controller }
+        reads.add(read)
+        try {
+          const observed = await getAgentAttachmentMaterial(sourceTaskId, materialId, controller.signal)
+          return !controller.signal.aborted && materialKey(observed) === key ? observed : null
+        } finally {
+          reads.delete(read)
+        }
       }))
       running = false
       if (!active || generation !== conversationLoadGeneration.current) return
