@@ -80,6 +80,13 @@ export type AgentTheoryPlanPresentation = {
   knowledge_release_id: string
 }
 
+export type PresentedTheoryConfirmation = {
+  conversationId: string
+  taskId: string
+  shown: Readonly<AgentTheoryPlanPresentation>
+  idempotencyKey: string
+}
+
 export type AgentTurn = {
   turn_id: string
   user: AgentMessage

@@ -6,9 +6,14 @@ from uuid import UUID
 
 from qunxue_api.modules.agent_conversation.domain import (
     AgentRun,
+    AgentTheoryPlanPresentation,
     AgentTurn,
     Conversation,
     IdempotentTurn,
+    TheoryPlanConfirmationScope,
+    TheoryPlanPresentationEvidence,
+    TheoryPlanReceipt,
+    TheoryPlanReceiptRecord,
 )
 
 
@@ -225,3 +230,32 @@ class ConversationRepository(Protocol):
     def recover_expired_runs(
         self, *, user_id: UUID, conversation_id: UUID
     ) -> tuple[AgentRun, ...]: ...
+
+
+class TheoryPlanConfirmationStore(Protocol):
+    """All operations use the transaction held by the confirmation application."""
+
+    def session_is_active(self, user_id: UUID, session_id: UUID, *, now: datetime) -> bool: ...
+
+    def owns_scope(self, scope: TheoryPlanConfirmationScope) -> bool: ...
+
+    def current_presentation(
+        self, scope: TheoryPlanConfirmationScope, *, now: datetime
+    ) -> TheoryPlanPresentationEvidence | None: ...
+
+    def find_by_key(
+        self, scope: TheoryPlanConfirmationScope, idempotency_key: str
+    ) -> TheoryPlanReceiptRecord | None: ...
+
+    def has_receipt_for_version(
+        self, scope: TheoryPlanConfirmationScope, shown: AgentTheoryPlanPresentation
+    ) -> bool: ...
+
+    def insert(
+        self, scope: TheoryPlanConfirmationScope, idempotency_key: str,
+        record: TheoryPlanReceiptRecord,
+    ) -> None: ...
+
+    def revoke(
+        self, scope: TheoryPlanConfirmationScope, receipt_id: UUID, *, now: datetime
+    ) -> TheoryPlanReceipt | None: ...

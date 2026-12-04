@@ -17,7 +17,10 @@ from qunxue_api.adapters.sqlite.agent_conversation_model import (
     AgentMessageRow,
     AgentRunRow,
 )
-from qunxue_api.modules.agent_conversation import AgentTheoryPlanPresentation
+from qunxue_api.modules.agent_conversation import (
+    AgentTheoryPlanPresentation,
+    TheoryPlanPresentationEvidence,
+)
 from qunxue_api.modules.research_intake import ResearchTaskRepository
 from qunxue_api.modules.theory_matching import MatchRunSnapshot
 
@@ -81,6 +84,16 @@ def project_theory_plan_presentation(
     run: AgentRunRow | None, *, owner: str, task_id: str | None, assistant_answer: str
 ) -> AgentTheoryPlanPresentation | None:
     """Read from an already owner-scoped, completed run, never from a tool trace."""
+    evidence = recorded_theory_plan_presentation(
+        run, owner=owner, task_id=task_id, assistant_answer=assistant_answer
+    )
+    return evidence.presentation if evidence is not None else None
+
+
+def recorded_theory_plan_presentation(
+    run: AgentRunRow | None, *, owner: str, task_id: str | None, assistant_answer: str
+) -> TheoryPlanPresentationEvidence | None:
+    """Verify the same completed render and preserve the private bound release digest."""
     if (
         run is None
         or run.user_id != owner
@@ -106,14 +119,17 @@ def project_theory_plan_presentation(
         or not _matches_answer(value, assistant_answer)
     ):
         return None
-    return AgentTheoryPlanPresentation(
-        proposal_id=value.proposal_id,
-        proposal_hash=value.proposal_hash,
-        source_run_id=value.source_run_id,
-        source_turn_id=value.source_turn_id,
-        match_run_id=value.match_run_id,
-        match_snapshot_version=value.match_snapshot_version,
-        knowledge_release_id=value.knowledge_release_id,
+    return TheoryPlanPresentationEvidence(
+        presentation=AgentTheoryPlanPresentation(
+            proposal_id=value.proposal_id,
+            proposal_hash=value.proposal_hash,
+            source_run_id=value.source_run_id,
+            source_turn_id=value.source_turn_id,
+            match_run_id=value.match_run_id,
+            match_snapshot_version=value.match_snapshot_version,
+            knowledge_release_id=value.knowledge_release_id,
+        ),
+        release_hash=value.release_hash,
     )
 
 

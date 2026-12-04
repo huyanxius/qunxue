@@ -148,30 +148,10 @@ class SqliteConversationRepository:
             if user_row.role != "user" or assistant_row.role != "assistant":
                 continue
             selected = run_attachments.get(str(user_row.turn_id), {})
-            citations = tuple(
-                _restore_citation(
-                    item,
-                    session=self._session,
-                    attachments=selected,
-                    user_id=UUID(row.user_id),
-                    task_id=(
-                        UUID(row.current_research_task_id) if row.current_research_task_id else None
-                    ),
-                )
-                for item in assistant_row.citations
-            )
             raw_tool_summary = run_summaries.get(str(user_row.turn_id), ())
-            unavailable_trace_material_ids = _unavailable_trace_material_ids(
-                raw_tool_summary,
-                attachments=selected,
-                session=self._session,
-                user_id=UUID(row.user_id),
-                task_id=(
-                    UUID(row.current_research_task_id) if row.current_research_task_id else None
-                ),
-            )
-            deleted_citation = any(
-                citation.deleted and citation.material_id is not None for citation in citations
+            citations, unavailable_trace_material_ids, deleted_citation = _turn_material_visibility(
+                assistant_row, raw_tool_summary,
+                attachments=selected, session=self._session, owner=row,
             )
             tool_summary = _redact_deleted_material_traces(
                 raw_tool_summary,
@@ -884,6 +864,29 @@ def _redact_deleted_material_citation(citation: AgentCitation) -> AgentCitation:
     """Keep a deleted source's identity/locator while removing its excerpt."""
 
     return replace(citation, excerpt=None, deleted=True)
+
+
+def _turn_material_visibility(
+    assistant: AgentMessageRow,
+    tool_summary: tuple[dict[str, object], ...],
+    *,
+    attachments: dict[str, str],
+    session: Session,
+    owner: AgentConversationRow,
+) -> tuple[tuple[AgentCitation, ...], set[str], bool]:
+    actor = UUID(owner.user_id)
+    task_id = UUID(owner.current_research_task_id) if owner.current_research_task_id else None
+    citations = tuple(
+        _restore_citation(
+            item, session=session, attachments=attachments, user_id=actor, task_id=task_id,
+        )
+        for item in assistant.citations
+    )
+    unavailable = _unavailable_trace_material_ids(
+        tool_summary, session=session, user_id=actor, task_id=task_id, attachments=attachments,
+    )
+    deleted = any(citation.deleted and citation.material_id is not None for citation in citations)
+    return citations, unavailable, deleted
 
 
 def _restore_citation(

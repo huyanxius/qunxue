@@ -120,6 +120,8 @@ class Settings(BaseSettings):
     runtime_mode: Literal["mock", "base", "sft"] = "mock"
     database_url: str = DEFAULT_DATABASE_URL
     memory_learning_enabled: bool = True
+    # Offline B-only canary: even when true, only mock + loopback may use the new ingress.
+    agent_theory_plan_confirmation_receipts_enabled: bool = False
     memory_learning_idle_seconds: int = Field(default=600, ge=60)
     memory_learning_daily_calls: int = Field(default=8, ge=0, le=32)
     memory_learning_daily_tokens: int = Field(default=64000, ge=0, le=256000)

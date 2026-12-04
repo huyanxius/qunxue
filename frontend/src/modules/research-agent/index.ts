@@ -1,11 +1,13 @@
 import { researchReportFilename, type ResearchReport } from './researchReportContent'
 
 export {
+  confirmPresentedTheoryPlan,
   confirmResearchStartProposal,
   deleteAgentConversation,
   getAgentConversation,
   getResearchStartJourney,
   listAgentConversations,
+  readTheoryConfirmationCapability,
   renameAgentConversation,
   stopAgentRun,
   streamAgentTurn,
@@ -30,6 +32,7 @@ export type {
   AgentToolStep,
   AgentToolTrace,
   AgentTurn,
+  PresentedTheoryConfirmation,
 } from './model'
 export type {
   ResearchStartJourney,

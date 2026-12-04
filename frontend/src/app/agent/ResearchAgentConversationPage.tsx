@@ -118,6 +118,7 @@ import deepResearchGuidance from '../../assets/agent/new-research-guidance.webp'
 import { useAppLocale } from '../../i18n/appLocale'
 import type { AppLocale } from '../i18n/AppLocaleProvider'
 import { AssistantTurn } from './ConversationTurn'
+import { useTheoryPlanConfirmation } from './useTheoryPlanConfirmation'
 import {
   citationDimension,
   citationKindLabel,
@@ -1319,6 +1320,14 @@ export function ResearchAgentConversationPage({
     && !materialUploading
     && attachedMaterials.every((material) => material.status === 'ready')
   const isEmpty = !turns.length && !streamingTurn && !hasDeepResearchMockConversation
+  const theoryConfirmation = useTheoryPlanConfirmation({
+    conversation: activeConversation, requestedConversationId, taskId, userId,
+    researchStandardUnfocused: embedded && workspace === 'research' && composerMode === 'standard'
+      && !boundReferenceKnowledgeBaseId && !discussion,
+    localTurnPresent: Boolean(streamingTurn),
+    localProposalTrace: Boolean(streamingTurn?.toolSteps.some(step => step.tool === 'propose_theory_plan')),
+    locale,
+  })
 
   useEffect(() => {
     if (embedded || !isEmpty || composerMode !== 'standard' || deepResearchIntroShown.current) return undefined
@@ -2084,10 +2093,15 @@ export function ResearchAgentConversationPage({
     return () => window.clearInterval(timer)
   }, [deepResearchMockStage])
 
-  function submitDraft() {
+  function submitDraft(trustedHumanActivation: boolean) {
     // Enter and the form submit through the same readiness check as the button.
     if (!canSubmit) return
     const normalized = draft.trim()
+    if (theoryConfirmation.intercept(normalized, trustedHumanActivation && !stream.connected
+      && !researchEntryAbortController.current && !streamingTurnRef.current, {
+      blocked: setError,
+      accepted: () => { setError(null); updateDraft('') },
+    })) return
     const attempt = failedTurnAttempt.current
     void submitQuestion(normalized, attempt?.question === normalized ? attempt.idempotencyKey : undefined)
   }
@@ -2207,13 +2221,13 @@ export function ResearchAgentConversationPage({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    submitDraft()
+    submitDraft(theoryConfirmation.consumeForm(event.nativeEvent as SubmitEvent))
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
-      submitDraft()
+      submitDraft(event.nativeEvent.isTrusted)
     }
   }
 
@@ -2514,6 +2528,7 @@ export function ResearchAgentConversationPage({
                 {turns.map((turn) => (
                   <AssistantTurn
                     key={turn.turn_id}
+                    answerMarkdownRef={turn === theoryConfirmation.latest ? theoryConfirmation.markdownRef : undefined}
                     question={turn.user.content}
                     answer={turn.assistant.content}
                     citations={turn.assistant.citations}
@@ -2627,6 +2642,7 @@ export function ResearchAgentConversationPage({
                 <button type="button" aria-label={shellCopy.closeError} onClick={() => setError(null)}><XIcon size={14} /></button>
               </div>
             ) : null}
+            {theoryConfirmation.notice && !error ? <p role="status">{theoryConfirmation.notice}</p> : null}
             {enableResearchGuidance && composerMode === 'standard' && currentResearchAsk && !isBusy && !guidanceDismissed && (researchAsk || !discussion) ? (
               <DeepResearchMockFlow
                 key={`${turns.at(-1)?.turn_id ?? 'entry'}:${currentResearchAsk.question}:${error ?? ''}`}
@@ -2698,7 +2714,10 @@ export function ResearchAgentConversationPage({
                   disabled={isBusy}
                   maxLength={MAX_AGENT_MESSAGE_LENGTH}
                   value={draft}
-                  onChange={(event) => updateDraft(event.target.value)}
+                  onChange={(event) => {
+                    theoryConfirmation.trackEdit(event.target.value, event.nativeEvent.isTrusted)
+                    updateDraft(event.target.value)
+                  }}
                   onKeyDown={handleKeyDown}
                   placeholder={composerCopy.input.placeholder}
                   rows={1}
@@ -2857,7 +2876,7 @@ export function ResearchAgentConversationPage({
                   aria-label={canStopGeneration ? composerCopy.send.stop : isBusy ? composerCopy.send.loading : composerCopy.send.submit}
                   className={`research-agent-composer__send${canStopGeneration ? ' is-stop' : ''}`}
                   disabled={isBusy ? !canStopGeneration : !canSubmit}
-                  onClick={canStopGeneration ? stopGeneration : undefined}
+                  onClick={canStopGeneration ? stopGeneration : theoryConfirmation.armForm}
                 >
                   {canStopGeneration ? <StopIcon size={15} weight="fill" /> : <ArrowUpIcon size={18} />}
                 </button>
