@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { listResearchDocumentVersions } from '../../api/researchWorkspace'
 import { mapM5ResearchDocument, type M5InitialHistoryReader } from '../../api/m5ResearchDelivery'
+import type { ResearchDocumentReadOwner } from './researchDocumentReadOwner'
 import type { M5DeliveryScope, M5HistoryRevision, M5KnownHistory } from './useM5DeliveryReads'
 
 type Version = NonNullable<Awaited<ReturnType<typeof listResearchDocumentVersions>>['data']>['items'][number]
@@ -41,6 +42,7 @@ export function useResearchDocumentVersionHistory(
   selectedDocument: Version | null,
   refreshGeneration: number,
   deliveryScope: M5DeliveryScope | null,
+  readOwner: ResearchDocumentReadOwner,
 ) {
   const document = selectedDocument?.task_id === taskId ? selectedDocument : null
   const documentId = document?.document_id
@@ -67,12 +69,12 @@ export function useResearchDocumentVersionHistory(
 
   useLayoutEffect(() => {
     if (!scope) return
-    const controller = new AbortController()
-    const request = listResearchDocumentVersions({ path: { document_id: scope.documentId }, signal: controller.signal })
+    const read = readOwner('history', ({ signal }) =>
+      listResearchDocumentVersions({ path: { document_id: scope.documentId }, signal }))
     const opened = activeVisit.current
-    initial.current = { scope, visit: opened, request: opened ? request : null }
+    initial.current = { scope, visit: opened, request: opened ? read.result : null }
     const complete = (rows: readonly Version[] | null) => {
-      if (controller.signal.aborted) return
+      if (read.isRetired()) return
       const fetched = rows?.filter(item => item.document_id === scope.documentId && item.task_id === scope.taskId) ?? empty
       setHistory(current => ({
         scope,
@@ -81,13 +83,13 @@ export function useResearchDocumentVersionHistory(
         known: current?.scope === scope ? current.known : empty,
       }))
     }
-    void request.then(({ data }) => complete(data?.items ?? null))
+    void read.result.then(({ data }) => complete(data?.items ?? null))
       .catch(() => complete(null))
     return () => {
       initial.current = null
-      controller.abort()
+      read.cancel()
     }
-  }, [scope])
+  }, [readOwner, scope])
 
   // An initial M5 read can borrow only the same committed, authenticated visit
   // and exact displayed revision. Never share across reopens or explicit loads.
