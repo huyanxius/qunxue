@@ -1,0 +1,5 @@
+/* Brand text roles shared by the public product pages and site navigation. */
+:where(.site-header), :where(.product-site) {
+  --qx-public-site-ink: light-dark(#25343e, #e2e5e7);
+  --qx-public-site-muted: light-dark(#60717c, #a8b2b9);
+}
