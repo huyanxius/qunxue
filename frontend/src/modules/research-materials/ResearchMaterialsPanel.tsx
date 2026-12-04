@@ -51,6 +51,17 @@ import './research-materials.css'
 
 const READER_PAGE_SIZE = 24
 
+type LibrarySearchRequest = { readonly taskId: string; readonly query: string }
+type LibrarySearchOutcome =
+  | { readonly phase: 'ready'; readonly hits: ResearchMaterialSearchHit[] }
+  | { readonly phase: 'failed'; readonly error: string }
+type LibrarySearchState = { readonly input: string } & (
+  | { readonly phase: 'idle' }
+  | ({ readonly request: LibrarySearchRequest } & ({ readonly phase: 'pending' } | LibrarySearchOutcome))
+)
+
+const EMPTY_LIBRARY_SEARCH: LibrarySearchState = { input: '', phase: 'idle' }
+
 type ResearchMaterialsPanelProps = {
   readonly agentPanel?: ReactNode
   readonly analysisPanel?: ReactNode
@@ -121,10 +132,8 @@ function ScopedResearchMaterialsPanel({
   const [kind, setKind] = useState<ResearchMaterialKind>('paper')
   const [error, setError] = useState<string | null>(null)
   const [uploadNotice, setUploadNotice] = useState<string | null>(null)
-  const [librarySearchQuery, setLibrarySearchQuery] = useState('')
-  const [librarySearchResults, setLibrarySearchResults] = useState<ResearchMaterialSearchHit[]>([])
-  const [librarySearchLoading, setLibrarySearchLoading] = useState(false)
-  const [librarySearchError, setLibrarySearchError] = useState<string | null>(null)
+  const [librarySearch, setLibrarySearch] = useState<LibrarySearchState>(EMPTY_LIBRARY_SEARCH)
+  const librarySearchRequest = librarySearch.phase === 'idle' ? null : librarySearch.request
   const [selectionDraft, setSelectionDraft] = useState<ResearchMaterialSelectionDraft | null>(null)
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null)
   const [annotationKind, setAnnotationKind] = useState<AnnotationKind>('descriptive')
@@ -154,36 +163,45 @@ function ScopedResearchMaterialsPanel({
   const segmentRefs = useRef(new Map<string, HTMLElement>())
   const scrolledCitationTarget = useRef<string | null>(null)
   const analysisLoadGeneration = useRef(0)
+  function changeLibrarySearch(input: string) {
+    const query = input.trim()
+    const request = { taskId, query }
+    setLibrarySearch((current) => {
+      if (input === current.input) return current
+      if (!query) return { input, phase: 'idle' }
+      // Whitespace edits keep the active result; a different term starts a new visit immediately.
+      if (current.phase !== 'idle' && current.request.taskId === taskId && current.request.query === query) {
+        return { ...current, input }
+      }
+      return { input, phase: 'pending', request }
+    })
+  }
+
   useEffect(() => {
-    const query = librarySearchQuery.trim()
-    if (!query) {
-      setLibrarySearchResults([])
-      setLibrarySearchLoading(false)
-      setLibrarySearchError(null)
-      return undefined
-    }
+    const request = librarySearchRequest
+    if (!request) return undefined
+
     const controller = new AbortController()
+    function settle(outcome: LibrarySearchOutcome) {
+      if (controller.signal.aborted) return
+      setLibrarySearch((current) => current.phase === 'pending' && current.request === request
+        ? { ...current, ...outcome }
+        : current)
+    }
+
     const timer = window.setTimeout(() => {
-      setLibrarySearchLoading(true)
-      setLibrarySearchError(null)
-      void searchResearchMaterials(taskId, query, controller.signal)
-        .then((result) => {
-          if (!controller.signal.aborted) setLibrarySearchResults(result.items)
-        })
-        .catch((cause: unknown) => {
-          if ((cause as { name?: string } | null)?.name !== 'AbortError' && !controller.signal.aborted) {
-            setLibrarySearchError(cause instanceof Error ? cause.message : '研究材料检索暂时不可用。')
-          }
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setLibrarySearchLoading(false)
-        })
+      void searchResearchMaterials(request.taskId, request.query, controller.signal)
+        .then((result) => settle({ phase: 'ready', hits: result.items }))
+        .catch((cause: unknown) => settle({
+          phase: 'failed',
+          error: cause instanceof Error ? cause.message : '研究材料检索暂时不可用。',
+        }))
     }, 200)
     return () => {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [librarySearchQuery, taskId])
+  }, [librarySearchRequest])
 
   const refreshAnalysis = useCallback(async (signal?: AbortSignal) => {
     const generation = ++analysisLoadGeneration.current
@@ -231,9 +249,7 @@ function ScopedResearchMaterialsPanel({
     setSelectedSegmentId(null)
     setReaderPage(0)
     setReaderQuery('')
-    setLibrarySearchQuery('')
-    setLibrarySearchResults([])
-    setLibrarySearchError(null)
+    setLibrarySearch(EMPTY_LIBRARY_SEARCH)
     setSearchOpen(false)
     setArchiveOpen(false)
     setMediaLocation(null)
@@ -771,11 +787,11 @@ function ScopedResearchMaterialsPanel({
       onOpenArchive={(material) => { void selectMaterial(material).then(() => setArchiveOpen(true)) }}
       onRetry={(material) => { void retry(material) }}
       onDelete={(material) => { void remove(material) }}
-      searchQuery={librarySearchQuery}
-      searchResults={librarySearchResults}
-      searchLoading={librarySearchLoading}
-      searchError={librarySearchError}
-      onSearchQueryChange={setLibrarySearchQuery}
+      searchQuery={librarySearch.input}
+      searchResults={librarySearch.phase === 'ready' ? librarySearch.hits : []}
+      searchLoading={librarySearch.phase === 'pending'}
+      searchError={librarySearch.phase === 'failed' ? librarySearch.error : null}
+      onSearchQueryChange={changeLibrarySearch}
       browseStatus={cursor.kind === 'unsupported' ? undefined : cursor.kind}
       loadingMore={loadingMore}
       pageError={pageError}
