@@ -63,9 +63,9 @@
   --text-eyebrow: 0.6875rem;
   --text-eyebrow--line-height: 1.45;
 
-  --radius-compact: 8px;
-  --radius-field: 12px;
-  --radius-surface: 16px;
+  --radius-compact: var(--qx-radius-compact);
+  --radius-field: var(--qx-radius-control);
+  --radius-surface: var(--qx-radius-surface);
   --radius-feature: var(--qx-radius-feature);
   --radius-pill: 999px;
 
