@@ -8,8 +8,10 @@ import {
   prepareBibliography,
   type RenderDocumentBibliography,
 } from '../../modules/research-document'
+import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { openPrintPreview } from '../../ui/printDocument'
 import { idleDocumentExport, ResearchDocumentExportContext } from './researchDocumentExportRuntime'
+import { useResearchDocumentReadOwner } from './researchDocumentReadOwner'
 
 type ExportedDocument = NonNullable<Awaited<ReturnType<typeof exportResearchDocument>>['data']>
 type ExportSnapshot = Pick<ExportedDocument, 'document_id' | 'task_id' | 'version'> & { title: string }
@@ -39,6 +41,8 @@ export function useResearchDocumentExport({
   principal, document, readSavedSnapshot, citationMetadataResolver, renderPreparedBibliography,
 }: ExportOptions) {
   const runtime = useContext(ResearchDocumentExportContext)
+  const [, userId, sessionId] = usePrivateQueryKey()
+  const readOwner = useResearchDocumentReadOwner(userId, sessionId)
   useSyncExternalStore(runtime?.subscribe ?? emptySubscribe, runtime?.snapshot ?? emptySnapshot)
   const owner = principal && document ? { principal, taskId: document.task_id, documentId: document.document_id } : null
 
@@ -46,16 +50,20 @@ export function useResearchDocumentExport({
     if (!runtime || !owner) return
     const ticket = runtime.begin(owner, kind)
     if (!ticket) return
-    try {
+    // The started export may outlive this view, but is retired by the private
+    // query owner before a replacement login can commit its UI.
+    const read = readOwner('export', async ({ signal, isRetired }) => {
+      const canDeliver = () => !isRetired() && runtime.owns(ticket)
       // Saving must finish in the initiating view before an export is sent.
       // Once sent, its concrete saved version is independent of later navigation.
       const saved = await readSavedSnapshot()
-      if (!saved || !runtime.owns(ticket) || saved.document_id !== owner.documentId || saved.task_id !== owner.taskId) return
+      if (!saved || !canDeliver() || saved.document_id !== owner.documentId || saved.task_id !== owner.taskId) return
       const { data: exported } = await exportResearchDocument({
         path: { document_id: saved.document_id },
         query: { version: saved.version },
+        signal,
       })
-      if (!runtime.owns(ticket) || !exported || exported.document_id !== saved.document_id
+      if (!canDeliver() || !exported || exported.document_id !== saved.document_id
         || exported.task_id !== saved.task_id || exported.version !== saved.version) return
       if (kind === 'markdown') {
         downloadBlob(new Blob([exported.markdown], { type: 'text/markdown;charset=utf-8' }), exported.filename)
@@ -110,9 +118,9 @@ export function useResearchDocumentExport({
           const blob = await createDocxExport({
             title, templateId, sections, citationAudit: citations, bibliographyText: textContainer.textContent ?? '',
           })
-          if (runtime.owns(ticket)) downloadBlob(blob, exported.filename.replace(/\.md$/i, '.docx'))
+          if (canDeliver()) downloadBlob(blob, exported.filename.replace(/\.md$/i, '.docx'))
         } catch {
-          runtime.fail(ticket, 'docxFailed')
+          if (canDeliver()) runtime.fail(ticket, 'docxFailed')
         }
         return
       }
@@ -120,6 +128,11 @@ export function useResearchDocumentExport({
         title, templateId, sections, citationAudit: citations, bibliographyHtml,
         customCss: formatting.custom_css ?? undefined,
       }), '浏览器阻止了打印预览窗口。')
+    })
+    try {
+      await read.result
+    } catch (error) {
+      if (!read.isRetired()) throw error
     } finally {
       runtime.finish(ticket)
     }
