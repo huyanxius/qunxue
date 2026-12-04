@@ -47,7 +47,7 @@
 
 .research-tools-page__identity h1 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--qx-text-body);
   font-weight: 550;
   letter-spacing: -.01em;
 }
@@ -64,10 +64,11 @@
 .research-tools-page__card {
   position: relative;
   width: 100%;
+  border-radius: var(--qx-radius-surface);
 }
 
 .research-tools-page__card-link { position: absolute; z-index: 4; inset: 0; border-radius: inherit; }
-.research-tools-page__card:has(.research-tools-page__card-link:focus-visible) { outline: 2px solid var(--app-ink); outline-offset: 4px; }
+.research-tools-page__card:has(.research-tools-page__card-link:focus-visible) { outline: 2px solid var(--qx-color-ink); outline-offset: 4px; }
 
 .research-tools-page__card .workbench-destination__image {
   opacity: 1;
@@ -83,6 +84,11 @@
   line-height: 1;
   letter-spacing: -.055em;
   text-shadow: 0 1px 24px light-dark(rgb(244 245 237 / 52%), transparent);
+}
+
+.research-tools-page__card .workbench-destination__arrow {
+  width: var(--qx-icon-control-size);
+  height: var(--qx-icon-control-size);
 }
 
 .research-tools-page__card.is-disabled {
