@@ -2,9 +2,22 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { listResearchDocumentVersions } from '../../api/researchWorkspace'
 import { mapM5ResearchDocument, type M5InitialHistoryReader } from '../../api/m5ResearchDelivery'
-import type { M5DeliveryScope } from './useM5DeliveryReads'
+import type { M5DeliveryScope, M5HistoryRevision, M5KnownHistory } from './useM5DeliveryReads'
 
 type Version = NonNullable<Awaited<ReturnType<typeof listResearchDocumentVersions>>['data']>['items'][number]
+type VersionMetadata = Readonly<Pick<Version,
+  'document_id' | 'task_id' | 'theory_plan_id' | 'revision_id' | 'version' | 'status'
+  | 'actor' | 'created_at' | 'change_summary' | 'restored_from_version'>>
+
+function deliveryMetadata(row: VersionMetadata): M5HistoryRevision {
+  return {
+    documentId: row.document_id, taskId: row.task_id, theoryPlanId: row.theory_plan_id,
+    revisionId: row.revision_id, version: row.version, status: row.status,
+    actor: row.actor, createdAt: row.created_at, changeSummary: row.change_summary,
+    restoredFromVersion: row.restored_from_version,
+  }
+}
+
 type Scope = {
   account: string
   taskId: string
@@ -100,15 +113,18 @@ export function useResearchDocumentVersionHistory(
         && row.theory_plan_id === selected.theoryPlanId) ? rows.map(mapM5ResearchDocument) : null
   }, [scope])
 
-  function rememberVersion(version: Version) {
-    if (!scope || initial.current?.scope !== scope || version.document_id !== scope.documentId || version.task_id !== scope.taskId) return
+  const rememberVersion = useCallback((version: Version) => {
+    if (!scope || initial.current?.scope !== scope || version.document_id !== scope.documentId
+      || version.task_id !== scope.taskId || version.theory_plan_id !== scope.theoryPlanId) return
     setHistory(current => ({
       scope,
       status: current?.scope === scope ? current.status : 'pending',
       fetched: current?.scope === scope ? current.fetched : empty,
+      // The existing Workbench difference viewer can use this original
+      // response; the delivery panel receives only lightweight row fields.
       known: [version, ...(current?.scope === scope ? current.known.filter(item => item.version !== version.version) : empty)],
     }))
-  }
+  }, [scope])
 
   const versions = useMemo(() => {
     // A new document/session or refresh is a new scope, even at the same
@@ -124,5 +140,11 @@ export function useResearchDocumentVersionHistory(
     return [document, ...[...prior.values()].sort((a, b) => b.version - a.version)]
   }, [document, history, scope])
   const status = scope && history?.scope === scope ? history.status : 'pending'
-  return { versions, rememberVersion, status, readInitialHistory }
+  const known = scope && history?.scope === scope ? history.known : empty
+  const knownDeliveryHistory = useMemo<M5KnownHistory | null>(() => deliveryScope && scope && known.length > 0
+    && deliveryScope.account === scope.account && deliveryScope.taskId === scope.taskId
+    && deliveryScope.documentId === scope.documentId && deliveryScope.theoryPlanId === scope.theoryPlanId
+    ? { scope: deliveryScope, versions: known.map(deliveryMetadata) } : null,
+  [deliveryScope, known, scope])
+  return { versions, rememberVersion, status, readInitialHistory, knownDeliveryHistory }
 }

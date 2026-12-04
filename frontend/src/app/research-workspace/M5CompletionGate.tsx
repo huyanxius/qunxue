@@ -46,7 +46,7 @@ export function M5CompletionGate({ gate, saveState, busy = false, error, version
       : copy.unsaved
   const failureMessage = localError && localError.version === version ? localError.detail ?? copy.failed : null
   const verificationMessage = verification === 'checking' ? copy.checking
-    : verification === 'failed' ? copy.verificationFailed
+    : verification === 'failed' ? (completed ? copy.verificationFailed : copy.verificationDraftFailed)
       : verification === 'outdated' ? copy.verificationOutdated : null
   const feedback = verificationMessage ?? saveMessage ?? failureMessage ?? error ?? null
   const awaitingGate = isBusy || (!completed && locallyCompleted) || (completed && version == null)
