@@ -914,6 +914,7 @@ export function ResearchDocumentWorkbench({
       && ownsDocumentRoute(routeDocumentRequest, activeRouteDocumentRequest.current, document.document_id)
     await confirmSavedResearchDocument({
       origin: document,
+      ownResponse: readOwner,
       // Confirmation has its own gate check. If it flushes a pending save,
       // show that persisted draft immediately without racing a redundant read.
       saveCurrentSection: () => saveSection(false, false),

@@ -562,12 +562,34 @@ export async function restoreM5ResearchDocument(input: {
   return mapM5ResearchDocument(requireData(result, '恢复历史版本失败。'))
 }
 
+type DocumentConfirmationTransport = Readonly<{
+  signal: AbortSignal
+  fetch: typeof globalThis.fetch
+}>
+
+export function documentConfirmationTransport(signal: AbortSignal): DocumentConfirmationTransport {
+  const dispatch = apiClient.getConfig().fetch
+  return {
+    signal,
+    fetch(input, init) {
+      signal.throwIfAborted()
+      if (!dispatch) throw new Error('API transport is unavailable.')
+      // The SDK keeps the original signal for its response interceptor. The
+      // forwarded write must not lose its connection when that view retires.
+      const outgoing = new Request(input, { ...init, signal: new AbortController().signal })
+      signal.throwIfAborted()
+      return dispatch(outgoing)
+    },
+  }
+}
+
 export async function confirmM5ResearchDocument(input: {
   documentId: string
   expectedVersion: number
   idempotencyKey: string
-}) {
+}, transport?: DocumentConfirmationTransport) {
   const result = await confirmDocumentRequest(withClient({
+    ...transport,
     path: { document_id: input.documentId },
     headers: { 'Idempotency-Key': input.idempotencyKey },
     body: { expected_version: input.expectedVersion },
