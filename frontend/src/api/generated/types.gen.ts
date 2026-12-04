@@ -11429,6 +11429,56 @@ export type TraceMetadata = {
 };
 
 /**
+ * TranscriptCorrectionConflictDetail
+ */
+export type TranscriptCorrectionConflictDetail = {
+    /**
+     * Code
+     */
+    code: 'transcript_version_conflict';
+    /**
+     * Message
+     */
+    message: string;
+    /**
+     * Trace Id
+     */
+    trace_id: string;
+};
+
+/**
+ * TranscriptCorrectionConflictResponse
+ */
+export type TranscriptCorrectionConflictResponse = {
+    error: TranscriptCorrectionConflictDetail;
+};
+
+/**
+ * TranscriptImportErrorDetail
+ */
+export type TranscriptImportErrorDetail = {
+    /**
+     * Code
+     */
+    code: 'invalid_transcript_import' | 'unsupported_transcript_import';
+    /**
+     * Message
+     */
+    message: string;
+    /**
+     * Trace Id
+     */
+    trace_id: string;
+};
+
+/**
+ * TranscriptImportErrorResponse
+ */
+export type TranscriptImportErrorResponse = {
+    error: TranscriptImportErrorDetail;
+};
+
+/**
  * TranscriptSegmentInput
  */
 export type TranscriptSegmentInput = {
@@ -18807,9 +18857,11 @@ export type ImportMaterialTranscriptData = {
 
 export type ImportMaterialTranscriptErrors = {
     /**
+     * Response 422 Import Material Transcript
+     *
      * Unprocessable Entity
      */
-    422: ErrorResponse;
+    422: ErrorResponse | TranscriptImportErrorResponse;
 };
 
 export type ImportMaterialTranscriptError = ImportMaterialTranscriptErrors[keyof ImportMaterialTranscriptErrors];
@@ -18886,6 +18938,10 @@ export type CreateCorrectedTranscriptVersionData = {
 };
 
 export type CreateCorrectedTranscriptVersionErrors = {
+    /**
+     * Conflict
+     */
+    409: TranscriptCorrectionConflictResponse;
     /**
      * Unprocessable Entity
      */

@@ -1,12 +1,14 @@
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, File, UploadFile, status
+from fastapi import APIRouter, File, Request, UploadFile, status
 from fastapi.responses import JSONResponse
 
 from qunxue_api.api.contracts.common import ErrorCode, ErrorDetail, ErrorResponse
 from qunxue_api.api.contracts.transcription import (
     CreateTranscriptVersionRequest,
+    TranscriptCorrectionConflictResponse,
+    TranscriptImportErrorResponse,
     TranscriptionWorkspaceResponse,
     TranscriptVersionResponse,
 )
@@ -15,6 +17,7 @@ from qunxue_api.api.dependencies import (
     OwnedResearchTaskDependency,
     TranscriptionApplicationDependency,
 )
+from qunxue_api.api.request_id import REQUEST_ID_RESPONSE, request_id_for
 from qunxue_api.api.routes.stubs import IdempotencyKey
 from qunxue_api.modules.research_materials import MaterialNotFound, MaterialVersionConflict
 from qunxue_api.modules.transcription import (
@@ -48,6 +51,20 @@ def _error(status_code: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status_code, content=payload)
 
 
+def _correlated_transcript_error(
+    request: Request,
+    status_code: int,
+    model: type[TranscriptImportErrorResponse | TranscriptCorrectionConflictResponse],
+    *,
+    code: Literal["invalid_transcript_import", "transcript_version_conflict"],
+    message: str,
+) -> JSONResponse:
+    payload = model.model_validate(
+        {"error": {"code": code, "message": message, "trace_id": request_id_for(request)}}
+    )
+    return JSONResponse(status_code=status_code, content=payload.model_dump(mode="json"))
+
+
 @router.get(
     "",
     operation_id="get_material_transcription",
@@ -76,10 +93,17 @@ def get_material_transcription(
     operation_id="import_material_transcript",
     response_model=TranscriptVersionResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={
+        422: {
+            "model": ErrorResponse | TranscriptImportErrorResponse,
+            "headers": REQUEST_ID_RESPONSE,
+        },
+    },
 )
 async def import_material_transcript(
     task_id: UUID,
     material_id: UUID,
+    request: Request,
     _task: OwnedResearchTaskDependency,
     current: CurrentSessionDependency,
     application: TranscriptionApplicationDependency,
@@ -89,7 +113,13 @@ async def import_material_transcript(
     content = await file.read(MAX_TRANSCRIPT_BYTES + 1)
     await file.close()
     if not content or len(content) > MAX_TRANSCRIPT_BYTES:
-        return _error(422, "invalid_transcript_import", "转录稿为空或超过 10 MB。")
+        return _correlated_transcript_error(
+            request,
+            422,
+            TranscriptImportErrorResponse,
+            code="invalid_transcript_import",
+            message="转录稿为空或超过 10 MB。",
+        )
     try:
         value = application.import_transcript(
             user_id=current.user.user_id,
@@ -116,10 +146,17 @@ async def import_material_transcript(
     operation_id="create_corrected_transcript_version",
     response_model=TranscriptVersionResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={
+        409: {
+            "model": TranscriptCorrectionConflictResponse,
+            "headers": REQUEST_ID_RESPONSE,
+        },
+    },
 )
 def create_corrected_transcript_version(
     task_id: UUID,
     material_id: UUID,
+    request: Request,
     payload: CreateTranscriptVersionRequest,
     _task: OwnedResearchTaskDependency,
     current: CurrentSessionDependency,
@@ -140,7 +177,13 @@ def create_corrected_transcript_version(
     except TranscriptionPolicyDenied as error:
         return _error(403, error.code, "当前材料授权范围不允许校订转录。")
     except (TranscriptVersionConflict, MaterialVersionConflict) as error:
-        return _error(409, "transcript_version_conflict", str(error))
+        return _correlated_transcript_error(
+            request,
+            409,
+            TranscriptCorrectionConflictResponse,
+            code="transcript_version_conflict",
+            message=str(error),
+        )
     return TranscriptVersionResponse.from_domain(value)
 
 
