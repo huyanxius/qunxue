@@ -129,21 +129,24 @@ def test_teaching_private_activity_and_version_conflict(plain_client):
     assert_private(denied)
 
 
-def test_roadshow_only_configured_account_can_read(plain_client, tmp_path):
-    client = plain_client
-    owner = register(client)
+def test_roadshow_only_configured_account_can_read(unstarted_client, tmp_path):
+    client = unstarted_client
     path = tmp_path / "synthetic-roadshow.json"
+    # The route binds its settings path during startup, before any request.
+    client.app.state.roadshow_path = path
+    with client:
+        owner = register(client)
     path.write_text(json.dumps({"user_id": owner, "cases": [{
         "title": "synthetic", "keywords": ["test"], "question": "test?",
         "options": ["test"], "steps": ["test"], "answer": "synthetic-private-answer",
     }]}), encoding="utf-8")
-    client.app.state.roadshow_path = path
-    response = client.get("/api/roadshow")
-    assert response.status_code == 200 and "synthetic-private-answer" in response.text
-    assert "user_id" not in response.json()
-    assert_private(response)
-    client.cookies.clear()
-    register(client)
-    denied = client.get("/api/roadshow")
-    assert denied.status_code == 404 and "synthetic-private-answer" not in denied.text
-    assert_private(denied)
+    with client:
+        response = client.get("/api/roadshow")
+        assert response.status_code == 200 and "synthetic-private-answer" in response.text
+        assert "user_id" not in response.json()
+        assert_private(response)
+        client.cookies.clear()
+        register(client)
+        denied = client.get("/api/roadshow")
+        assert denied.status_code == 404 and "synthetic-private-answer" not in denied.text
+        assert_private(denied)
