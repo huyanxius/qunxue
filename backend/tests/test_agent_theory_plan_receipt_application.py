@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
 from threading import Barrier, Event
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import test_agent_theory_plan_confirmation_receipts as receipts
@@ -414,14 +414,21 @@ def test_human_workbench_preserves_an_independent_draft_and_legitimate_confirmat
     assert not state(client, task, shown)[6]
 
 
-def _legacy_sse(chat, monkeypatch, *, key, calls, fail=False):
+def _legacy_sse(
+    chat, monkeypatch, *, key, calls, fail=False, requests=None, tool="save_confirmed_theory_plan",
+):
     plan = iter(calls)
 
-    async def model(_messages, _info):
+    async def model(_messages, info):
+        if requests is not None:
+            requests.append({
+                "instructions": info.instructions,
+                "tools": {item.name: item.parameters_json_schema for item in info.function_tools},
+            })
         pending = next(plan, None)
         if pending is not None:
             yield {0: DeltaToolCall(
-                name="save_confirmed_theory_plan", json_args=json.dumps(pending),
+                name=tool, json_args=json.dumps(pending),
                 tool_call_id="legacy-save",
             )}
         elif fail:
@@ -461,27 +468,55 @@ def _legacy_sse(chat, monkeypatch, *, key, calls, fail=False):
 
 
 @pytest.mark.parametrize("resume", [False, True])
-def test_live_or_resumed_legacy_agent_cannot_write_without_bound_receipt(
+def test_live_or_resumed_c_omits_legacy_provider_surface_and_cannot_write(
     chat, prepared, monkeypatch, resume,
 ):
     client, _base, task, shown, _receipt = prepared
     before = state(client, task, shown)
+    legacy_tool = "save_confirmed_theory_plan"
     key = "legacy-sse-original-request"
+    source_history = {
+        "tool": legacy_tool, "phase": "finished",
+        "input": {"plan_id": "historical-confirmation-parameters"},
+        "output": {"status": "confirmed"},
+    }
+    read_history = {
+        "tool": "get_research_workflow_state", "phase": "finished",
+        "input": {}, "output": {"status": "checkpoint-read-preserved"},
+    }
     if resume:
         monkeypatch.setattr(client.app.state.settings, _C_ENABLED, False)
-        initial = _legacy_sse(chat, monkeypatch, key=key, calls=(), fail=True)
+        before_resume = []
+        initial = _legacy_sse(
+            chat, monkeypatch, key=key, calls=(), fail=True, requests=before_resume,
+        )
         assert projection._complete(initial) is None
+        assert legacy_tool in before_resume[0]["tools"]
+        with client.app.state.database.session() as session:
+            existing = session.scalars(select(AgentRunRow).where(
+                AgentRunRow.idempotency_key == key,
+            )).one()
+            assert existing.status == "failed"
+            existing.tool_summary = [source_history, read_history]
         monkeypatch.setattr(client.app.state.settings, _C_ENABLED, True)
+    provider = []
     events = _legacy_sse(
         chat, monkeypatch, key=key, calls=[{
             "plan_id": shown["proposal_id"], "content_hash": shown["proposal_hash"], **chat[3],
-        }],
+        }], requests=provider,
     )
     assert projection._complete(events)
-    tool = [body["output"] for name, body in events
-            if name == "tool_failed" and body["tool"] == "save_confirmed_theory_plan"]
-    assert len(tool) == 1 and tool[0]["status"] == "draft"
-    assert tool[0]["error"] == "human_theory_plan_receipt_required"
+    assert provider
+    for request in provider:
+        assert legacy_tool not in request["tools"]
+        assert {"propose_theory_plan", "get_research_workflow_state"} <= request["tools"].keys()
+        assert legacy_tool not in request["instructions"]
+        assert "原样内容传给" not in request["instructions"]
+        assert "当前任务已保存的 theory_plan_id" in request["instructions"]
+        assert "historical-confirmation-parameters" not in request["instructions"]
+    if resume:
+        assert "checkpoint-read-preserved" in provider[0]["instructions"]
+    assert not any(body.get("tool") == legacy_tool for _, body in events)
     assert state(client, task, shown) == before
     if resume:
         with client.app.state.database.session() as session:
@@ -489,6 +524,81 @@ def test_live_or_resumed_legacy_agent_cannot_write_without_bound_receipt(
                 AgentRunRow.idempotency_key == key,
             )).all()
             assert len(runs) == 1 and runs[0].status == "completed"
+            assert source_history in runs[0].tool_summary
+            assert read_history in runs[0].tool_summary
+
+
+def test_provider_scope_changes_only_the_legacy_function_and_confirmation_prompt(chat, monkeypatch):
+    client = chat[0]
+    settings = client.app.state.settings
+    samples = {}
+    for label, issue_enabled, apply_enabled in (
+        ("off", False, False), ("b", True, False), ("c", True, True), ("off-again", False, False),
+    ):
+        monkeypatch.setattr(settings, _B_ENABLED, issue_enabled)
+        monkeypatch.setattr(settings, _C_ENABLED, apply_enabled)
+        requests = []
+        events = _legacy_sse(
+            chat, monkeypatch, key=f"surface-{label}-provider", calls=(), requests=requests,
+        )
+        assert projection._complete(events)
+        assert len(requests) == 1
+        samples[label] = requests[0]
+
+    assert samples["off"] == samples["b"] == samples["off-again"]
+    old_tools = dict(samples["off"]["tools"])
+    old_save = old_tools.pop("save_confirmed_theory_plan")
+    assert set(old_save["properties"]) == {
+        "plan_id", "content_hash", "decisions", "use_assignments", "relations",
+    }
+    assert samples["c"]["tools"] == old_tools
+    assert "原样内容传给save_confirmed_theory_plan" in samples["off"]["instructions"]
+    assert "原样内容传给" not in samples["c"]["instructions"]
+    old_system, new_system = (samples[label]["instructions"] for label in ("off", "c"))
+    assert old_system.split("用户在之后的聊天消息确认时", 1)[0] == new_system.split(
+        "由用户在所见方案上明确确认", 1,
+    )[0]
+    assert old_system.split("创建草案必须一次提供", 1)[1] == new_system.split(
+        "创建草案必须一次提供", 1,
+    )[1]
+    assert receipts.db_counts(client.app) == (0, 0, 0)
+
+
+def test_get_committed_state_is_readonly_and_direct_legacy_write_guard_remains(
+    chat, prepared, monkeypatch,
+):
+    client, base, task, shown, receipt = prepared
+    old_args = {
+        "plan_id": shown["proposal_id"], "content_hash": shown["proposal_hash"], **chat[3],
+    }
+    before = state(client, task, shown)
+    # The use-case defense is independent of provider filtering and also
+    # protects other in-process callers of the old writer.
+    with client.app.state.disciplinary_agent_scope() as agent:
+        workflow = agent._tools_factory()._workflow
+        refused = workflow.save_theory_plan(
+            user_id=chat[1], conversation_id=chat[2], agent_run_id=UUID(shown["source_run_id"]),
+            **old_args,
+        )
+        assert refused["error"] == "human_theory_plan_receipt_required"
+    assert state(client, task, shown) == before
+    saved = apply(client, base, task, receipt)
+    assert saved.status_code == 201
+    expected = saved.json()["theory_plan_id"]
+    after = state(client, task, shown)
+    provider = []
+    events = _legacy_sse(
+        chat, monkeypatch, key="provider-read-exact-committed-state", calls=[{}],
+        tool="get_research_workflow_state", requests=provider,
+    )
+    assert projection._complete(events)
+    read = next(body["output"] for name, body in events if
+                name == "tool_finished" and body["tool"] == "get_research_workflow_state")
+    assert read["theory_plan_id"] == expected
+    assert read["status"] == "theory_plan_confirmed"
+    assert set(read).isdisjoint({"receipt_id", "idempotency_key", "pending_theory_plan"})
+    assert all("save_confirmed_theory_plan" not in request["tools"] for request in provider)
+    assert state(client, task, shown) == after
 
 
 def test_disabled_c_keeps_legacy_client_behavior(chat, monkeypatch):
