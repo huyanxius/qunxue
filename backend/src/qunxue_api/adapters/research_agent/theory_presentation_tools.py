@@ -15,45 +15,32 @@ from .document_tools import ResearchDocumentToolRegistry
 type CanonicalTheoryDraft = Callable[[MatchRunSnapshot, dict[str, object]], tuple[str, str]]
 
 
-class ResearchToolsWithTheoryPresentation:
-    """Observe two turn milestones without changing the registry or its factory."""
-
-    __slots__ = ("_registry", "_theory_presentations", "_canonical_draft", "_rendered_theory_plan")
+class ResearchToolsWithTheoryPresentation(ResearchDocumentToolRegistry):
+    """A persisted tool registry with two additional presentation observations."""
 
     def __init__(
         self,
-        registry: ResearchDocumentToolRegistry,
         *,
         theory_presentations: SqliteTheoryPlanPresentations,
         canonical_draft: CanonicalTheoryDraft,
+        **registry_options: Any,
     ) -> None:
-        self._registry = registry
+        super().__init__(**registry_options)
         self._theory_presentations = theory_presentations
         self._canonical_draft = canonical_draft
         self._rendered_theory_plan: PendingTheoryPlanPresentation | None = None
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(object.__getattribute__(self, "_registry"), name)
-
-    def __setattr__(self, name: str, value: object) -> None:
-        if name in self.__slots__:
-            object.__setattr__(self, name, value)
-        else:
-            # The runtime populates normal tool state (memory, checkpoint,
-            # evidence and course context); it must reach the same registry.
-            setattr(self._registry, name, value)
 
     @property
     def theory_plan_display(self) -> str:
         # This getter is called by the application at the one server-rendering
         # point. Only the canonical tool on this instance can supply its result.
-        display = self._registry.theory_plan_display
-        proposal = self._registry._pending_theory_plan
-        turn_id = self._registry._agent_turn_id
+        display = super().theory_plan_display
+        proposal = self._pending_theory_plan
+        turn_id = self._agent_turn_id
         self._rendered_theory_plan = None
         if not display or proposal is None or turn_id is None or proposal.get("status") != "draft":
             return display
-        owner, conversation_id, run_id = self._registry._context()
+        owner, conversation_id, run_id = self._context()
 
         def is_canonical(match: MatchRunSnapshot) -> bool:
             content = proposal.get("content")
@@ -77,7 +64,7 @@ class ResearchToolsWithTheoryPresentation:
 
     def finalize_agent_turn(self, *, source_turn_id: UUID) -> None:
         # The existing research-start callback and its ordering are unchanged.
-        self._registry.finalize_agent_turn(source_turn_id=source_turn_id)
+        super().finalize_agent_turn(source_turn_id=source_turn_id)
         pending = self._rendered_theory_plan
         self._rendered_theory_plan = None
         if pending is not None:

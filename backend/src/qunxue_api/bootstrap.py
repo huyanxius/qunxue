@@ -51,7 +51,6 @@ from qunxue_api.adapters.research_agent import (
     OpenAICompatibleEmbeddingProvider,
     OpenWebResearchClient,
     PydanticAIKnowledgeRunner,
-    ResearchDocumentToolRegistry,
     SiliconFlowRerankerProvider,
 )
 from qunxue_api.adapters.research_agent.course_organization import (
@@ -62,6 +61,9 @@ from qunxue_api.adapters.research_agent.memory_extractor import PydanticMemoryEx
 from qunxue_api.adapters.research_agent.memory_overview import PydanticMemoryOverview
 from qunxue_api.adapters.research_agent.memory_tools import AgentMemoryTools
 from qunxue_api.adapters.research_agent.shared_knowledge import SharedKnowledgeReferences
+from qunxue_api.adapters.research_agent.theory_presentation_tools import (
+    ResearchToolsWithTheoryPresentation as ResearchDocumentToolRegistry,
+)
 from qunxue_api.adapters.research_exchange import map_published_qunxue_project
 from qunxue_api.adapters.research_materials import parse_material
 from qunxue_api.adapters.research_materials.doi import CrossrefDoiMetadataResolver
@@ -165,7 +167,11 @@ from qunxue_api.api.routes.session import router as session_router
 from qunxue_api.api.routes.shared_knowledge import router as shared_knowledge_router
 from qunxue_api.api.routes.teaching import router as teaching_router
 from qunxue_api.api.routes.transcription import router as transcription_router
-from qunxue_api.app_resources import AppResources, build_theory_evidence_source
+from qunxue_api.app_resources import (
+    AppResources,
+    build_research_document_wiring,
+    build_theory_evidence_source,
+)
 from qunxue_api.application import (
     DisciplinaryAgentApplication,
     ProfessionalMaterialsApplication,
@@ -944,7 +950,7 @@ def create_app(
     app.state.research_start_application_scope = research_start_application_scope
 
     def build_research_document_application(
-        session, *, documents: ResearchDocumentService
+        session: Session, *, documents: ResearchDocumentService
     ) -> ResearchDocumentApplication:
         match_runs = SqliteMatchRunRepository(session)
         method_plans = SqliteMethodPlanRepository(session)
@@ -954,19 +960,15 @@ def create_app(
         analysis_application = build_research_analysis_application(session)
         return ResearchDocumentApplication(
             documents=documents,
-            research_tasks=SqliteResearchTaskRepository(session),
             mutations=SqliteResearchDocumentMutationRepository(session),
-            get_theory_plan=match_runs.get_confirmed_plan,
-            get_match_run=match_runs.get,
-            list_proposals_for_task=proposals.list_for_task,
-            list_actionable_proposals_for_task=proposals.list_actionable_for_task,
-            owns_match_run=matching_requests.owns,
-            formal_analysis_handoff=analysis_application.formal_handoff,
-            get_method_plan=method_plans.latest_for_task,
-            invalidate_method_plan=(
-                lambda task_id, reason: method_plan_service.mark_stale_for_task(
-                    task_id=task_id, reason=reason
-                )
+            **build_research_document_wiring(
+                task_repository=SqliteResearchTaskRepository(session),
+                match_runs=match_runs,
+                matching_requests=matching_requests,
+                proposals=proposals,
+                read_formal_analysis=analysis_application.formal_handoff,
+                method_plans=method_plans,
+                method_plan_service=method_plan_service,
             ),
         )
 
@@ -996,19 +998,15 @@ def create_app(
             analysis_application = build_research_analysis_application(session)
             document_application = ResearchDocumentApplication(
                 documents=documents,
-                research_tasks=SqliteResearchTaskRepository(session),
                 mutations=SqliteResearchDocumentMutationRepository(session),
-                get_theory_plan=match_runs.get_confirmed_plan,
-                get_match_run=match_runs.get,
-                list_proposals_for_task=proposal_repository.list_for_task,
-                list_actionable_proposals_for_task=(proposal_repository.list_actionable_for_task),
-                owns_match_run=matching_requests.owns,
-                formal_analysis_handoff=analysis_application.formal_handoff,
-                get_method_plan=method_plans.latest_for_task,
-                invalidate_method_plan=(
-                    lambda task_id, reason: method_plan_service.mark_stale_for_task(
-                        task_id=task_id, reason=reason
-                    )
+                **build_research_document_wiring(
+                    task_repository=SqliteResearchTaskRepository(session),
+                    match_runs=match_runs,
+                    matching_requests=matching_requests,
+                    proposals=proposal_repository,
+                    read_formal_analysis=analysis_application.formal_handoff,
+                    method_plans=method_plans,
+                    method_plan_service=method_plan_service,
                 ),
             )
             yield ResearchDocumentProposalApplication(
@@ -1035,9 +1033,6 @@ def create_app(
     def disciplinary_agent_scope(
         *, teaching: bool = False
     ) -> Iterator[DisciplinaryAgentApplication]:
-        from qunxue_api.adapters.research_agent.theory_presentation_tools import (
-            ResearchToolsWithTheoryPresentation,
-        )
         from qunxue_api.adapters.sqlite.agent_theory_presentation import (
             SqliteTheoryPlanPresentations,
         )
@@ -1113,19 +1108,15 @@ def create_app(
             )
             document_application = ResearchDocumentApplication(
                 documents=document_service,
-                research_tasks=task_repository,
                 mutations=SqliteResearchDocumentMutationRepository(session),
-                get_theory_plan=match_runs.get_confirmed_plan,
-                get_match_run=match_runs.get,
-                list_proposals_for_task=proposal_repository.list_for_task,
-                list_actionable_proposals_for_task=(proposal_repository.list_actionable_for_task),
-                owns_match_run=matching_requests.owns,
-                formal_analysis_handoff=analysis_application.formal_handoff,
-                get_method_plan=method_plans.latest_for_task,
-                invalidate_method_plan=(
-                    lambda task_id, reason: method_plan_service.mark_stale_for_task(
-                        task_id=task_id, reason=reason
-                    )
+                **build_research_document_wiring(
+                    task_repository=task_repository,
+                    match_runs=match_runs,
+                    matching_requests=matching_requests,
+                    proposals=proposal_repository,
+                    read_formal_analysis=analysis_application.formal_handoff,
+                    method_plans=method_plans,
+                    method_plan_service=method_plan_service,
                 ),
             )
             proposal_service = ResearchDocumentProposalService(
@@ -1215,7 +1206,7 @@ def create_app(
                             research_start_application.bind_material_first_draft(**payload).task_id
                         )
                     ),
-                    tools_factory=lambda: ResearchToolsWithTheoryPresentation(
+                    tools_factory=lambda: ResearchDocumentToolRegistry(
                         theory_presentations=SqliteTheoryPlanPresentations(
                             session,
                             tasks=task_repository,
@@ -1225,37 +1216,35 @@ def create_app(
                         canonical_draft=lambda match, content: (
                             _plan_hash(match, content), _plan_display(match, content),
                         ),
-                        registry=ResearchDocumentToolRegistry(
-                            frontier=app.state.frontier_agent_service,
-                            catalog=app.state.knowledge_catalog,
-                            retriever=app.state.knowledge_retriever,
-                            web_read_enabled=resolved_settings.web_read_enabled,
-                            web_research=OpenWebResearchClient(
-                                search_provider=resolved_settings.web_search_provider,
-                                search_api_key=(
-                                    resolved_settings.web_search_api_key.get_secret_value()
-                                    if resolved_settings.web_search_api_key
-                                    else None
-                                ),
-                                search_base_url=resolved_settings.web_search_base_url,
-                                profile=resolved_settings.web_search_profile,
-                                allowed_domains=resolved_settings.web_search_allowed_domains,
-                                search_timeout_seconds=(resolved_settings.web_search_timeout_seconds),
-                                reranker=app.state.knowledge_retriever,
+                        frontier=app.state.frontier_agent_service,
+                        catalog=app.state.knowledge_catalog,
+                        retriever=app.state.knowledge_retriever,
+                        web_read_enabled=resolved_settings.web_read_enabled,
+                        web_research=OpenWebResearchClient(
+                            search_provider=resolved_settings.web_search_provider,
+                            search_api_key=(
+                                resolved_settings.web_search_api_key.get_secret_value()
+                                if resolved_settings.web_search_api_key
+                                else None
                             ),
-                            documents=document_application,
-                            proposals=proposal_service,
-                            workflow=agent_research_workflow,
-                            materials=material_repository,
-                            material_search=SqliteResearchMaterialSearchRepository(session),
-                            material_vector_cache_factory=lambda **scope: SqliteMaterialVectorCache(
-                                session, **scope
-                            ),
-                            analysis=analysis_application,
-                            allows_saved_model_result=model_context.allows_saved_result,
-                            has_unattributed_model_history=(
-                                conversation_repository.has_unattributed_model_history
-                            ),
+                            search_base_url=resolved_settings.web_search_base_url,
+                            profile=resolved_settings.web_search_profile,
+                            allowed_domains=resolved_settings.web_search_allowed_domains,
+                            search_timeout_seconds=(resolved_settings.web_search_timeout_seconds),
+                            reranker=app.state.knowledge_retriever,
+                        ),
+                        documents=document_application,
+                        proposals=proposal_service,
+                        workflow=agent_research_workflow,
+                        materials=material_repository,
+                        material_search=SqliteResearchMaterialSearchRepository(session),
+                        material_vector_cache_factory=lambda **scope: SqliteMaterialVectorCache(
+                            session, **scope
+                        ),
+                        analysis=analysis_application,
+                        allows_saved_model_result=model_context.allows_saved_result,
+                        has_unattributed_model_history=(
+                            conversation_repository.has_unattributed_model_history
                         ),
                     ),
                 )
