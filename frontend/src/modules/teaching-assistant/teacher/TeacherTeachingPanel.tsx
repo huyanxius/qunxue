@@ -19,6 +19,7 @@ import { downloadTeachingDocument } from './teachingExport'
 import { TeacherSources } from './TeacherSources'
 import { teacherAssignmentCopy } from './teacherAssignmentCopy'
 import { teacherPreparationCopy } from './teacherPreparationCopy'
+import { teacherSettingsCopy, type TeacherSettingsRubricCopy } from './teacherSettingsCopy'
 import './teacher-teaching.css'
 import '../classroom-workspace.css'
 
@@ -30,6 +31,7 @@ const defaultRubric: RubricDimension[] = [
 const stateNames = teacherAssignmentCopy['zh-CN'].states
 const message = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试。'
 
+type TeacherActionError = string | { origin: 'course-settings'; detail: string }
 type PanelProps = { course: SharedCourse; onDirtyChange?: (dirty: boolean) => void }
 type ActivityCursor = Pick<TeachingActivity, 'id' | 'state' | 'version'>
 type RecordEntry = 'history' | 'revision' | 'evidence'
@@ -58,6 +60,7 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
   const { locale } = useAppLocale()
   const assignment = teacherAssignmentCopy[locale]
   const prep = teacherPreparationCopy[locale]
+  const courseSettings = teacherSettingsCopy[locale]
   const [settings, setSettings] = useState<TeachingSettings | null>(null)
   const [activitiesRead, setActivitiesRead] = useState<OverviewRead<TeachingActivity[]>>({ state: 'loading' })
   const [summaryRead, setSummaryRead] = useState<OverviewRead<LearningSummary>>({ state: 'loading' })
@@ -83,7 +86,7 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
   const [citationBusy, setCitationBusy] = useState(false)
   const busy = actionBusy || citationBusy
   const [uploading, setUploading] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<TeacherActionError>('')
   const [settingsError, setSettingsError] = useState('')
   const [notice, setNotice] = useState('')
   const [tab, setTab] = useState<'source' | 'feedback'>('feedback')
@@ -293,9 +296,12 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
   function change<K extends keyof TeachingInput>(name: K, value: TeachingInput[K]) {
     setInput((old) => ({ ...old, [name]: value })); setDirty(true)
   }
-  async function action(operation: () => Promise<void>) {
+  async function action(operation: () => Promise<void>, origin?: 'course-settings') {
     setActionBusy(true); setError(''); setNotice('')
-    try { await operation() } catch (reason) { setError(message(reason)) } finally { setActionBusy(false) }
+    try { await operation() } catch (reason) {
+      const detail = message(reason)
+      setError(origin ? { origin, detail } : detail)
+    } finally { setActionBusy(false) }
   }
   async function readActivitySource(id: string, intent: SourceIntent) {
     const work = record.current
@@ -423,11 +429,15 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
   const lessonForm = kind === 'lesson_plan' ? prep.form : null
   const lessonLibrary = workspaceView === 'lessons'
   const assignmentQueue = workspaceView === 'assignments'
+  // Settings can open over any tab. Its failure belongs to the save, not to the tab beneath it.
+  const actionError = typeof error === 'string'
+    ? (error && (review || assignmentQueue) ? assignment.problem(error) : error)
+    : courseSettings.saveProblem(error.detail)
   const activityState = (item: TeachingActivity) => (item.kind === 'lesson_plan' || item.kind === 'assignment_review' ? assignment.states : stateNames)[item.state]
   const rubric = input.rubric ?? defaultRubric
   const libraryItems = items.filter((item) => (workspaceView === 'lessons' ? item.kind === 'lesson_plan' : workspaceView === 'assignments' ? item.kind === 'assignment_review' : item.kind === 'learning_check') && (!recordQuery || (item.input.title || item.input.objectives || '').includes(recordQuery)))
   return <section className="teacher-teaching" aria-label={prep.workspace}>
-    <header className="classroom-heading"><div><span className="classroom-eyebrow">教学工作区</span><h3>备课、批改与教学反馈</h3><p>从课程资料出发，把备课、作业反馈与下一次教学连在一起。</p></div><button type="button" className="qx-button" onClick={() => { if (leave()) { setShowSettings(!showSettings); setActive(null); setForm(false); setDirty(false) } }}><SlidersHorizontalIcon size={17} />课程教学要求</button></header>
+    <header className="classroom-heading"><div><span className="classroom-eyebrow">教学工作区</span><h3>备课、批改与教学反馈</h3><p>从课程资料出发，把备课、作业反馈与下一次教学连在一起。</p></div><button type="button" className="qx-button" onClick={() => { if (leave()) { setShowSettings(!showSettings); setActive(null); setForm(false); setDirty(false) } }}><SlidersHorizontalIcon size={17} />{courseSettings.title}</button></header>
     {loading ? <BrandLoading compact message="正在读取教学工作区…" /> : busy ? <BrandLoading compact message="正在处理教学记录…" /> : null}
     <div className="classroom-overview" aria-label="教学概览">
       <div><BookOpenIcon size={20} /><span>备课文稿<strong>{hasItemCounts ? <>{items.filter((item) => item.kind === 'lesson_plan').length}<small>份</small></> : '—'}</strong></span></div>
@@ -449,14 +459,14 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
     {settingsError && <p role="alert">{settingsError}</p>}
     {activitiesRead.state === 'error' && activitiesRead.overviewMessage && <p role="alert">{activitiesRead.overviewMessage}</p>}
     {summaryRead.state === 'error' && summaryRead.overviewMessage && <p role="alert">{summaryRead.overviewMessage}</p>}
-    {error && <p role="alert">{review || assignmentQueue ? assignment.problem(error) : error}</p>}{notice && <p role="status">{notice}</p>}
+    {actionError && <p role="alert">{actionError}</p>}{notice && <p role="status">{notice}</p>}
     {showSettings && settings && <form className="courses-page__form" onSubmit={(e) => { e.preventDefault(); void action(async () => {
-      setSettings(await updateTeachingSettings(course.id, { version: settings.version, objectives: settings.objectives, rubric: settings.rubric.length ? settings.rubric : defaultRubric })); setDirty(false); setNotice('课程要求已保存。')
-    }) }}>
-      <h3>课程教学要求</h3>
-      <label>默认教学目标<textarea value={settings.objectives} onChange={(e) => { setSettings({ ...settings, objectives: e.target.value }); setDirty(true) }} /></label>
-      <RubricFields rubric={settings.rubric.length ? settings.rubric : defaultRubric} onChange={(next) => { setSettings({ ...settings, rubric: next }); setDirty(true) }} />
-      <button className="qx-button" disabled={busy}>保存课程要求</button>
+      setSettings(await updateTeachingSettings(course.id, { version: settings.version, objectives: settings.objectives, rubric: settings.rubric.length ? settings.rubric : defaultRubric })); setDirty(false); setNotice(courseSettings.saved)
+    }, 'course-settings') }}>
+      <h3>{courseSettings.title}</h3>
+      <label>{courseSettings.defaultObjectives}<textarea value={settings.objectives} onChange={(e) => { setSettings({ ...settings, objectives: e.target.value }); setDirty(true) }} /></label>
+      <RubricFields labels={courseSettings.rubric} rubric={settings.rubric.length ? settings.rubric : defaultRubric} onChange={(next) => { setSettings({ ...settings, rubric: next }); setDirty(true) }} />
+      <button className="qx-button" disabled={busy}>{courseSettings.save}</button>
     </form>}
     {workspaceView === 'overview' && !form && !active && !showSettings && <section className="classroom-brief"><div className="classroom-section-title"><span><BookOpenIcon size={18} />课堂准备</span><small>从目标到课堂成果</small></div><h4>{settings?.objectives ? '本课程的教学目标' : '为下一次教学做好准备'}</h4><p>{settings?.objectives || '确定教学目标，选择本次讲义，生成可继续编辑和导出的课堂教案。'}</p><ol className="classroom-process"><li><span>1</span><div><strong>明确目标</strong><small>设定课时与学生基础</small></div></li><li><span>2</span><div><strong>结合资料</strong><small>选择讲义与课堂案例</small></div></li><li><span>3</span><div><strong>形成教案</strong><small>编辑、修订与 Word 导出</small></div></li></ol><div className="classroom-brief-footer"><span><FilesIcon size={16} />{course.documents.length} 份课程资料</span><span>教学要求 · 版本 {settings?.version ?? 0}</span></div></section>}
     {form && <form className="courses-page__form" onSubmit={(e) => { e.preventDefault(); void saveDraft(true) }}>
@@ -554,10 +564,12 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
   </section>
 }
 
-function RubricFields({ rubric, onChange }: { rubric: RubricDimension[]; onChange: (rubric: RubricDimension[]) => void }) {
-  return <fieldset><legend>评价标准（3—5项）</legend>{rubric.map((dimension, i) => <div className="teaching-rubric" key={dimension.id}>
-    <label>维度 {i + 1}<input required value={dimension.title} onChange={(e) => onChange(rubric.map((d, j) => j === i ? { ...d, title: e.target.value } : d))} /></label>
-    <label>满分<input type="number" min={1} max={1000} value={dimension.max_score} onChange={(e) => onChange(rubric.map((d, j) => j === i ? { ...d, max_score: Number(e.target.value) } : d))} /></label>
-    {rubric.length > 3 && <button type="button" className="courses-page__text-button" onClick={() => onChange(rubric.filter((_, j) => j !== i))}>移除</button>}
-  </div>)}{rubric.length < 5 && <button type="button" className="courses-page__text-button" onClick={() => onChange([...rubric, { id: crypto.randomUUID(), title: '', max_score: 10 }])}>添加维度</button>}</fieldset>
+function RubricFields({ rubric, onChange, labels }: {
+  rubric: RubricDimension[]; onChange: (rubric: RubricDimension[]) => void; labels?: TeacherSettingsRubricCopy
+}) {
+  return <fieldset><legend>{labels?.legend ?? '评价标准（3—5项）'}</legend>{rubric.map((dimension, i) => <div className="teaching-rubric" key={dimension.id}>
+    <label>{labels?.dimension(i + 1) ?? `维度 ${i + 1}`}<input required value={dimension.title} onChange={(e) => onChange(rubric.map((d, j) => j === i ? { ...d, title: e.target.value } : d))} /></label>
+    <label>{labels?.maxScore ?? '满分'}<input type="number" min={1} max={1000} value={dimension.max_score} onChange={(e) => onChange(rubric.map((d, j) => j === i ? { ...d, max_score: Number(e.target.value) } : d))} /></label>
+    {rubric.length > 3 && <button type="button" className="courses-page__text-button" onClick={() => onChange(rubric.filter((_, j) => j !== i))}>{labels?.remove ?? '移除'}</button>}
+  </div>)}{rubric.length < 5 && <button type="button" className="courses-page__text-button" onClick={() => onChange([...rubric, { id: crypto.randomUUID(), title: '', max_score: 10 }])}>{labels?.add ?? '添加维度'}</button>}</fieldset>
 }
