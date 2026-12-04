@@ -54,6 +54,7 @@ class AgentResearchWorkflow:
         research_start: ResearchStartApplication,
         allows_model_phenomenon: Callable[[UUID, ConfirmedPhenomenonSnapshot], bool] | None = None,
         allows_saved_model_result: Callable[[UUID, MatchRunSnapshot], bool] | None = None,
+        requires_human_theory_plan_receipt: Callable[[], bool] | None = None,
     ) -> None:
         self._bindings = bindings
         self._tasks = tasks
@@ -63,6 +64,7 @@ class AgentResearchWorkflow:
         self._research_start = research_start
         self._allows_model_phenomenon = allows_model_phenomenon
         self._allows_saved_model_result = allows_saved_model_result
+        self._requires_human_theory_plan_receipt = requires_human_theory_plan_receipt
 
     def restore(self, *, user_id: UUID, conversation_id: UUID) -> dict[str, object]:
         task_id = self._bindings.get_research_task_id(
@@ -258,6 +260,14 @@ class AgentResearchWorkflow:
         plan_id: str, content_hash: str, decisions: list[dict[str, object]],
         use_assignments: list[dict[str, object]], relations: list[dict[str, object]],
     ) -> dict[str, object]:
+        # Applies to any caller of the old writer, including restored/queued model
+        # attempts. It need not trust the route, current tool args or old checkpoints.
+        if self._requires_human_theory_plan_receipt and self._requires_human_theory_plan_receipt():
+            return {
+                "status": "draft",
+                "error": "human_theory_plan_receipt_required",
+                "message": "请在当前展示的方案上通过聊天确认保存。",
+            }
         pending = self._displayed_plan(user_id=user_id, conversation_id=conversation_id)
         run = self._bindings.find_run_by_id(user_id=user_id, run_id=agent_run_id)
         conversation = self._bindings.get(user_id=user_id, conversation_id=conversation_id)

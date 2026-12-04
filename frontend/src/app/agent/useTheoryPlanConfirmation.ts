@@ -2,7 +2,7 @@ import { QueryClientContext } from '@tanstack/react-query'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import type { AccountSession } from '../../modules/account'
 import {
-  confirmPresentedTheoryPlan, readTheoryConfirmationCapability, type AgentConversation, type AgentTurn,
+  applyTheoryPlanConfirmationReceipt, confirmPresentedTheoryPlan, readTheoryConfirmationCapability, type AgentConversation, type AgentTurn,
 } from '../../modules/research-agent'
 import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { DELETED_MATERIAL_ANSWER } from './conversationEventReducer'
@@ -11,9 +11,10 @@ type Shown = NonNullable<AgentTurn['theory_plan_presentation']>
 type Scope = { key: string; taskId: string; conversationId: string }
 type Snapshot = { fingerprint: string; scope: Scope; shown: Readonly<Shown> }
 type Anchor = { element: HTMLDivElement; snapshot: Snapshot }
-type Attempt = { fingerprint: string; key: string; controller?: AbortController }
-type Capability = 'checking' | 'enabled' | 'legacy' | 'unavailable'
-type BoundDraft = { fingerprint: string; key?: string }
+type BoundDraft = { fingerprint: string; key?: string; apply?: true; receiptId?: string }
+type Attempt = BoundDraft & { key: string; controller?: AbortController; appliedPlanId?: string }
+type Capability = 'checking' | 'enabled' | 'apply' | 'legacy' | 'unavailable'
+type Outcome = { fingerprint: string; kind: 'recorded' | 'applied' }
 
 function draftStorageKey(scopeKey: string) {
   return 'qunxue.presentation-confirmation.tab.v1:' + scopeKey
@@ -25,8 +26,11 @@ function readBoundDraft(scopeKey: string | null): BoundDraft | null {
     const item: unknown = JSON.parse(sessionStorage.getItem(draftStorageKey(scopeKey)) ?? 'null')
     if (item && typeof item === 'object' && 'fingerprint' in item
       && typeof item.fingerprint === 'string' && item.fingerprint) {
+      const key = 'key' in item && typeof item.key === 'string' ? item.key : undefined
+      const apply = 'apply' in item && item.apply === true
+      const receiptId = apply && key && 'receiptId' in item && typeof item.receiptId === 'string' ? item.receiptId : undefined
       return { fingerprint: item.fingerprint,
-        ...('key' in item && typeof item.key === 'string' ? { key: item.key } : {}) }
+        ...(key ? { key } : {}), ...(apply ? { apply: true } : {}), ...(receiptId ? { receiptId } : {}) }
     }
   } catch { /* Storage is not a source of approval. */ }
   return null
@@ -40,18 +44,26 @@ function keepBoundDraft(scopeKey: string, bound: BoundDraft | null) {
   } catch { return false }
 }
 
+function keepAttempt(scopeKey: string, { fingerprint, key, apply, receiptId }: Attempt) {
+  return keepBoundDraft(scopeKey, { fingerprint, key, apply, receiptId })
+}
+
 const copy = {
   zh: {
     notShown: '请核对当前展示的方案，再重新输入「确认」。',
     unavailable: '暂时无法核对这次确认，请保留原输入后重试。',
     conflict: '这版方案已变更或已处理。请核对当前展示的方案。',
     recorded: '已记录你对这版方案的确认。',
+    applied: '已正式确认这版理论方案。',
+    applyUnavailable: '已记录这次确认。暂时无法核对正式方案，请保留原输入后重试。',
   },
   en: {
     notShown: 'Review the displayed proposal, then enter “确认” again.',
     unavailable: 'Confirmation is temporarily unavailable. Your input is still here; please retry.',
     conflict: 'This proposal changed or was already handled. Review the currently displayed version.',
     recorded: 'Your confirmation was recorded for this version.',
+    applied: 'This version is now the confirmed theory plan.',
+    applyUnavailable: 'Your confirmation was recorded. The formal plan could not be verified; keep your input and retry.',
   },
 }
 
@@ -118,10 +130,10 @@ export function useTheoryPlanConfirmation({
     })
     setCapability({ key: scope.key, value: 'checking' })
     void readTheoryConfirmationCapability(scope.conversationId, scope.taskId, controller.signal).then(
-      (enabled) => {
+      ({ enabled, applyEnabled }) => {
         if (controller.signal.aborted || !activeAccountMatches()) return
         if (enabled) optedIn.current = scope.key
-        setCapability({ key: scope.key, value: enabled ? 'enabled' : 'legacy' })
+        setCapability({ key: scope.key, value: applyEnabled ? 'apply' : enabled ? 'enabled' : 'legacy' })
       },
       () => {
         if (!controller.signal.aborted && activeAccountMatches()) {
@@ -145,7 +157,7 @@ export function useTheoryPlanConfirmation({
   const edited = useRef({ revision: 0, generation: '', chosenNewFlow: false })
   const attempt = useRef<Attempt | null>(null)
   const armedSubmitter = useRef<HTMLButtonElement | null>(null)
-  const [recorded, setRecorded] = useState<string | null>(null)
+  const [outcome, setOutcome] = useState<Outcome | null>(null)
 
   const markdownRef = useCallback((element: HTMLDivElement | null) => {
     if (element && snapshot) mountedAnchor.current = { snapshot, element }
@@ -164,12 +176,14 @@ export function useTheoryPlanConfirmation({
   function trackEdit(value: string, trusted: boolean) {
     const exactText = value.trim() === '确认'
     const generation = trusted && exactText ? committed()?.snapshot.fingerprint ?? '' : ''
-    const chosen = trusted && Boolean(generation && mode === 'enabled')
+    const chosen = trusted && Boolean(generation && (mode === 'enabled' || mode === 'apply'))
     if (trusted && boundScopeKey) {
       if (!exactText) keepBoundDraft(boundScopeKey, null)
       else if (chosen) {
         const previous = readBoundDraft(boundScopeKey)
-        if (previous?.fingerprint !== generation) keepBoundDraft(boundScopeKey, { fingerprint: generation })
+        if (previous?.fingerprint !== generation) {
+          keepBoundDraft(boundScopeKey, { fingerprint: generation, ...(mode === 'apply' ? { apply: true } : {}) })
+        }
       }
     }
     edited.current = {
@@ -177,7 +191,7 @@ export function useTheoryPlanConfirmation({
       generation,
       chosenNewFlow: trusted ? exactText && (chosen || edited.current.chosenNewFlow) : edited.current.chosenNewFlow,
     }
-    if (trusted) setRecorded(null)
+    if (trusted) setOutcome(null)
   }
 
   function armForm(event: MouseEvent<HTMLButtonElement>) {
@@ -196,20 +210,24 @@ export function useTheoryPlanConfirmation({
   }
 
   function intercept(
-    message: string, trusted: boolean, callbacks: { blocked: (message: string) => void; accepted: () => void },
+    message: string, trusted: boolean, callbacks: { blocked: (message: string) => void; accepted: (theoryPlanId?: string) => void },
   ): boolean {
     if (message !== '确认') return false
     const restored = readBoundDraft(boundScopeKey)
     const alreadyChosen = edited.current.chosenNewFlow || Boolean(restored)
     if (!alreadyChosen && (!researchStandardUnfocused || !reviewContext)) return false
     if (mode === 'legacy' && !alreadyChosen && optedIn.current !== scope?.key && activeAccountMatches()) return false
-    if (mode !== 'enabled') {
-      callbacks.blocked(text.unavailable)
+    if (mode !== 'enabled' && mode !== 'apply') {
+      callbacks.blocked(restored?.receiptId ? text.applyUnavailable : text.unavailable)
       if (trusted && mode === 'unavailable') retryCapability(generation => generation + 1)
       return true
     }
     const anchor = committed()
-    if (!trusted || !anchor || edited.current.generation !== anchor.snapshot.fingerprint) {
+    const saved = restored?.fingerprint === anchor?.snapshot.fingerprint ? restored : null
+    // After reload, a deliberate retry may reuse a previously dispatched
+    // application, only while the same actual presentation is mounted.
+    const retryingApplication = saved?.apply && saved.key
+    if (!trusted || !anchor || (edited.current.generation !== anchor.snapshot.fingerprint && !retryingApplication)) {
       callbacks.blocked(text.notShown)
       return true
     }
@@ -217,14 +235,34 @@ export function useTheoryPlanConfirmation({
     let intent = attempt.current
     if (!intent || intent.fingerprint !== fingerprint) {
       intent?.controller?.abort()
-      intent = { fingerprint,
-        key: restored?.fingerprint === fingerprint && restored.key ? restored.key : crypto.randomUUID() }
+      intent = {
+        fingerprint,
+        key: saved?.key ?? crypto.randomUUID(),
+        ...(saved ? (saved.apply ? { apply: true, receiptId: saved.receiptId } : {}) : (mode === 'apply' ? { apply: true } : {})),
+      }
       attempt.current = intent
     }
     if (intent.controller && !intent.controller.signal.aborted) return true
+    if (intent.apply && mode !== 'apply') {
+      callbacks.blocked(intent.receiptId ? text.applyUnavailable : text.unavailable)
+      retryCapability(generation => generation + 1)
+      return true
+    }
+    if (intent.appliedPlanId) {
+      if (restored && (!saved?.apply || (saved.key && saved.key !== intent.key)
+        || (saved.receiptId && saved.receiptId !== intent.receiptId))) {
+        callbacks.blocked(text.notShown)
+        return true
+      }
+      edited.current.chosenNewFlow = false
+      keepBoundDraft(current.key, null)
+      setOutcome({ fingerprint, kind: 'applied' })
+      callbacks.accepted()
+      return true
+    }
     edited.current.chosenNewFlow = true
-    if (!keepBoundDraft(current.key, { fingerprint, key: intent.key })) {
-      callbacks.blocked(text.unavailable)
+    if (!keepAttempt(current.key, intent)) {
+      callbacks.blocked(intent.receiptId ? text.applyUnavailable : text.unavailable)
       return true
     }
     const controller = new AbortController()
@@ -234,28 +272,44 @@ export function useTheoryPlanConfirmation({
     const unwatch = query?.getQueryCache().subscribe(() => {
       if (!activeAccountMatches()) controller.abort()
     })
-    setRecorded(null)
+    setOutcome(null)
     const resultStillBelongs = () => !controller.signal.aborted && attempt.current === flight
       && edited.current.revision === revision && committed()
-    void confirmPresentedTheoryPlan({
-      conversationId: current.conversationId, taskId: current.taskId, shown, idempotencyKey: intent.key,
-    }, controller.signal).then((result) => {
-      if (!resultStillBelongs()) return
-      if (result.kind === 'recorded') {
-        edited.current.chosenNewFlow = false
-        keepBoundDraft(current.key, null)
-        setRecorded(fingerprint)
-        callbacks.accepted()
-      } else callbacks.blocked(result.status === 409 ? text.conflict : text.unavailable)
-    }, () => {
-      if (resultStillBelongs()) callbacks.blocked(text.unavailable)
-    }).finally(() => {
-      unwatch?.()
-      if (flight.controller === controller) delete flight.controller
-    })
+    const command = { conversationId: current.conversationId, taskId: current.taskId, idempotencyKey: flight.key }
+    const finish = (theoryPlanId?: string) => {
+      flight.appliedPlanId = theoryPlanId
+      edited.current.chosenNewFlow = false
+      keepBoundDraft(current.key, null)
+      setOutcome({ fingerprint, kind: theoryPlanId ? 'applied' : 'recorded' })
+      callbacks.accepted(theoryPlanId)
+    }
+    void (async () => {
+      try {
+        if (!flight.receiptId) {
+          const issued = await confirmPresentedTheoryPlan({ ...command, shown }, controller.signal)
+          if (!resultStillBelongs()) return
+          if (issued.kind === 'rejected') {
+            callbacks.blocked(issued.status === 409 ? text.conflict : text.unavailable)
+            return
+          }
+          if (!flight.apply) { finish(); return }
+          flight.receiptId = issued.receiptId
+          if (!keepAttempt(current.key, flight)) { callbacks.blocked(text.applyUnavailable); return }
+        }
+        const applied = await applyTheoryPlanConfirmationReceipt({ ...command, receiptId: flight.receiptId }, controller.signal)
+        if (!resultStillBelongs()) return
+        if (applied.kind === 'applied') finish(applied.theoryPlanId)
+        else callbacks.blocked(applied.status === 409 ? text.conflict : text.applyUnavailable)
+      } catch {
+        if (resultStillBelongs()) callbacks.blocked(flight.receiptId ? text.applyUnavailable : text.unavailable)
+      } finally {
+        unwatch?.()
+        if (flight.controller === controller) delete flight.controller
+      }
+    })()
     return true
   }
 
   return { latest, markdownRef: snapshot ? markdownRef : undefined, trackEdit, armForm, consumeForm, intercept,
-    notice: recorded && recorded === snapshot?.fingerprint ? text.recorded : null }
+    notice: outcome && outcome.fingerprint === snapshot?.fingerprint ? text[outcome.kind] : null }
 }

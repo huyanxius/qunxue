@@ -101,6 +101,12 @@ class SqliteTheoryPlanConfirmationStore:
         )
         if evidence is None:
             return None
+        return evidence if self._matches_eligible_version(scope, task, evidence) else None
+
+    def _matches_eligible_version(
+        self, scope: TheoryPlanConfirmationScope, task: ResearchTaskRow,
+        evidence: TheoryPlanPresentationEvidence,
+    ) -> bool:
         shown = evidence.presentation
         if (
             task.current_match_run_id != str(shown.match_run_id)
@@ -108,7 +114,7 @@ class SqliteTheoryPlanConfirmationStore:
                 user_id=scope.user_id, match_run_id=shown.match_run_id
             )
         ):
-            return None
+            return False
         match = SqliteMatchRunRepository(self._session).get(shown.match_run_id)
         if (
             match is None
@@ -122,19 +128,17 @@ class SqliteTheoryPlanConfirmationStore:
                 and not match.partial_completion_acknowledged
             )
         ):
-            return None
+            return False
         release = self._session.get(KnowledgeReleaseRow, shown.knowledge_release_id)
-        if (
-            release is None
-            or release.level != KnowledgeReleaseLevel.FINAL.value
-            or release.build_config_version != _PRE_REVIEWED_BUILD_CONFIG_VERSION
-            or release.content_hash != evidence.release_hash
-            or match.knowledge_release.knowledge_release_id != release.knowledge_release_id
-            or match.knowledge_release.content_hash != release.content_hash
-            or not self._allows_match(scope.user_id, match)
-        ):
-            return None
-        return evidence
+        return (
+            release is not None
+            and release.level == KnowledgeReleaseLevel.FINAL.value
+            and release.build_config_version == _PRE_REVIEWED_BUILD_CONFIG_VERSION
+            and release.content_hash == evidence.release_hash
+            and match.knowledge_release.knowledge_release_id == release.knowledge_release_id
+            and match.knowledge_release.content_hash == release.content_hash
+            and self._allows_match(scope.user_id, match)
+        )
 
     def _latest_confirmable_theory_plan(
         self, *, user_id: UUID, conversation_id: UUID, task_id: UUID, now: datetime,
@@ -183,7 +187,11 @@ class SqliteTheoryPlanConfirmationStore:
         ).all()
         if len(runs) != 1:
             return None
-        run = runs[0]
+        return self._visible_source_evidence(owner, assistant, runs[0])
+
+    def _visible_source_evidence(
+        self, owner: AgentConversationRow, assistant: AgentMessageRow, run: AgentRunRow,
+    ) -> TheoryPlanPresentationEvidence | None:
         evidence = recorded_theory_plan_presentation(
             run, owner=owner.user_id, task_id=owner.current_research_task_id,
             assistant_answer=assistant.content,
@@ -210,24 +218,7 @@ class SqliteTheoryPlanConfirmationStore:
         row = self._session.execute(
             select(receipts).where(*_owned(scope), receipts.c.idempotency_key == idempotency_key)
         ).mappings().one_or_none()
-        if row is None:
-            return None
-        return TheoryPlanReceiptRecord(
-            receipt=_receipt(row),
-            evidence=TheoryPlanPresentationEvidence(
-                presentation=AgentTheoryPlanPresentation(
-                    proposal_id=UUID(row["proposal_id"]),
-                    proposal_hash=row["proposal_hash"],
-                    source_run_id=UUID(row["source_agent_run_id"]),
-                    source_turn_id=UUID(row["source_turn_id"]),
-                    match_run_id=UUID(row["match_run_id"]),
-                    match_snapshot_version=row["match_snapshot_version"],
-                    knowledge_release_id=row["knowledge_release_id"],
-                ),
-                release_hash=row["knowledge_release_hash"],
-            ),
-            request_hash=row["request_hash"],
-        )
+        return _receipt_record(row) if row is not None else None
 
     def has_receipt_for_version(
         self, scope: TheoryPlanConfirmationScope, shown: AgentTheoryPlanPresentation,
@@ -289,6 +280,25 @@ def _owned(scope: TheoryPlanConfirmationScope):
         receipts.c.user_id == str(scope.user_id),
         receipts.c.conversation_id == str(scope.conversation_id),
         receipts.c.task_id == str(scope.task_id),
+    )
+
+
+def _receipt_record(row: RowMapping) -> TheoryPlanReceiptRecord:
+    return TheoryPlanReceiptRecord(
+        receipt=_receipt(row),
+        evidence=TheoryPlanPresentationEvidence(
+            presentation=AgentTheoryPlanPresentation(
+                proposal_id=UUID(row["proposal_id"]),
+                proposal_hash=row["proposal_hash"],
+                source_run_id=UUID(row["source_agent_run_id"]),
+                source_turn_id=UUID(row["source_turn_id"]),
+                match_run_id=UUID(row["match_run_id"]),
+                match_snapshot_version=row["match_snapshot_version"],
+                knowledge_release_id=row["knowledge_release_id"],
+            ),
+            release_hash=row["knowledge_release_hash"],
+        ),
+        request_hash=row["request_hash"],
     )
 
 

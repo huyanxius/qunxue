@@ -1,5 +1,6 @@
 import {
   saveCanvasNode as saveNode,
+  applyTheoryPlanConfirmationReceipt as applyTheoryReview,
   confirmPresentedTheoryPlan as confirmTheoryReview,
   readTheoryConfirmationCapability as readTheoryReview,
   confirmResearchStartProposal as confirmStartProposal,
@@ -75,4 +76,8 @@ export function readTheoryConfirmationCapability(...args: Parameters<typeof read
 
 export function confirmPresentedTheoryPlan(...args: Parameters<typeof confirmTheoryReview>) {
   return confirmTheoryReview(...args)
+}
+
+export function applyTheoryPlanConfirmationReceipt(...args: Parameters<typeof applyTheoryReview>) {
+  return applyTheoryReview(...args)
 }

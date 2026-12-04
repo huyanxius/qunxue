@@ -1046,6 +1046,7 @@ type ResearchAgentConversationPageProps = {
   documentVersion?: number | null
   theoryPlanId?: string | null
   onTurnCompleted?: () => void
+  onTheoryPlanApplied?: () => void
   onConversationStarted?: (identity: { conversation_id: string; task_id: string | null }) => void
   onConversationChange?: (conversation: AgentConversation) => void
   onStreamingTurnChange?: (turn: ResearchCanvasStreamingTurn | null) => void
@@ -1077,6 +1078,7 @@ export function ResearchAgentConversationPage({
   documentVersion = null,
   theoryPlanId = null,
   onTurnCompleted,
+  onTheoryPlanApplied,
   onConversationChange,
   onConversationStarted,
   onStreamingTurnChange,
@@ -2100,7 +2102,11 @@ export function ResearchAgentConversationPage({
     if (theoryConfirmation.intercept(normalized, trustedHumanActivation && !stream.connected
       && !researchEntryAbortController.current && !streamingTurnRef.current, {
       blocked: setError,
-      accepted: () => { setError(null); updateDraft('') },
+      accepted: (appliedTheoryPlanId) => {
+        setError(null)
+        updateDraft('')
+        if (appliedTheoryPlanId) onTheoryPlanApplied?.()
+      },
     })) return
     const attempt = failedTurnAttempt.current
     void submitQuestion(normalized, attempt?.question === normalized ? attempt.idempotencyKey : undefined)

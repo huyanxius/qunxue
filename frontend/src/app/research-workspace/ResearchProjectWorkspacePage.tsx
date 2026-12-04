@@ -436,6 +436,10 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
                 citationRequest={citationRequest}
                 enableResearchGuidance={Boolean(navigationData.phenomenon_summary)}
                 onTurnCompleted={() => setCenterRefreshKey((value) => value + 1)}
+                onTheoryPlanApplied={() => {
+                  void navigation.refetch()
+                  setCenterRefreshKey((value) => value + 1)
+                }}
                 composerAriaLabel={copy.discussTool(tool)}
               />
             </div>
