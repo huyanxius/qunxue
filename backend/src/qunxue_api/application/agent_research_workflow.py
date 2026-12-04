@@ -66,6 +66,11 @@ class AgentResearchWorkflow:
         self._allows_saved_model_result = allows_saved_model_result
         self._requires_human_theory_plan_receipt = requires_human_theory_plan_receipt
 
+    @property
+    def theory_plan_requires_human_receipt(self) -> bool:
+        policy = self._requires_human_theory_plan_receipt
+        return policy is not None and policy()
+
     def restore(self, *, user_id: UUID, conversation_id: UUID) -> dict[str, object]:
         task_id = self._bindings.get_research_task_id(
             user_id=user_id, conversation_id=conversation_id
@@ -262,7 +267,7 @@ class AgentResearchWorkflow:
     ) -> dict[str, object]:
         # Applies to any caller of the old writer, including restored/queued model
         # attempts. It need not trust the route, current tool args or old checkpoints.
-        if self._requires_human_theory_plan_receipt and self._requires_human_theory_plan_receipt():
+        if self.theory_plan_requires_human_receipt:
             return {
                 "status": "draft",
                 "error": "human_theory_plan_receipt_required",
