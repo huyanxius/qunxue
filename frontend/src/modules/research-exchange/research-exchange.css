@@ -2,7 +2,7 @@
   width: min(820px, 100%);
   min-height: 100%;
   margin-inline: auto;
-  padding: 26px clamp(18px, 4vw, 40px) 48px;
+  padding: 26px clamp(18px, 4vw, 40px) var(--qx-space-12);
   color: var(--qx-color-ink);
 }
 
@@ -26,14 +26,14 @@
 .research-exchange__actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--qx-space-3);
   margin-top: 18px;
 }
 
 .research-exchange__actions article {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 10px 12px;
+  gap: 10px var(--qx-space-3);
   align-items: start;
   padding: 17px;
   border: 1px solid var(--qx-color-rule);
@@ -45,7 +45,7 @@
 .research-exchange__actions h3,
 .research-exchange__audit h3,
 .research-exchange__preview h3 { font-size: var(--qx-text-body); line-height: var(--qx-text-body--line-height); font-weight: 650; }
-.research-exchange__actions p { margin-top: 4px; color: var(--qx-color-muted); font-size: var(--qx-text-meta); line-height: 1.55; }
+.research-exchange__actions p { margin-top: var(--qx-space-1); color: var(--qx-color-muted); font-size: var(--qx-text-meta); line-height: 1.55; }
 .research-exchange__actions button,
 .research-exchange__actions label { grid-column: 2; width: fit-content; }
 .research-exchange__actions label.is-disabled { cursor: wait; opacity: .62; }
@@ -59,9 +59,9 @@
 .research-exchange__notice {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 12px;
-  padding: 11px 12px;
+  gap: var(--qx-space-2);
+  margin-top: var(--qx-space-3);
+  padding: 11px var(--qx-space-3);
   color: var(--qx-color-notice);
   font-size: var(--qx-text-meta);
   line-height: var(--qx-text-meta--line-height);
@@ -72,31 +72,31 @@
 .research-exchange__preview {
   display: grid;
   grid-template-columns: minmax(160px, 1fr) minmax(260px, 1.4fr);
-  gap: 16px 24px;
+  gap: var(--qx-space-4) var(--qx-space-6);
   align-items: center;
-  margin-top: 16px;
+  margin-top: var(--qx-space-4);
   padding: 17px;
   border-radius: var(--qx-radius-control);
   background: var(--qx-color-surface-muted);
 }
 
 .research-exchange__preview > div span { color: var(--qx-color-muted); font-size: var(--qx-text-locator); font-weight: 700; letter-spacing: .08em; }
-.research-exchange__preview h3 { margin-top: 4px; font-size: var(--qx-text-title); }
+.research-exchange__preview h3 { margin-top: var(--qx-space-1); font-size: var(--qx-text-title); }
 .research-exchange__preview > div p,
 .research-exchange__preview > p { margin-top: 5px; color: var(--qx-color-muted); font-size: var(--qx-text-locator); }
 .research-exchange__preview > p { grid-column: 1 / -1; }
 .research-exchange__preview dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; }
-.research-exchange__preview dl div { padding: 0 12px; border-left: 1px solid var(--qx-color-rule); }
+.research-exchange__preview dl div { padding: 0 var(--qx-space-3); border-left: 1px solid var(--qx-color-rule); }
 .research-exchange__preview dt { color: var(--qx-color-muted); font-size: var(--qx-text-locator); }
 .research-exchange__preview dd { margin: 3px 0 0; font-family: var(--qx-font-reading); font-size: var(--qx-text-title); }
 
-.research-exchange__audit { margin-top: 24px; }
+.research-exchange__audit { margin-top: var(--qx-space-6); }
 .research-exchange__audit > p { margin-top: 10px; color: var(--qx-color-muted); font-size: var(--qx-text-meta); }
 .research-exchange__audit ol { margin: 10px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--qx-color-rule); }
 .research-exchange__audit li {
   display: grid;
   grid-template-columns: minmax(180px, 1fr) auto auto;
-  gap: 16px;
+  gap: var(--qx-space-4);
   padding: 10px 2px;
   border-bottom: 1px solid var(--qx-color-rule);
   color: var(--qx-color-muted);
@@ -105,7 +105,7 @@
 .research-exchange__audit code { color: var(--qx-color-ink); font-size: var(--qx-text-locator); }
 
 @media (max-width: 760px) {
-  .research-exchange { padding: 22px 16px 36px; }
+  .research-exchange { padding: 22px var(--qx-space-4) 36px; }
   .research-exchange__actions { grid-template-columns: 1fr; }
   .research-exchange__preview { grid-template-columns: 1fr; }
   .research-exchange__preview > p { grid-column: 1; }
