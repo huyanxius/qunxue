@@ -8,6 +8,7 @@ dependencies = [
     "alembic>=1.18.5",
     "argon2-cffi>=25.1.0",
     "bibtexparser>=1.4.4,<2.0",
+    "cryptography>=51,<52",
     "fastapi>=0.140.7",
     "httpx>=0.28,<1",
     "markdown-it-py>=4.0.0",
