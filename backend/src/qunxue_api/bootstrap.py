@@ -798,12 +798,17 @@ def create_app(
         ResearchProjectExchangeApplication
     ]:
         with resolved_database.session() as session:
+            documents = ResearchDocumentService(
+                repository=SqliteResearchDocumentRepository(session)
+            )
+            document_application = build_research_document_application(session, documents=documents)
             yield ResearchProjectExchangeApplication(
                 research_tasks=SqliteResearchTaskRepository(session),
                 materials=SqliteResearchMaterialRepository(session),
                 professional_archive=SqliteProfessionalMaterialRepository(session),
                 analysis=SqliteResearchAnalysisRepository(session),
-                documents=SqliteResearchDocumentRepository(session),
+                list_documents_for_task=document_application.list_for_task,
+                export_document_markdown=documents.export_markdown,
                 cycles=SqliteResearchCycleRepository(session),
                 audit=SqliteResearchProjectAuditRepository(session),
                 project_mapper=map_published_qunxue_project,
@@ -897,34 +902,40 @@ def create_app(
 
     app.state.research_start_application_scope = research_start_application_scope
 
+    def build_research_document_application(
+        session, *, documents: ResearchDocumentService
+    ) -> ResearchDocumentApplication:
+        match_runs = SqliteMatchRunRepository(session)
+        method_plans = SqliteMethodPlanRepository(session)
+        method_plan_service = MethodPlanService(method_plans)
+        matching_requests = SqliteMatchingRequestRepository(session)
+        proposals = SqliteResearchDocumentProposalRepository(session)
+        analysis_application = build_research_analysis_application(session)
+        return ResearchDocumentApplication(
+            documents=documents,
+            research_tasks=SqliteResearchTaskRepository(session),
+            mutations=SqliteResearchDocumentMutationRepository(session),
+            get_theory_plan=match_runs.get_confirmed_plan,
+            get_match_run=match_runs.get,
+            list_proposals_for_task=proposals.list_for_task,
+            list_actionable_proposals_for_task=proposals.list_actionable_for_task,
+            owns_match_run=matching_requests.owns,
+            formal_analysis_handoff=analysis_application.formal_handoff,
+            get_method_plan=method_plans.latest_for_task,
+            invalidate_method_plan=(
+                lambda task_id, reason: method_plan_service.mark_stale_for_task(
+                    task_id=task_id, reason=reason
+                )
+            ),
+        )
+
     @contextmanager
     def research_document_application_scope() -> Iterator[ResearchDocumentApplication]:
         with resolved_database.session() as session:
-            match_runs = SqliteMatchRunRepository(session)
-            method_plans = SqliteMethodPlanRepository(session)
-            method_plan_service = MethodPlanService(method_plans)
-            matching_requests = SqliteMatchingRequestRepository(session)
-            proposals = SqliteResearchDocumentProposalRepository(session)
-            analysis_application = build_research_analysis_application(session)
-            yield ResearchDocumentApplication(
-                documents=ResearchDocumentService(
-                    repository=SqliteResearchDocumentRepository(session)
-                ),
-                research_tasks=SqliteResearchTaskRepository(session),
-                mutations=SqliteResearchDocumentMutationRepository(session),
-                get_theory_plan=match_runs.get_confirmed_plan,
-                get_match_run=match_runs.get,
-                list_proposals_for_task=proposals.list_for_task,
-                list_actionable_proposals_for_task=proposals.list_actionable_for_task,
-                owns_match_run=matching_requests.owns,
-                formal_analysis_handoff=analysis_application.formal_handoff,
-                get_method_plan=method_plans.latest_for_task,
-                invalidate_method_plan=(
-                    lambda task_id, reason: method_plan_service.mark_stale_for_task(
-                        task_id=task_id, reason=reason
-                    )
-                ),
+            documents = ResearchDocumentService(
+                repository=SqliteResearchDocumentRepository(session)
             )
+            yield build_research_document_application(session, documents=documents)
 
     app.state.research_document_application_scope = research_document_application_scope
 
