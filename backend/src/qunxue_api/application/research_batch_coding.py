@@ -108,7 +108,12 @@ class ResearchBatchCodingApplication:
             total_segments=len(segments),
             now=self._clock(),
         )
-        return self._process(self._batches.add(run), segments=segments)
+        claimed = self._batches.add(run)
+        if claimed.run_id != run.run_id or claimed.status is not BatchCodingStatus.QUEUED:
+            # The request that claimed this intent already recorded its result.
+            # Return that receipt, even if failed, without starting a second attempt.
+            return claimed
+        return self._process(claimed, segments=segments)
 
     def retry(self, *, user_id: UUID, task_id: UUID, run_id: UUID) -> BatchCodingRun:
         self._require_task(user_id, task_id)

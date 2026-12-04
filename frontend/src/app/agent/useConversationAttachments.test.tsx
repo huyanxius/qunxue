@@ -89,6 +89,7 @@ function fakeTransport(surface: Surface = 'personal', deferOriginalContext = fal
   const pending: DelayedResponse[] = []
   const pendingContexts: DelayedResponse[] = []
   const pendingUploads: DelayedUpload[] = []
+  const pendingDetails: DelayedResponse[] = []
   const submitted: string[] = []
   const writes: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -114,6 +115,9 @@ function fakeTransport(surface: Surface = 'personal', deferOriginalContext = fal
       const requestKey = request.headers.get('Idempotency-Key')
       return new Promise<Response>(respond => pendingUploads.push({ signal: request.signal, url: url.pathname, body, requestKey, respond }))
     }
+    if (request.method === 'GET' && /^\/api\/research-tasks\/[^/]+\/materials\/[^/]+$/.test(url.pathname)) {
+      return new Promise<Response>(respond => pendingDetails.push({ signal: request.signal, url: url.pathname, respond }))
+    }
     if (url.pathname === '/api/agent/conversations') {
       const current = conversation(undefined, surface)
       return json({ items: [{ conversation_id: FIRST, title: current.title, updated_at: current.updated_at, turn_count: 1 }] })
@@ -128,7 +132,7 @@ function fakeTransport(surface: Surface = 'personal', deferOriginalContext = fal
     }
     return json({ code: 'not_found' }, 404)
   }))
-  return { pending, pendingContexts, pendingUploads, submitted, writes }
+  return { pending, pendingContexts, pendingUploads, pendingDetails, submitted, writes }
 }
 
 function mount(surface: Surface, userId = 'attachment-fixture-account') {
@@ -434,5 +438,141 @@ describe('conversation attachment upload lifecycle', () => {
       'POST /api/research-tasks/' + FIRST_TASK + '/materials',
       'POST /api/research-tasks/' + FIRST_TASK + '/materials',
     ])
+  })
+})
+
+const WAITING_FILE = '同一份附件.txt'
+const WAITING_ID = 'waiting-for-parse'
+const FIRST_OBSERVATION = '2026-12-02T04:00:00Z'
+const SETTLED_OBSERVATION = '2026-12-02T04:00:02Z'
+
+function observedAttachment(
+  phase: 'queued' | 'ready' | 'failed',
+  updatedAt = phase === 'queued' ? FIRST_OBSERVATION : SETTLED_OBSERVATION,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    material_id: WAITING_ID,
+    task_id: FIRST_TASK,
+    filename: WAITING_FILE,
+    media_type: 'text/plain',
+    size_bytes: 16,
+    status: phase === 'queued' ? 'processing' : phase,
+    version: 1,
+    parse_version: phase === 'ready' ? 1 : null,
+    segment_count: phase === 'ready' ? 2 : 0,
+    updated_at: updatedAt,
+    error_code: phase === 'failed' ? 'no_extractable_text' : null,
+    ingestion_job_id: 'waiting-attachment-job',
+    ingestion_status: phase,
+    ...overrides,
+  }
+}
+
+describe('the current picker and selected attachment share the same parsing observation', () => {
+  async function showWaitingAttachment() {
+    const transport = fakeTransport()
+    const { container } = mount('personal')
+    await screen.findByText('一段用于选择材料的合成对话。')
+    await chooseUpload(container, WAITING_FILE)
+    await waitFor(() => expect(transport.pendingUploads).toHaveLength(1))
+    await emit(transport.pendingUploads[0], json(observedAttachment('queued'), 201))
+    fireEvent.change(screen.getByRole('textbox', { name: '问社会学 Agent' }), { target: { value: '概括合成附件。' } })
+    const picker = await openPicker()
+    await waitFor(() => expect(transport.pending).toHaveLength(1))
+    expect(sendQuestion()).toBeDisabled()
+    return { ...transport, picker, container }
+  }
+
+  it.each([
+    ['ready', '可检索', '已添加'],
+    ['failed', '解析失败，请先在材料库重试', '解析失败'],
+  ] as const)('updates the existing selector when parsing becomes %s without a re-open', async (phase, menuStatus, chipStatus) => {
+    const { pending, pendingDetails, writes, picker, container } = await showWaitingAttachment()
+    const another = { ...observedAttachment('ready'), material_id: 'other', filename: '其它正常的材料.txt' }
+    await emit(pending[0], json({ items: [another, observedAttachment('queued')] }))
+    const choices = within(picker)
+    const row = choices.getByRole('checkbox', { name: /同一份附件/ })
+    const search = choices.getByRole('searchbox', { name: '搜索文件' })
+    act(() => search.focus())
+    expect(row).toBeDisabled()
+    expect(row).toBeChecked()
+    expect(choices.getByText('等待解析，暂时不能附加')).toBeVisible()
+    await waitFor(() => expect(pendingDetails).toHaveLength(1), { timeout: 3200 })
+    await emit(pendingDetails[0], json(observedAttachment(phase, phase === 'failed' ? FIRST_OBSERVATION : undefined)))
+    const attachment = within(container.querySelector('.research-agent-composer__attachments') as HTMLElement)
+    expect(attachment.getByText(chipStatus)).toBeVisible()
+    expect(within(row.closest('label')!).getByText(menuStatus)).toBeVisible()
+    expect(choices.getAllByRole('checkbox')).toEqual([choices.getByRole('checkbox', { name: '其它正常的材料.txt' }), row])
+    expect(search).toHaveFocus()
+    expect(row).toBeChecked()
+    if (phase === 'ready') {
+      expect(row).toBeEnabled()
+      expect(sendQuestion()).toBeEnabled()
+      fireEvent.click(row)
+      expect(row).not.toBeChecked()
+      fireEvent.click(row)
+      expect(row).toBeChecked()
+    } else {
+      expect(row).toBeDisabled()
+      expect(sendQuestion()).toBeDisabled()
+    }
+    expect(pending).toHaveLength(1)
+    expect(pendingDetails).toHaveLength(1)
+    expect(writes).toEqual(['POST /api/agent/material-context', 'POST /api/research-tasks/' + FIRST_TASK + '/materials'])
+  })
+
+  it('keeps the new ready observation when the list fetched earlier responds last', async () => {
+    const { pending, pendingDetails, writes, picker } = await showWaitingAttachment()
+    await waitFor(() => expect(pendingDetails).toHaveLength(1), { timeout: 3200 })
+    await emit(pendingDetails[0], json(observedAttachment('ready')))
+    expect(sendQuestion()).toBeEnabled()
+    const choices = within(picker)
+    expect(choices.getByText('正在加载文件…')).toBeVisible()
+    await emit(pending[0], json({ items: [observedAttachment('queued')] }))
+    expect(choices.getByRole('checkbox', { name: WAITING_FILE })).toBeEnabled()
+    expect(choices.getByText('可检索')).toBeVisible()
+    expect(pending).toHaveLength(1)
+    expect(pendingDetails).toHaveLength(1)
+    expect(writes).toHaveLength(2)
+  })
+
+  it('preserves a newer unsuccessful parse exposed by the real-list contract over a late ready detail', async () => {
+    const { pending, pendingDetails, writes, picker } = await showWaitingAttachment()
+    await waitFor(() => expect(pendingDetails).toHaveLength(1), { timeout: 3200 })
+    const laterAttempt = '2026-12-02T04:00:05Z'
+    await emit(pending[0], json({ items: [observedAttachment('failed', laterAttempt, { ingestion_job_id: 'newer-job' })] }))
+    await emit(pendingDetails[0], json(observedAttachment('ready')))
+    const choices = within(picker)
+    expect(choices.getByRole('checkbox', { name: /同一份附件/ })).toBeDisabled()
+    expect(choices.getByText('解析失败，请先在材料库重试')).toBeVisible()
+    expect(sendQuestion()).toBeDisabled()
+    expect(writes).toHaveLength(2)
+  })
+
+  it('does not add the selected source back into a list that no longer returns it', async () => {
+    const { pending, pendingDetails, picker } = await showWaitingAttachment()
+    await waitFor(() => expect(pendingDetails).toHaveLength(1), { timeout: 3200 })
+    await emit(pending[0], json({ items: [] }))
+    await emit(pendingDetails[0], json(observedAttachment('ready')))
+    const choices = within(picker)
+    expect(choices.getByText('还没有文件，可以直接上传。')).toBeVisible()
+    expect(choices.queryByRole('checkbox', { name: /同一份附件/ })).not.toBeInTheDocument()
+    expect(pending).toHaveLength(1)
+  })
+
+  it('does not carry a prior visit detail into the current picker or its loading state', async () => {
+    const { pending, pendingDetails, writes } = await showWaitingAttachment()
+    await waitFor(() => expect(pendingDetails).toHaveLength(1), { timeout: 3200 })
+    fireEvent.click(history().getByRole('button', { name: '开始新对话' }))
+    expect(pending[0].signal.aborted).toBe(true)
+    const newerPicker = await openPicker()
+    await waitFor(() => expect(pending).toHaveLength(2))
+    await emit(pending[1], list(NEW, 'same-account-other-source'))
+    await emit(pendingDetails[0], json(observedAttachment('ready')))
+    await emit(pending[0], json({ items: [observedAttachment('queued')] }))
+    expect(within(newerPicker).getByRole('checkbox', { name: NEW })).toBeEnabled()
+    expect(screen.queryByText(WAITING_FILE, { exact: true })).not.toBeInTheDocument()
+    expect(writes).toHaveLength(2)
   })
 })
