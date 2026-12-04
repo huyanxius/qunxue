@@ -258,7 +258,7 @@ describe('ResearchDocumentWorkbench', () => {
     expect(screen.getByRole('button', { name: '研究节点：缺少留守家庭的长期观察。' })).toBeVisible()
     expect(screen.getByRole('button', { name: '研究节点：案例比较形成的理论判断' })).toBeVisible()
     expect(screen.queryByRole('button', { name: /尚未确认/ })).not.toBeInTheDocument()
-    expect(researchAnalysisApi.getAnalysisSnapshot).toHaveBeenCalledWith('task-1')
+    expect(researchAnalysisApi.getAnalysisSnapshot).toHaveBeenCalledWith('task-1', expect.any(AbortSignal))
   })
 
   it('lets the Agent panel be resized from the divider', async () => {
