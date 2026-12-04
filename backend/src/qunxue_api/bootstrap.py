@@ -13,6 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from qunxue_api.account_extension import install_account_management, provision_initial_administrator
@@ -843,28 +844,38 @@ def create_app(
         research_project_exchange_application_scope
     )
 
+    def build_research_cycle_application(
+        session: Session,
+        *,
+        task_repository: SqliteResearchTaskRepository,
+        material_repository: SqliteResearchMaterialRepository,
+        matches: SqliteMatchRunRepository,
+    ) -> ResearchCycleApplication:
+        return ResearchCycleApplication(
+            analysis=build_research_analysis_application(
+                session, task_repository=task_repository
+            ),
+            materials=material_repository,
+            professional_materials=ProfessionalMaterialsApplication(
+                archive=SqliteProfessionalMaterialRepository(session),
+                materials=material_repository,
+                research_tasks=task_repository,
+            ),
+            get_theory_plan_for_task=matches.get_confirmed_plan_for_task,
+            snapshots=SqliteResearchCycleRepository(session),
+        )
+
     @contextmanager
     def research_method_plan_application_scope() -> Iterator[ResearchMethodPlanApplication]:
         with resolved_database.session() as session:
             documents = SqliteResearchDocumentRepository(session)
             matches = SqliteMatchRunRepository(session)
             task_repository = SqliteResearchTaskRepository(session)
-            material_repository = SqliteResearchMaterialRepository(session)
-            analysis_application = build_research_analysis_application(
+            cycle_application = build_research_cycle_application(
                 session,
                 task_repository=task_repository,
-            )
-            professional_application = ProfessionalMaterialsApplication(
-                archive=SqliteProfessionalMaterialRepository(session),
-                materials=material_repository,
-                research_tasks=task_repository,
-            )
-            cycle_application = ResearchCycleApplication(
-                analysis=analysis_application,
-                materials=material_repository,
-                professional_materials=professional_application,
-                get_theory_plan_for_task=matches.get_confirmed_plan_for_task,
-                snapshots=SqliteResearchCycleRepository(session),
+                material_repository=SqliteResearchMaterialRepository(session),
+                matches=matches,
             )
             yield ResearchMethodPlanApplication(
                 plans=MethodPlanService(SqliteMethodPlanRepository(session)),
@@ -883,23 +894,11 @@ def create_app(
     @contextmanager
     def research_cycle_application_scope() -> Iterator[ResearchCycleApplication]:
         with resolved_database.session() as session:
-            task_repository = SqliteResearchTaskRepository(session)
-            material_repository = SqliteResearchMaterialRepository(session)
-            yield ResearchCycleApplication(
-                analysis=build_research_analysis_application(
-                    session,
-                    task_repository=task_repository,
-                ),
-                materials=material_repository,
-                professional_materials=ProfessionalMaterialsApplication(
-                    archive=SqliteProfessionalMaterialRepository(session),
-                    materials=material_repository,
-                    research_tasks=task_repository,
-                ),
-                get_theory_plan_for_task=SqliteMatchRunRepository(
-                    session
-                ).get_confirmed_plan_for_task,
-                snapshots=SqliteResearchCycleRepository(session),
+            yield build_research_cycle_application(
+                session,
+                task_repository=SqliteResearchTaskRepository(session),
+                material_repository=SqliteResearchMaterialRepository(session),
+                matches=SqliteMatchRunRepository(session),
             )
 
     app.state.research_cycle_application_scope = research_cycle_application_scope
