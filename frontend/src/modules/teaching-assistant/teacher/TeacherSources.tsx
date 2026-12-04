@@ -3,7 +3,9 @@ import { useReducedMotion } from '../../../styles/useReducedMotion'
 import { DocumentSourceSegment, DocumentSourceView, DocumentWorkspace } from '../../research-materials'
 import type { TeachingSource } from '../teachingApi'
 
-export function TeacherSources({ source, selected }: { source: TeachingSource | null; selected: string | null }) {
+export function TeacherSources({ source, selected, loading = false, unavailable = false }: {
+  source: TeachingSource | null; selected: string | null; loading?: boolean; unavailable?: boolean
+}) {
   const target = useRef<HTMLElement | null>(null)
   const reducedMotion = useReducedMotion()
   const locateSelected = useEffectEvent(() => {
@@ -16,7 +18,8 @@ export function TeacherSources({ source, selected }: { source: TeachingSource | 
   }, [source, selected])
 
   return <DocumentWorkspace workspace={false}>
-    <DocumentSourceView empty={!source?.items.length} onPageChange={() => {}} railLabel="原文">
+    <DocumentSourceView loading={loading} empty={source?.items.length === 0}
+      note={unavailable ? { tone: 'plain', text: '原文未能读取。' } : null} onPageChange={() => {}} railLabel="原文">
       {source?.items.map((item, i) => <section key={item.material_id ?? item.document_id ?? i}>
         <h3>{item.title}</h3>
         {item.segments.map((segment, ordinal) => <DocumentSourceSegment key={segment.segment_id}
