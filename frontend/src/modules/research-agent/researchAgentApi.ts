@@ -351,6 +351,8 @@ async function streamAgentTurnOnce(
     signal,
   })
   if (!response.ok) {
+    // The gateway error body is not part of the SSE protocol. Do not wait for EOF.
+    void response.body?.cancel().catch(() => undefined)
     const { status } = response
     if (status === 401 || status === 403) throw new ApiRequestError('登录状态已失效，请重新登录后继续研究。', status)
     if (status === 422) throw new ApiRequestError('问题长度或格式不符合要求，请修改后重试。', status)
