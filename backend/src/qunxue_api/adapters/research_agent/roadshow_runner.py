@@ -3,10 +3,12 @@
 import json
 import time
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+from qunxue_api.adapters.research_agent.pydantic_runner import PydanticAIKnowledgeRunner
 from qunxue_api.modules.agent_conversation import (
     AgentInterrupted,
+    AgentPromptManifest,
     AgentResearchEvent,
     AgentRunResult,
     AgentToolEvent,
@@ -26,8 +28,30 @@ class RoadshowRunner:
         path = Path(__file__).resolve().parents[4] / "var" / "roadshow.json"
         return cls(fallback, json.loads(path.read_text())) if path.is_file() else fallback
 
+    def _script_enabled(self) -> bool:
+        return bool(self.config.get("enabled", True))
+
+    def initial_prompt_manifest_for_new_conversation(
+        self, *, user_id: UUID
+    ) -> AgentPromptManifest | None:
+        # This is settled by account scope, so later prompt edits cannot
+        # activate a script. Ambiguous accounts and runtimes stay unknown.
+        fallback = self.fallback
+        if type(fallback) is not PydanticAIKnowledgeRunner or not isinstance(self.config, dict):
+            return None
+        if self._script_enabled():
+            configured_owner = self.config.get("user_id")
+            if not isinstance(configured_owner, str):
+                return None
+            try:
+                if UUID(configured_owner) == user_id:
+                    return None
+            except ValueError:
+                return None
+        return fallback.initial_prompt_manifest()
+
     def _case(self, prompt, tools):
-        if not self.config.get("enabled", True):
+        if not self._script_enabled():
             return None
         context = tools.agent_route_context() if tools is not None else {}
         if str(context.get("user_id")) != self.config["user_id"]:

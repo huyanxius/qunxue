@@ -534,6 +534,14 @@ class DisciplinaryAgentApplication:
             prompt_manifest = AgentPromptManifest.read(existing_run.request_snapshot)
         elif self._initial_prompt_manifest is not None:
             prompt_manifest = self._initial_prompt_manifest()
+        elif conversation_was_created and not self._teaching:
+            # A server-created conversation cannot already have a run to
+            # reclaim. Only try a wrapper's proof for that first INSERT.
+            resolve_new_manifest = getattr(
+                self._runner, "initial_prompt_manifest_for_new_conversation", None
+            )
+            if callable(resolve_new_manifest):
+                prompt_manifest = resolve_new_manifest(user_id=user_id)
 
         def stored_snapshot() -> dict[str, object]:
             # Keep the existing billing/idempotency payload separate.
