@@ -102,6 +102,21 @@ export type ResearchMaterialSearchResult = {
 
 type RawRecord = Record<string, unknown>
 
+// Names read by the decoder. The API adapter checks these against the generated
+// list contract; only older aliases may be looked up outside that contract.
+export type MaterialListCanonicalKey = 'items' | 'task_id'
+export type MaterialMetadataCanonicalKey =
+  | 'material_id' | 'task_id' | 'filename' | 'media_type' | 'size_bytes' | 'status' | 'version'
+  | 'parse_version' | 'segment_count' | 'segments' | 'updated_at' | 'error_code'
+  | 'ingestion_job_id' | 'ingestion_status' | 'unavailable_reason' | 'material_kind'
+
+type CompatibleMaterialList = Partial<Record<MaterialListCanonicalKey | 'taskId', unknown>>
+type CompatibleMaterialMetadata = Partial<Record<MaterialMetadataCanonicalKey |
+  'materialId' | 'taskId' | 'original_filename' | 'originalFilename' | 'mediaType' | 'sizeBytes' |
+  'parseVersion' | 'segmentCount' | 'updatedAt' | 'errorCode' | 'ingestionJobId' | 'ingestionStatus' |
+  'unavailableReason' | 'materialKind', unknown
+>>
+
 function record(value: unknown): RawRecord {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as RawRecord
@@ -199,7 +214,7 @@ export function normalizeResearchMaterialSegment(
 }
 
 function normalizeResearchMaterialRow(value: unknown): ResearchMaterialRow {
-  const raw = record(value)
+  const raw: CompatibleMaterialMetadata = record(value)
   const materialId = stringValue(raw.material_id ?? raw.materialId)
   const status = normalizeStatus(raw.status)
   return {
@@ -231,7 +246,7 @@ export function normalizeResearchMaterial(value: unknown): ResearchMaterial {
 }
 
 function normalizeMaterialList<Item>(value: unknown, fallbackTaskId: string, convert: (item: unknown) => Item) {
-  const raw = record(value)
+  const raw: CompatibleMaterialList = record(value)
   const items = Array.isArray(raw.items)
     ? raw.items.map(convert)
     : Array.isArray(value)
