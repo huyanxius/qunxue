@@ -1,7 +1,9 @@
 import json
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from shutil import copyfile
+from types import SimpleNamespace
 
 import pytest
 from alembic import command
@@ -16,6 +18,8 @@ from qunxue_api.adapters.retrieval.hybrid import (
 from qunxue_api.adapters.sqlite.database import Database
 from qunxue_api.adapters.sqlite.knowledge_catalog import SqliteKnowledgeCatalog
 from qunxue_api.bootstrap import create_app
+from qunxue_api.modules.account_management import service as account_service
+from qunxue_api.modules.identity import service as identity_service
 from qunxue_api.modules.knowledge_catalog import KnowledgeUsePurpose
 from qunxue_api.settings import KNOWLEDGE_ROOT, Settings
 
@@ -63,6 +67,15 @@ class _TestReleaseRetriever:
 @pytest.fixture
 def alembic_config() -> Config:
     return Config(str(Path(__file__).parents[1] / "alembic.ini"))
+
+
+@pytest.fixture
+def request_clock(monkeypatch) -> list[datetime]:
+    now = [datetime(2026, 10, 1, tzinfo=UTC)]
+    clock = SimpleNamespace(now=lambda _tz: now[0])
+    monkeypatch.setattr(account_service, "datetime", clock)
+    monkeypatch.setattr(identity_service, "datetime", clock)
+    return now
 
 
 @pytest.fixture

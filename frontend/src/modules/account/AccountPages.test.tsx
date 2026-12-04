@@ -45,13 +45,17 @@ describe('account pages', () => {
     expect(password).toHaveValue('research-passphrase')
   })
 
-  it('shows one neutral message for every rejected login', async () => {
-    const login = vi.fn(async () => {
-      throw new Error('account does not exist')
-    })
+  it('shows a neutral message for rejected credentials', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      error: {
+        code: 'unauthenticated',
+        message: 'account does not exist',
+        trace_id: 'trace-login-401',
+      },
+    }), { status: 401, headers: { 'Content-Type': 'application/json' } })))
     render(
       <LoginPage
-        onLogin={login}
+        onLogin={loginViaApi}
         onAuthenticated={() => undefined}
         registerHref="/register"
       />,
@@ -96,6 +100,32 @@ describe('account pages', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '登录服务暂时不可用，请稍后重试',
     )
+  })
+
+  it('shows how long to wait when login requests are limited', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      error: {
+        code: 'login_rate_limited',
+        message: 'login rate limited',
+        trace_id: 'trace-login-429',
+      },
+    }), {
+      status: 429,
+      headers: { 'Content-Type': 'application/json', 'Retry-After': '24' },
+    })))
+    render(
+      <LoginPage
+        onLogin={loginViaApi}
+        onAuthenticated={() => undefined}
+        registerHref="/register"
+      />,
+    )
+
+    fireEvent.change(screen.getByLabelText('邮箱'), { target: { value: 'known@example.com' } })
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'research-passphrase' } })
+    fireEvent.click(screen.getByRole('button', { name: '登录并继续' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('24 秒')
   })
 
   it('does not mislabel a disconnected API as rejected credentials', async () => {

@@ -112,13 +112,12 @@ def test_routes_and_credentials_survive_removing_bootstrap_configuration(
         assert restarted.get("/api/admin/users").status_code == 200
         assert restarted.get("/api/account/credits").json()["is_unlimited"] is True
         restarted.cookies.clear()
-        # Restarting must preserve the login gate; independent sign-ins wait out its cooldown.
         assert restarted.post(
             "/api/session/login",
             headers={"Idempotency-Key": str(uuid4())},
             json={"email": TEST_ADMIN_EMAIL, "password": CHANGED_ADMIN_PASSWORD},
-        ).status_code == 401
-        now[0] += timedelta(minutes=1)
+        ).status_code == 429
+        now[0] += timedelta(seconds=2)
         login(restarted, TEST_ADMIN_EMAIL, password=CHANGED_ADMIN_PASSWORD)
 
         if preserve_signatures:

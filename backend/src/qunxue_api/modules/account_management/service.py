@@ -26,6 +26,7 @@ from qunxue_api.modules.account_management.errors import (
 from qunxue_api.modules.account_management.ports import AccountRepository, PasswordHasher
 
 _SENSITIVE_FIELDS = frozenset({"password", "current_password", "new_password", "token"})
+_EMAIL_DELIVERY_COOLDOWN_SECONDS = 60
 _T = TypeVar("_T", bound=dict[str, object])
 
 
@@ -572,16 +573,18 @@ class AccountManagementService:
 
     def reserve_public_request(
         self, *, email: str, client_key: str, scope: str = "",
-    ) -> bool:
+    ) -> int | None:
+        """Reserve a request or return the remaining wait in seconds."""
         normalized = email.strip().casefold()
         prefix = scope + ":" if scope else ""
+        email_cooldown = 0 if scope == "login" else _EMAIL_DELIVERY_COOLDOWN_SECONDS
         # Apply gates before account lookup, equally for registered and unknown addresses.
         # Global/client gates also bound storage growth from random email addresses.
         return self._repository.reserve_password_reset_requests(
             scopes=(
                 (prefix + "global", 0, 120),
                 (prefix + "client:" + self._digest(client_key), 2, 20),
-                (prefix + "email:" + self._digest(normalized), 60, 5),
+                (prefix + "email:" + self._digest(normalized), email_cooldown, 5),
             ),
             now=self._clock(), window_seconds=3600,
         )
@@ -591,7 +594,7 @@ class AccountManagementService:
     ) -> tuple[str, str] | None:
         """Prepare a private email delivery; public callers always receive the same ack."""
         normalized = email.strip().casefold()
-        if not self.reserve_public_request(email=normalized, client_key=client_key):
+        if self.reserve_public_request(email=normalized, client_key=client_key) is not None:
             return None
         now = self._clock()
         account = self._repository.get_user_by_email(normalized)

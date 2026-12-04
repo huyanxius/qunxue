@@ -133,7 +133,7 @@ class AccountRepository(Protocol):
     def reserve_password_reset_requests(
         self, *, scopes: tuple[tuple[str, int, int], ...], now: datetime,
         window_seconds: int,
-    ) -> bool: ...
+    ) -> int | None: ...
 
     def create_export(
         self,

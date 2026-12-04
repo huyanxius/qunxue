@@ -52,7 +52,7 @@ def test_register_uses_an_http_only_cookie_and_hashes_the_password(
 
 
 def test_login_failure_does_not_reveal_whether_the_account_exists(
-    client: TestClient,
+    client: TestClient, request_clock,
 ) -> None:
     register(client, "known@example.com")
     client.cookies.clear()
@@ -62,6 +62,7 @@ def test_login_failure_does_not_reveal_whether_the_account_exists(
         headers={"Idempotency-Key": str(uuid4())},
         json={"email": "unknown@example.com", "password": "wrong-password"},
     )
+    request_clock[0] += timedelta(seconds=2)
     wrong_password = client.post(
         "/api/session/login",
         headers={"Idempotency-Key": str(uuid4())},

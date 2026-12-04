@@ -42,14 +42,14 @@ def test_registration_code_uses_documented_server_id_and_preserves_errors(plain_
     exposed = rejected.headers["Access-Control-Expose-Headers"].lower()
     assert "x-request-id" in exposed and "retry-after" in exposed
 
-    client.app.state.reserve_session_request = lambda **_kwargs: False
+    client.app.state.reserve_session_request = lambda **_kwargs: 60
     denied = client.post(PATH, json={"email": "r24@example.test"}, headers=CLIENT_HEADERS)
     assert denied.status_code == 429
     check_correlation(denied)
     assert denied.json()["error"]["code"] == "email_verification_rate_limited"
     assert int(denied.headers["Retry-After"]) > 0
 
-    client.app.state.reserve_session_request = lambda **_kwargs: True
+    client.app.state.reserve_session_request = lambda **_kwargs: None
     client.app.state.email_provider = SyntheticProvider(fails=True)
     failed = client.post(PATH, json={"email": "other@example.test"}, headers=CLIENT_HEADERS)
     assert failed.status_code == 503

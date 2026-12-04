@@ -4,7 +4,7 @@ import type { FormEvent, ReactNode } from 'react'
 
 import brandMark from '../../assets/qunxue-brand-mark.svg'
 import {
-  isLoginServiceFailure,
+  loginFailureMessage,
   registrationCodeFailureMessage,
   registrationFailureMessage,
 } from './accountApi'
@@ -107,11 +107,7 @@ export function LoginPage({
       await onLogin(email, password)
       onAuthenticated()
     } catch (failure) {
-      if (isLoginServiceFailure(failure)) {
-        setError('登录服务暂时不可用，请稍后重试。')
-      } else {
-        setError('邮箱或密码不正确，请重新输入。')
-      }
+      setError(loginFailureMessage(failure))
     } finally {
       setSubmitting(false)
     }

@@ -17,11 +17,10 @@ from qunxue_api.api.dependencies import (
     CurrentSessionDependency,
     IdentityServiceDependency,
 )
-from qunxue_api.api.request_id import REQUEST_ID_RESPONSE
+from qunxue_api.api.request_id import REQUEST_ID_RESPONSE, request_id_for
 from qunxue_api.api.routes.stubs import IdempotencyKey
 from qunxue_api.modules.identity import (
     AuthenticatedSession,
-    InvalidCredentials,
     InvalidVerificationCode,
     SessionGrant,
     VerificationCodeRateLimited,
@@ -33,6 +32,17 @@ router = APIRouter(
     responses={422: {"model": ErrorResponse}},
 )
 
+_SESSION_RATE_LIMIT_RESPONSE = {
+    "model": ErrorResponse,
+    "headers": {
+        **REQUEST_ID_RESPONSE,
+        "Retry-After": {
+            "description": "Seconds until another request can be attempted.",
+            "schema": {"type": "integer", "minimum": 0},
+        },
+    },
+}
+
 
 @router.post(
     "/registration-code",
@@ -42,16 +52,7 @@ router = APIRouter(
     responses={
         202: {"headers": REQUEST_ID_RESPONSE},
         422: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE},
-        429: {
-            "model": ErrorResponse,
-            "headers": {
-                **REQUEST_ID_RESPONSE,
-                "Retry-After": {
-                    "description": "Seconds until another request can be attempted.",
-                    "schema": {"type": "integer", "minimum": 0},
-                },
-            },
-        },
+        429: _SESSION_RATE_LIMIT_RESPONSE,
         503: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE},
     },
 )
@@ -61,10 +62,10 @@ def send_registration_code(
     _idempotency_key: IdempotencyKey,
     service: IdentityServiceDependency,
 ) -> RegistrationCodeResponse:
-    if not request.app.state.reserve_session_request(
+    if request.app.state.reserve_session_request(
         scope="registration", email=payload.email,
         client_key=request.client.host if request.client else "unknown",
-    ):
+    ) is not None:
         raise VerificationCodeRateLimited(60)
     service.send_registration_code(email=payload.email)
     return RegistrationCodeResponse()
@@ -119,6 +120,7 @@ def register_session(
         200: {"headers": REQUEST_ID_RESPONSE},
         401: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE},
         422: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE},
+        429: _SESSION_RATE_LIMIT_RESPONSE,
         501: {"model": ErrorResponse},
     },
 )
@@ -128,12 +130,22 @@ def login_session(
     response: Response,
     request: Request,
     service: IdentityServiceDependency,
-) -> SessionResponse:
-    if not request.app.state.reserve_session_request(
+) -> SessionResponse | JSONResponse:
+    retry_after = request.app.state.reserve_session_request(
         scope="login", email=payload.email,
         client_key=request.client.host if request.client else "unknown",
-    ):
-        raise InvalidCredentials
+    )
+    if retry_after is not None:
+        body = ErrorResponse(error=ErrorDetail(
+            code=ErrorCode.LOGIN_RATE_LIMITED,
+            message="登录尝试过于频繁。",
+            trace_id=request_id_for(request),
+        ))
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            content=body.model_dump(mode="json"),
+            headers={"Retry-After": str(retry_after)},
+        )
     grant = service.login(
         email=payload.email,
         password=payload.password,
