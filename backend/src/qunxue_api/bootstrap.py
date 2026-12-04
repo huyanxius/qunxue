@@ -162,6 +162,7 @@ from qunxue_api.api.routes.session import router as session_router
 from qunxue_api.api.routes.shared_knowledge import router as shared_knowledge_router
 from qunxue_api.api.routes.teaching import router as teaching_router
 from qunxue_api.api.routes.transcription import router as transcription_router
+from qunxue_api.api.security_events import SecurityEventsMiddleware
 from qunxue_api.app_resources import AppResources, build_theory_evidence_source
 from qunxue_api.application import (
     DisciplinaryAgentApplication,
@@ -382,6 +383,7 @@ def create_app(
         allow_headers=["Accept", "Content-Type", "Idempotency-Key"],
         expose_headers=[REQUEST_ID_HEADER, "Retry-After", MATERIAL_CURSOR_HEADER],
     )
+    app.add_middleware(SecurityEventsMiddleware)
     app.add_middleware(RequestIdMiddleware)
     app.state.settings = resolved_settings
     app.state.require_email_verification = require_email_verification

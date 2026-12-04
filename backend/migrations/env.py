@@ -8,7 +8,8 @@ from qunxue_api.settings import Settings, is_sqlite_memory_url
 
 config = context.config
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # In-process migration checks must not silently disable application telemetry.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 
