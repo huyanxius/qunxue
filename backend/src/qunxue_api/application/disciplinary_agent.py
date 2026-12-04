@@ -340,10 +340,10 @@ class DisciplinaryAgentApplication:
                     )
                 if any(
                     other.run_id != existing_run.run_id
-                    and other.updated_at > existing_run.updated_at
+                    and other.updated_at >= existing_run.updated_at
                     for other in existing_conversation.unfinished_runs
                 ) or any(
-                    turn.user_message.created_at > existing_run.updated_at
+                    turn.user_message.created_at >= existing_run.updated_at
                     for turn in existing_conversation.turns
                 ):
                     raise ValueError("已有更新的对话或提案，请确认最新研究提案。")
