@@ -16,6 +16,7 @@ export function SessionRecoveryState({ onRetry }: { onRetry: () => void }) {
     title="暂时无法确认登录状态"
     detail="请检查网络后重试；你的研究内容不会因这次连接失败而被删除。"
     onRetry={onRetry}
+    focusRetry
   />
 }
 

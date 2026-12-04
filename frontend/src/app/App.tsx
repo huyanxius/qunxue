@@ -39,7 +39,7 @@ import { AppHomePage } from './home/AppHomePage'
 import { PageContent, PageShell, RailStateProvider } from './ui/PageShell'
 import { BrandLoading } from '../ui/BrandLoading'
 import { ErrorState } from '../ui/FeedbackStates'
-import { NotFoundRoute, ResearchRouteBoundary } from './RouteFeedback'
+import { NotFoundRoute, ResearchRouteBoundary, SessionRecoveryState } from './RouteFeedback'
 import { RouteMotionSurface } from './route-motion'
 import { SettingsModal } from './ui/SettingsModal'
 
@@ -213,6 +213,7 @@ function ProtectedRoute({
   sessionState: SessionState
   children: ReactNode
 }) {
+  const { retrySession } = useAccount()
   const location = useLocation()
 
   if (sessionState.status === 'loading') {
@@ -220,7 +221,7 @@ function ProtectedRoute({
   }
   if (sessionState.status === 'authenticated') return children
   if (sessionState.status === 'error') {
-    return <ErrorState detail="暂时无法确认登录状态，请稍后重试。" />
+    return <SessionRecoveryState onRetry={retrySession} />
   }
 
   const redirect = `${location.pathname}${location.search}${location.hash}`
