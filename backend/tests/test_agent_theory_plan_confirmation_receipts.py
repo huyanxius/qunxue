@@ -482,7 +482,10 @@ def test_generated_only_declares_new_receipt_operations(enabled_chat):
     }
     assert set(specs[base + "/capability"]["get"]["responses"]) == {"200", "401", "404", "422"}
     assert set(specs[base + "/{receipt_id}/revoke"]["post"]["responses"]) == {
-        "200", "401", "403", "404", "415", "422",
+        "200", "401", "403", "404", "409", "415", "422",
+    }
+    assert set(specs[base + "/{receipt_id}/apply"]["post"]["responses"]) == {
+        "200", "201", "401", "403", "404", "409", "415", "422",
     }
 
 

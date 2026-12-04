@@ -122,6 +122,7 @@ class Settings(BaseSettings):
     memory_learning_enabled: bool = True
     # Offline B-only canary: even when true, only mock + loopback may use the new ingress.
     agent_theory_plan_confirmation_receipts_enabled: bool = False
+    agent_theory_plan_receipt_application_enabled: bool = False
     memory_learning_idle_seconds: int = Field(default=600, ge=60)
     memory_learning_daily_calls: int = Field(default=8, ge=0, le=32)
     memory_learning_daily_tokens: int = Field(default=64000, ge=0, le=256000)
@@ -276,6 +277,16 @@ class Settings(BaseSettings):
     @classmethod
     def validate_model_name(cls, value: str | None) -> str | None:
         return _normalize_model_name(value) if value is not None else None
+
+    @property
+    def theory_plan_receipt_application_canary(self) -> bool:
+        # The Agent writer fence and request gate must agree on the actual runtime.
+        return (
+            self.agent_theory_plan_receipt_application_enabled
+            and self.agent_theory_plan_confirmation_receipts_enabled
+            and self.runtime_mode == "mock"
+            and not self.has_model_api_key
+        )
 
     @property
     def has_model_api_key(self) -> bool:

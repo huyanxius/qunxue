@@ -585,45 +585,51 @@ def create_app(
             commit=session.commit,
         )
 
+    def build_theory_matching_application(
+        session: Session, *, receipt_transaction: bool = False,
+    ) -> TheoryMatchingApplication:
+        descriptor = app.state.model_gateway.descriptor
+        analysis_application = build_research_analysis_application(session)
+        model_context = TheoryModelContext(
+            has_owned_materials=SqliteResearchMaterialRepository(session).has_owned_materials,
+            get_analysis_evidence=analysis_application.confirmed_cycle_evidence,
+        )
+        method_plan_service = MethodPlanService(SqliteMethodPlanRepository(session))
+        matching = TheoryMatchingService(
+            evidence_source=build_catalog_evidence_source(
+                analysis_application=analysis_application,
+            ),
+            judge=app.state.model_gateway,
+            repository=SqliteMatchRunRepository(session),
+            provider=descriptor.provider,
+            model_version=descriptor.model_version,
+            capability=descriptor.capability_tier,
+            contract_version=resolved_settings.contract_version,
+            allows_model_phenomenon=model_context.allows_phenomenon,
+            saved_model_evidence=model_context.saved_evidence,
+        )
+        return TheoryMatchingApplication(
+            catalog=app.state.knowledge_catalog,
+            matching=matching,
+            matching_requests=SqliteMatchingRequestRepository(session),
+            research_tasks=SqliteResearchTaskRepository(session),
+            rollback=None if receipt_transaction else session.rollback,
+            billing=app.state.billing_operations.bound_to(session)
+            if billing_runtime and not receipt_transaction else None,
+            commit=None if receipt_transaction else session.commit,
+            model_material_access_scope=model_material_access_scope,
+            invalidate_method_plan=(
+                lambda task_id, reason: method_plan_service.mark_stale_for_task(
+                    task_id=task_id, reason=reason
+                )
+            ),
+        )
+
     @contextmanager
     def theory_matching_application_scope() -> Iterator[TheoryMatchingApplication]:
         # Task version CAS rejects competing writers without serializing model I/O or reads.
         with resolved_database.session() as session:
-            descriptor = app.state.model_gateway.descriptor
-            analysis_application = build_research_analysis_application(session)
-            model_context = TheoryModelContext(
-                has_owned_materials=SqliteResearchMaterialRepository(session).has_owned_materials,
-                get_analysis_evidence=analysis_application.confirmed_cycle_evidence,
-            )
-            method_plan_service = MethodPlanService(SqliteMethodPlanRepository(session))
-            matching = TheoryMatchingService(
-                evidence_source=build_catalog_evidence_source(
-                    analysis_application=analysis_application,
-                ),
-                judge=app.state.model_gateway,
-                repository=SqliteMatchRunRepository(session),
-                provider=descriptor.provider,
-                model_version=descriptor.model_version,
-                capability=descriptor.capability_tier,
-                contract_version=resolved_settings.contract_version,
-                allows_model_phenomenon=model_context.allows_phenomenon,
-                saved_model_evidence=model_context.saved_evidence,
-            )
-            yield TheoryMatchingApplication(
-                catalog=app.state.knowledge_catalog,
-                matching=matching,
-                matching_requests=SqliteMatchingRequestRepository(session),
-                research_tasks=SqliteResearchTaskRepository(session),
-                rollback=session.rollback,
-                billing=app.state.billing_operations.bound_to(session) if billing_runtime else None,
-                commit=session.commit,
-                model_material_access_scope=model_material_access_scope,
-                invalidate_method_plan=(
-                    lambda task_id, reason: method_plan_service.mark_stale_for_task(
-                        task_id=task_id, reason=reason
-                    )
-                ),
-            )
+            yield build_theory_matching_application(session)
 
     app.state.research_task_service_scope = research_task_service_scope
     app.state.phenomenon_service_scope = phenomenon_service_scope
@@ -1105,6 +1111,9 @@ def create_app(
                 research_start=research_start_application,
                 allows_model_phenomenon=model_context.allows_phenomenon,
                 allows_saved_model_result=model_context.allows_saved_result,
+                requires_human_theory_plan_receipt=(
+                    lambda: resolved_settings.theory_plan_receipt_application_canary
+                ),
             )
             document_application = ResearchDocumentApplication(
                 documents=document_service,
@@ -1369,31 +1378,55 @@ def create_app(
     from qunxue_api.adapters.sqlite.agent_theory_plan_confirmation import (
         SqliteTheoryPlanConfirmationStore,
     )
+    from qunxue_api.adapters.sqlite.agent_theory_plan_receipt_application import (
+        SqliteTheoryPlanReceiptApplicationStore,
+    )
     from qunxue_api.api.routes.agent_theory_plan_confirmation import (
         router as theory_plan_confirmation_router,
     )
     from qunxue_api.application.agent_theory_plan_confirmation import (
         TheoryPlanConfirmationApplication,
     )
+    from qunxue_api.application.agent_theory_plan_receipt_application import (
+        TheoryPlanReceiptApplication,
+        TheoryPlanReceiptApplicationStore,
+    )
     from qunxue_api.modules.agent_conversation import TheoryPlanConfirmationStore
+
+    def receipt_matching_context(session: Session) -> TheoryModelContext:
+        return TheoryModelContext(
+            has_owned_materials=SqliteResearchMaterialRepository(session).has_owned_materials,
+            get_analysis_evidence=build_research_analysis_application(
+                session,
+            ).confirmed_cycle_evidence,
+        )
 
     @contextmanager
     def theory_plan_confirmation_transaction(
         immediate: bool,
     ) -> Iterator[TheoryPlanConfirmationStore]:
         with resolved_database.session(immediate=immediate) as session:
-            material_reader = SqliteResearchMaterialRepository(session)
-            analysis = build_research_analysis_application(session)
-            model_context = TheoryModelContext(
-                has_owned_materials=material_reader.has_owned_materials,
-                get_analysis_evidence=analysis.confirmed_cycle_evidence,
-            )
             yield SqliteTheoryPlanConfirmationStore(
-                session, allows_match=model_context.allows_saved_result,
+                session, allows_match=receipt_matching_context(session).allows_saved_result,
+            )
+
+    @contextmanager
+    def theory_plan_receipt_application_transaction() -> Iterator[
+        tuple[TheoryPlanReceiptApplicationStore, TheoryMatchingApplication]
+    ]:
+        with resolved_database.session(immediate=True) as session:
+            yield (
+                SqliteTheoryPlanReceiptApplicationStore(
+                    session, allows_match=receipt_matching_context(session).allows_saved_result,
+                ),
+                build_theory_matching_application(session, receipt_transaction=True),
             )
 
     app.state.theory_plan_confirmation_application = TheoryPlanConfirmationApplication(
         theory_plan_confirmation_transaction
+    )
+    app.state.theory_plan_receipt_application = TheoryPlanReceiptApplication(
+        theory_plan_receipt_application_transaction,
     )
     app.include_router(theory_plan_confirmation_router)
 

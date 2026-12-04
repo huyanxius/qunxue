@@ -239,7 +239,7 @@ function theoryConfirmationPath(conversationId: string) {
 
 export async function readTheoryConfirmationCapability(
   conversationId: string, taskId: string, signal?: AbortSignal,
-): Promise<boolean> {
+): Promise<{ enabled: boolean; applyEnabled: boolean }> {
   const response = await openApiStream(theoryConfirmationPath(conversationId) + '/capability?'
     + new URLSearchParams({ task_id: taskId }), { method: 'GET', signal, cache: 'no-store' })
   if (!response.ok) {
@@ -248,8 +248,10 @@ export async function readTheoryConfirmationCapability(
   }
   const raw: unknown = await response.json()
   signal?.throwIfAborted()
-  if (!isRecord(raw) || typeof raw.enabled !== 'boolean') throw new Error('暂时无法核对当前确认入口。')
-  return raw.enabled
+  if (!isRecord(raw) || typeof raw.enabled !== 'boolean'
+    || (raw.apply_enabled !== undefined && typeof raw.apply_enabled !== 'boolean')
+    || (raw.apply_enabled === true && !raw.enabled)) throw new Error('暂时无法核对当前确认入口。')
+  return { enabled: raw.enabled, applyEnabled: raw.apply_enabled === true }
 }
 
 export async function confirmPresentedTheoryPlan(
@@ -273,6 +275,30 @@ export async function confirmPresentedTheoryPlan(
     || typeof raw.confirmed_at !== 'string' || !Number.isFinite(Date.parse(raw.confirmed_at))
     || raw.revoked_at !== null) throw new Error('暂时无法核对这次确认，请重试。')
   return { kind: 'recorded', receiptId: raw.receipt_id, confirmedAt: raw.confirmed_at }
+}
+
+export async function applyTheoryPlanConfirmationReceipt(
+  command: Pick<PresentedTheoryConfirmation, 'conversationId' | 'taskId' | 'idempotencyKey'> & { receiptId: string },
+  signal?: AbortSignal,
+): Promise<{ kind: 'applied'; theoryPlanId: string } | { kind: 'rejected'; status: number }> {
+  const response = await openApiStream(theoryConfirmationPath(command.conversationId)
+    + '/' + encodeURIComponent(command.receiptId) + '/apply', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': command.idempotencyKey },
+    body: JSON.stringify({ task_id: command.taskId }),
+    signal,
+  })
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => undefined)
+    return { kind: 'rejected', status: response.status }
+  }
+  const raw: unknown = await response.json()
+  signal?.throwIfAborted()
+  if ((response.status !== 200 && response.status !== 201) || !isRecord(raw)
+    || raw.receipt_id !== command.receiptId || !isPresentationUuid(raw.theory_plan_id)) {
+    throw new Error('暂时无法核对正式方案，请重试。')
+  }
+  return { kind: 'applied', theoryPlanId: raw.theory_plan_id }
 }
 
 function isResearchMapNode(value: unknown): boolean {
