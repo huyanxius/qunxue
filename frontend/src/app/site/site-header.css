@@ -1,8 +1,9 @@
 @import "./public-site-focus.css";
+@import "./public-site-ink.css";
 
 .site-header {
-  --site-ink: light-dark(#25343e, #e2e5e7);
-  --site-muted: light-dark(#60717c, #a8b2b9);
+  --site-ink: var(--qx-public-site-ink);
+  --site-muted: var(--qx-public-site-muted);
   --site-glass: light-dark(rgb(247 250 251 / 91%), rgb(27 30 32 / 93%));
   --site-line: light-dark(rgb(44 65 79 / 14%), rgb(225 231 235 / 15%));
   position: absolute; z-index: 40; inset: 0 0 auto;
