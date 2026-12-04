@@ -1,9 +1,7 @@
 import { BrandLoading } from '../../ui/BrandLoading'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { useEditor, EditorContent } from '@tiptap/react'
-import StarterKit from '@tiptap/starter-kit'
-import { Markdown } from '@tiptap/markdown'
+import { EditorContent } from '@tiptap/react'
 import { CheckCircleIcon, CircleNotchIcon, DownloadSimpleIcon, WarningCircleIcon } from '@phosphor-icons/react'
 import { type CSSProperties, type ErrorInfo, type KeyboardEvent, type RefObject, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
@@ -48,6 +46,7 @@ import { confirmSavedResearchDocument } from './confirmSavedResearchDocument'
 import { type DocumentDraftScope, draftPrincipal, sameDraftRevision } from './documentDraftRuntime'
 import { researchDocumentOpeningReads } from './researchDocumentOpeningReads'
 import { useResearchDocumentReadOwner } from './researchDocumentReadOwner'
+import { type ResearchSectionEditor as ResearchEditor, useResearchSectionEditor } from './useResearchSectionEditor'
 import { getResearchDocumentWorkbenchCopy } from './researchDocumentWorkbenchCopy'
 import { documentDraftRevision, useResearchDocumentDraft } from './useResearchDocumentDraft'
 import { useResearchDocumentExport } from './useResearchDocumentExport'
@@ -208,9 +207,7 @@ type ConfirmationNotice = Omit<RestoreNotice, 'kind'> & {
   kind: 'evidence' | 'unavailable' | 'failed'
 }
 
-type ResearchEditor = ReturnType<typeof useEditor>
 type DocumentEditorSession = {
-  editor: ResearchEditor
   saveBase: ResearchDocumentResponse | null
   saveInFlight: Promise<ResearchDocumentResponse | null> | null
   draftLineage: symbol
@@ -348,9 +345,8 @@ export function ResearchDocumentWorkbench({
   const editorContent = activeSection?.content || '在这里写下你的研究判断。每次用户编辑都会形成可恢复的文档版本。'
   const editorTaskId = document?.task_id ?? taskId ?? null
   const editorDocumentId = document?.document_id ?? null
-  // Scope only the editor and its pending writes, not the Workbench or its URL.
+  // Document writes and draft lineage survive a section change in this visit.
   const editorSession = useMemo<DocumentEditorSession>(() => ({
-    editor: null,
     saveBase: null,
     saveInFlight: null,
     draftLineage: Symbol(),
@@ -462,46 +458,33 @@ export function ResearchDocumentWorkbench({
   const editorRevisionId = document?.revision_id
   const editorVersion = document?.version
 
-  const editorInstance = useEditor({
-    extensions: [StarterKit, Markdown],
-    content: editorContent,
-    contentType: 'markdown',
-    immediatelyRender: false,
-    editorProps: { attributes: { 'aria-labelledby': 'research-document-heading' } },
-    onBeforeCreate: ({ editor }) => { editorSession.editor = editor },
-    onUpdate: ({ editor }) => {
-      if (activeEditorSession.current !== editorSession || editorSession.editor !== editor) return
-      if (mustResolveDraft) return
-      draft.cancelPending()
-      if (draftScope && document && draftRuntime) {
-        const base = editorSession.saveBase && editorSession.saveBase.version > document.version ? editorSession.saveBase : document
-        draftRuntime.capture(draftScope, documentDraftRevision(base), editor.getMarkdown(), editorSession.draftLineage)
-      }
-      setAutosavePaused(false)
-      setSaveState('unsaved')
-    },
-  }, [editorSession])
-  const editor = editorSession.editor === editorInstance ? editorInstance : null
-
-  useEffect(() => {
-    if (!editor || !activeSectionKey) return
+  const preserveLocalContent = useCallback((markdown: string) => {
     // Preserve a live unsaved draft only for the exact baseline being rendered.
     const local = draftRuntime && activeDraftScope.current && draftRuntime.read(activeDraftScope.current)
-    if (!restoringSection && local?.lineage === editorSession.draftLineage && local.base.revisionId === editorRevisionId
-      && local.base.version === editorVersion && local.content === editor.getMarkdown()) return
-    // A server snapshot is not an undoable user edit. A same-revision refetch
-    // with the same content should not replace the working draft or selection.
-    if (editor.getMarkdown() !== hydrationContent) {
-      editor.chain().setMeta('addToHistory', false).setContent(hydrationContent, { contentType: 'markdown', emitUpdate: false }).run()
+    return local != null && local.lineage === editorSession.draftLineage && local.base.revisionId === editorRevisionId
+      && local.base.version === editorVersion && local.content === markdown
+  }, [draftRuntime, editorRevisionId, editorSession.draftLineage, editorVersion])
+
+  const onMarkdownChange = useCallback((markdown: string) => {
+    if (activeEditorSession.current !== editorSession) return
+    draft.cancelPending()
+    if (draftScope && document && draftRuntime) {
+      const base = editorSession.saveBase && editorSession.saveBase.version > document.version ? editorSession.saveBase : document
+      draftRuntime.capture(draftScope, documentDraftRevision(base), markdown, editorSession.draftLineage)
     }
-    if (restoringSection) editor.commands.focus('start')
+    setAutosavePaused(false)
+    setSaveState('unsaved')
+  }, [document, draft, draftRuntime, draftScope, editorSession])
+  const onSectionHydrated = useCallback(() => {
     setAutosavePaused(false)
     setSaveState('saved')
-  }, [activeSectionKey, draftRuntime, editor, editorRevisionId, editorSession.draftLineage, editorVersion, hydrationContent, restoringSection])
+  }, [])
 
-  useLayoutEffect(() => {
-    if (editor && editor.isEditable === mustResolveDraft) editor.setEditable(!mustResolveDraft, false)
-  }, [editor, mustResolveDraft])
+  const editor = useResearchSectionEditor({
+    documentLineage: editorSession.draftLineage, sectionId: activeSectionKey, initialMarkdown: editorContent,
+    hydrationMarkdown: hydrationContent, restoring: restoringSection, readOnly: mustResolveDraft,
+    preserveLocalContent, onMarkdownChange, onHydrated: onSectionHydrated,
+  })
 
   useEffect(() => {
     if (document?.formatting) setFormattingDraft(document.formatting)
