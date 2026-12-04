@@ -10,8 +10,10 @@ from fastapi.routing import APIRoute
 from starlette.datastructures import URL
 
 from qunxue_api.api.contracts.agent_theory_plan_confirmation import (
+    AgentAppliedTheoryPlanReceiptResponse,
     AgentTheoryPlanConfirmationCapabilityResponse,
     AgentTheoryPlanConfirmationReceiptResponse,
+    ApplyAgentTheoryPlanConfirmationReceiptRequest,
     IssueAgentTheoryPlanConfirmationReceiptRequest,
     RevokeAgentTheoryPlanConfirmationReceiptRequest,
 )
@@ -21,6 +23,9 @@ from qunxue_api.api.dependencies import CurrentSessionDependency
 from qunxue_api.api.request_id import REQUEST_ID_RESPONSE, request_id_for
 from qunxue_api.api.routes.stubs import IdempotencyKey
 from qunxue_api.application.agent_theory_plan_confirmation import TheoryPlanConfirmationApplication
+from qunxue_api.application.agent_theory_plan_receipt_application import (
+    TheoryPlanReceiptApplication,
+)
 from qunxue_api.modules.agent_conversation import (
     TheoryPlanConfirmationConflict,
     TheoryPlanConfirmationIdempotencyConflict,
@@ -28,6 +33,8 @@ from qunxue_api.modules.agent_conversation import (
     TheoryPlanConfirmationScopeNotFound,
 )
 from qunxue_api.modules.identity import Unauthenticated
+
+_APPLY_OPERATION = "apply_agent_theory_plan_confirmation_receipt"
 
 
 class _ConfirmationReceiptRoute(APIRoute):
@@ -38,7 +45,8 @@ class _ConfirmationReceiptRoute(APIRoute):
 
         async def handle(request: Request) -> Response:
             if request.method == "POST":
-                if not _enabled(request):
+                applies = _apply_enabled(request)
+                if not _enabled(request) or (self.operation_id == _APPLY_OPERATION and not applies):
                     return _not_found(request)
                 origins = request.headers.getlist("origin")
                 target = URL(scope=request.scope)
@@ -52,6 +60,9 @@ class _ConfirmationReceiptRoute(APIRoute):
                 content_type = request.headers.get("content-type", "").partition(";")[0]
                 if content_type.strip().lower() != "application/json":
                     return _error(request, 415, ErrorCode.VALIDATION_ERROR, "请求须使用 JSON。")
+                canary = request.app.state.settings.theory_plan_receipt_application_canary
+                if canary and len(request.headers.getlist("idempotency-key")) != 1:
+                    return _error(request, 422, ErrorCode.VALIDATION_ERROR, "请求格式不正确。")
             try:
                 return await downstream(request)
             except Unauthenticated:
@@ -72,15 +83,27 @@ class _ConfirmationReceiptRoute(APIRoute):
 
 def _enabled(request: Request) -> bool:
     settings = request.app.state.settings
-    # This B-only path does not retire the existing save tool. Keep the
-    # explicit canary unavailable to public/reverse-proxied or model-backed
-    # requests until the separate receipt-consuming gate (R32c) is delivered.
+    # Preserve the receipt-only capability independently of plan application.
     if not settings.agent_theory_plan_confirmation_receipts_enabled:
         return False
     return (
         settings.runtime_mode == "mock"
         and _loopback(request.url.hostname)
         and _loopback(request.client.host if request.client is not None else None)
+    )
+
+
+def _apply_enabled(request: Request) -> bool:
+    # A loopback Host header alone is not a loopback listener. This canary is
+    # for direct local access only, never a reverse-proxy or paid model mode.
+    server = request.scope.get("server")
+    return (
+        request.app.state.settings.theory_plan_receipt_application_canary
+        and server is not None and _loopback(server[0])
+        and _enabled(request)
+        and not any(name in request.headers for name in (
+            "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto",
+        ))
     )
 
 
@@ -106,7 +129,14 @@ def _application(request: Request) -> TheoryPlanConfirmationApplication:
     return request.app.state.theory_plan_confirmation_application
 
 
+def _receipt_application(request: Request) -> TheoryPlanReceiptApplication:
+    return request.app.state.theory_plan_receipt_application
+
+
 ApplicationDependency = Annotated[TheoryPlanConfirmationApplication, Depends(_application)]
+ReceiptApplicationDependency = Annotated[
+    TheoryPlanReceiptApplication, Depends(_receipt_application)
+]
 _ERROR = {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE}
 _ROUTER_WRITE_ERRORS = {403: _ERROR, 415: _ERROR}
 
@@ -122,6 +152,7 @@ router = APIRouter(
     "/capability",
     operation_id="get_agent_theory_plan_confirmation_capability",
     response_model=AgentTheoryPlanConfirmationCapabilityResponse,
+    response_model_exclude_none=True,
 )
 def get_capability(
     request: Request, conversation_id: UUID, task_id: UUID, current: CurrentSessionDependency,
@@ -129,7 +160,9 @@ def get_capability(
 ) -> AgentTheoryPlanConfirmationCapabilityResponse:
     scope = TheoryPlanConfirmationScope(current.user.user_id, conversation_id, task_id)
     application.require_owned_scope(scope, current.session.session_id)
-    return AgentTheoryPlanConfirmationCapabilityResponse(enabled=_enabled(request))
+    return AgentTheoryPlanConfirmationCapabilityResponse(
+        enabled=_enabled(request), apply_enabled=True if _apply_enabled(request) else None,
+    )
 
 
 @router.post(
@@ -161,14 +194,44 @@ def issue_receipt(
     "/{receipt_id}/revoke",
     operation_id="revoke_agent_theory_plan_confirmation_receipt",
     response_model=AgentTheoryPlanConfirmationReceiptResponse,
-    responses=_ROUTER_WRITE_ERRORS,
+    responses={**_ROUTER_WRITE_ERRORS, 409: _ERROR},
 )
 def revoke_receipt(
-    conversation_id: UUID, receipt_id: UUID,
+    request: Request, conversation_id: UUID, receipt_id: UUID,
     payload: RevokeAgentTheoryPlanConfirmationReceiptRequest,
-    _idempotency_key: IdempotencyKey, current: CurrentSessionDependency,
-    application: ApplicationDependency,
+    idempotency_key: IdempotencyKey, current: CurrentSessionDependency,
+    application: ApplicationDependency, receipt_application: ReceiptApplicationDependency,
 ) -> AgentTheoryPlanConfirmationReceiptResponse:
     scope = TheoryPlanConfirmationScope(current.user.user_id, conversation_id, payload.task_id)
-    result = application.revoke(scope, current.session.session_id, receipt_id)
+    session_id = current.session.session_id
+    result = (
+        receipt_application.revoke(scope, session_id, receipt_id, idempotency_key)
+        if request.app.state.settings.theory_plan_receipt_application_canary
+        else application.revoke(scope, session_id, receipt_id)
+    )
     return AgentTheoryPlanConfirmationReceiptResponse.model_validate(result)
+
+
+@router.post(
+    "/{receipt_id}/apply",
+    operation_id=_APPLY_OPERATION,
+    response_model=AgentAppliedTheoryPlanReceiptResponse,
+    status_code=201,
+    responses={
+        **_ROUTER_WRITE_ERRORS,
+        200: {"model": AgentAppliedTheoryPlanReceiptResponse},
+        409: _ERROR,
+    },
+)
+def apply_receipt(
+    response: Response, conversation_id: UUID, receipt_id: UUID,
+    payload: ApplyAgentTheoryPlanConfirmationReceiptRequest,
+    idempotency_key: IdempotencyKey, current: CurrentSessionDependency,
+    application: ReceiptApplicationDependency,
+) -> AgentAppliedTheoryPlanReceiptResponse:
+    scope = TheoryPlanConfirmationScope(current.user.user_id, conversation_id, payload.task_id)
+    result = application.apply(scope, current.session.session_id, receipt_id, idempotency_key)
+    response.status_code = 201 if result.created else 200
+    return AgentAppliedTheoryPlanReceiptResponse(
+        receipt_id=receipt_id, theory_plan_id=result.theory_plan_id,
+    )

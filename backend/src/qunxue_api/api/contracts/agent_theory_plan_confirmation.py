@@ -10,6 +10,7 @@ from qunxue_api.modules.agent_conversation import AgentTheoryPlanPresentation
 
 class AgentTheoryPlanConfirmationCapabilityResponse(BaseModel):
     enabled: bool
+    apply_enabled: Literal[True] | None = None
 
 
 class AgentTheoryPlanConfirmationShownVersion(AgentTheoryPlanPresentationResponse):
@@ -42,6 +43,17 @@ class RevokeAgentTheoryPlanConfirmationReceiptRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     task_id: UUID
+
+
+class ApplyAgentTheoryPlanConfirmationReceiptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    task_id: UUID
+
+
+class AgentAppliedTheoryPlanReceiptResponse(BaseModel):
+    receipt_id: UUID
+    theory_plan_id: UUID
 
 
 class AgentTheoryPlanConfirmationReceiptResponse(BaseModel):

@@ -55,7 +55,7 @@ export type {
 } from './researchReportContent'
 export { buildResearchReportHtml, openResearchReportPrintWindow } from './researchReportPrint'
 export { canvasSuggestions } from './canvasEditing'
-export { saveCanvasNode } from './researchAgentGateway'
+export { applyTheoryPlanConfirmationReceipt, saveCanvasNode } from './researchAgentGateway'
 
 export async function createResearchReportDocx(report: ResearchReport) {
   const { createResearchReportDocx: buildDocx } = await import('./researchReportDocx').catch(() => {
