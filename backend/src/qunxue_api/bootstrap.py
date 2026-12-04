@@ -51,6 +51,7 @@ from qunxue_api.adapters.research_agent import (
     OpenAICompatibleEmbeddingProvider,
     OpenWebResearchClient,
     PydanticAIKnowledgeRunner,
+    ResearchDocumentToolRegistry,
     SiliconFlowRerankerProvider,
 )
 from qunxue_api.adapters.research_agent.course_organization import (
@@ -1040,6 +1041,7 @@ def create_app(
         from qunxue_api.adapters.sqlite.agent_theory_presentation import (
             SqliteTheoryPlanPresentations,
         )
+        from qunxue_api.application.agent_research_workflow import _plan_display, _plan_hash
 
         with resolved_database.session() as session:
             conversation_repository = SqliteConversationRepository(session)
@@ -1220,35 +1222,40 @@ def create_app(
                             owned_match=matching_application.get,
                             allows_match=model_context.allows_saved_result,
                         ),
-                        frontier=app.state.frontier_agent_service,
-                        catalog=app.state.knowledge_catalog,
-                        retriever=app.state.knowledge_retriever,
-                        web_read_enabled=resolved_settings.web_read_enabled,
-                        web_research=OpenWebResearchClient(
-                            search_provider=resolved_settings.web_search_provider,
-                            search_api_key=(
-                                resolved_settings.web_search_api_key.get_secret_value()
-                                if resolved_settings.web_search_api_key
-                                else None
+                        canonical_draft=lambda match, content: (
+                            _plan_hash(match, content), _plan_display(match, content),
+                        ),
+                        registry=ResearchDocumentToolRegistry(
+                            frontier=app.state.frontier_agent_service,
+                            catalog=app.state.knowledge_catalog,
+                            retriever=app.state.knowledge_retriever,
+                            web_read_enabled=resolved_settings.web_read_enabled,
+                            web_research=OpenWebResearchClient(
+                                search_provider=resolved_settings.web_search_provider,
+                                search_api_key=(
+                                    resolved_settings.web_search_api_key.get_secret_value()
+                                    if resolved_settings.web_search_api_key
+                                    else None
+                                ),
+                                search_base_url=resolved_settings.web_search_base_url,
+                                profile=resolved_settings.web_search_profile,
+                                allowed_domains=resolved_settings.web_search_allowed_domains,
+                                search_timeout_seconds=(resolved_settings.web_search_timeout_seconds),
+                                reranker=app.state.knowledge_retriever,
                             ),
-                            search_base_url=resolved_settings.web_search_base_url,
-                            profile=resolved_settings.web_search_profile,
-                            allowed_domains=resolved_settings.web_search_allowed_domains,
-                            search_timeout_seconds=(resolved_settings.web_search_timeout_seconds),
-                            reranker=app.state.knowledge_retriever,
-                        ),
-                        documents=document_application,
-                        proposals=proposal_service,
-                        workflow=agent_research_workflow,
-                        materials=material_repository,
-                        material_search=SqliteResearchMaterialSearchRepository(session),
-                        material_vector_cache_factory=lambda **scope: SqliteMaterialVectorCache(
-                            session, **scope
-                        ),
-                        analysis=analysis_application,
-                        allows_saved_model_result=model_context.allows_saved_result,
-                        has_unattributed_model_history=(
-                            conversation_repository.has_unattributed_model_history
+                            documents=document_application,
+                            proposals=proposal_service,
+                            workflow=agent_research_workflow,
+                            materials=material_repository,
+                            material_search=SqliteResearchMaterialSearchRepository(session),
+                            material_vector_cache_factory=lambda **scope: SqliteMaterialVectorCache(
+                                session, **scope
+                            ),
+                            analysis=analysis_application,
+                            allows_saved_model_result=model_context.allows_saved_result,
+                            has_unattributed_model_history=(
+                                conversation_repository.has_unattributed_model_history
+                            ),
                         ),
                     ),
                 )
