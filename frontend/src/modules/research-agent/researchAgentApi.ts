@@ -27,6 +27,7 @@ import type {
   AgentTurn,
   AgentTurnRequest,
   AgentRunStopResult,
+  PresentedTheoryConfirmation,
 } from './model'
 import type { ResearchStartJourney } from './researchStart'
 
@@ -230,6 +231,48 @@ function readCompletedPresentations(conversation: LegacyAgentConversation): Agen
       return presentation === undefined ? turn : { ...turn, theory_plan_presentation: presentation }
     }),
   }
+}
+
+function theoryConfirmationPath(conversationId: string) {
+  return '/api/agent/conversations/' + encodeURIComponent(conversationId) + '/theory-plan-confirmation-receipts'
+}
+
+export async function readTheoryConfirmationCapability(
+  conversationId: string, taskId: string, signal?: AbortSignal,
+): Promise<boolean> {
+  const response = await openApiStream(theoryConfirmationPath(conversationId) + '/capability?'
+    + new URLSearchParams({ task_id: taskId }), { method: 'GET', signal, cache: 'no-store' })
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => undefined)
+    throw new ApiRequestError('暂时无法核对当前确认入口。', response.status)
+  }
+  const raw: unknown = await response.json()
+  signal?.throwIfAborted()
+  if (!isRecord(raw) || typeof raw.enabled !== 'boolean') throw new Error('暂时无法核对当前确认入口。')
+  return raw.enabled
+}
+
+export async function confirmPresentedTheoryPlan(
+  command: PresentedTheoryConfirmation, signal?: AbortSignal,
+): Promise<{ kind: 'recorded'; receiptId: string; confirmedAt: string }
+  | { kind: 'rejected'; status: number }> {
+  const response = await openApiStream(theoryConfirmationPath(command.conversationId), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': command.idempotencyKey },
+    body: JSON.stringify({ task_id: command.taskId, message: '确认', shown: command.shown }),
+    signal,
+  })
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => undefined)
+    return { kind: 'rejected', status: response.status }
+  }
+  const raw: unknown = await response.json()
+  signal?.throwIfAborted()
+  if ((response.status !== 200 && response.status !== 201) || !isRecord(raw)
+    || !isPresentationUuid(raw.receipt_id)
+    || typeof raw.confirmed_at !== 'string' || !Number.isFinite(Date.parse(raw.confirmed_at))
+    || raw.revoked_at !== null) throw new Error('暂时无法核对这次确认，请重试。')
+  return { kind: 'recorded', receiptId: raw.receipt_id, confirmedAt: raw.confirmed_at }
 }
 
 function isResearchMapNode(value: unknown): boolean {

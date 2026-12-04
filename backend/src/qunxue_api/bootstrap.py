@@ -1366,6 +1366,37 @@ def create_app(
     app.include_router(roadshow_router)
     app.include_router(agent_router)
 
+    from qunxue_api.adapters.sqlite.agent_theory_plan_confirmation import (
+        SqliteTheoryPlanConfirmationStore,
+    )
+    from qunxue_api.api.routes.agent_theory_plan_confirmation import (
+        router as theory_plan_confirmation_router,
+    )
+    from qunxue_api.application.agent_theory_plan_confirmation import (
+        TheoryPlanConfirmationApplication,
+    )
+    from qunxue_api.modules.agent_conversation import TheoryPlanConfirmationStore
+
+    @contextmanager
+    def theory_plan_confirmation_transaction(
+        immediate: bool,
+    ) -> Iterator[TheoryPlanConfirmationStore]:
+        with resolved_database.session(immediate=immediate) as session:
+            material_reader = SqliteResearchMaterialRepository(session)
+            analysis = build_research_analysis_application(session)
+            model_context = TheoryModelContext(
+                has_owned_materials=material_reader.has_owned_materials,
+                get_analysis_evidence=analysis.confirmed_cycle_evidence,
+            )
+            yield SqliteTheoryPlanConfirmationStore(
+                session, allows_match=model_context.allows_saved_result,
+            )
+
+    app.state.theory_plan_confirmation_application = TheoryPlanConfirmationApplication(
+        theory_plan_confirmation_transaction
+    )
+    app.include_router(theory_plan_confirmation_router)
+
     @app.exception_handler(ResearchTaskNotFound)
     async def handle_research_task_not_found(
         _request: Request,

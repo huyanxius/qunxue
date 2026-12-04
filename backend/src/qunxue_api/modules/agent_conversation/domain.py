@@ -80,6 +80,33 @@ class AgentTheoryPlanPresentation:
 
 
 @dataclass(frozen=True, slots=True)
+class TheoryPlanConfirmationScope:
+    user_id: UUID
+    conversation_id: UUID
+    task_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class TheoryPlanPresentationEvidence:
+    presentation: AgentTheoryPlanPresentation
+    release_hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class TheoryPlanReceipt:
+    receipt_id: UUID
+    confirmed_at: datetime
+    revoked_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TheoryPlanReceiptRecord:
+    receipt: TheoryPlanReceipt
+    evidence: TheoryPlanPresentationEvidence
+    request_hash: str
+
+
+@dataclass(frozen=True, slots=True)
 class AgentTurn:
     turn_id: UUID
     user_message: AgentMessage

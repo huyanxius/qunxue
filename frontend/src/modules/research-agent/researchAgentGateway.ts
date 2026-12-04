@@ -1,5 +1,7 @@
 import {
   saveCanvasNode as saveNode,
+  confirmPresentedTheoryPlan as confirmTheoryReview,
+  readTheoryConfirmationCapability as readTheoryReview,
   confirmResearchStartProposal as confirmStartProposal,
   deleteAgentConversation as deleteConversation,
   getAgentConversation as getConversation,
@@ -65,4 +67,12 @@ export function streamAgentTurn(
 
 export function saveCanvasNode(...args: Parameters<typeof saveNode>) {
   return saveNode(...args)
+}
+
+export function readTheoryConfirmationCapability(...args: Parameters<typeof readTheoryReview>) {
+  return readTheoryReview(...args)
+}
+
+export function confirmPresentedTheoryPlan(...args: Parameters<typeof confirmTheoryReview>) {
+  return confirmTheoryReview(...args)
 }

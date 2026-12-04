@@ -773,6 +773,68 @@ export type AgentRunStopResponse = {
 };
 
 /**
+ * AgentTheoryPlanConfirmationCapabilityResponse
+ */
+export type AgentTheoryPlanConfirmationCapabilityResponse = {
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+};
+
+/**
+ * AgentTheoryPlanConfirmationReceiptResponse
+ */
+export type AgentTheoryPlanConfirmationReceiptResponse = {
+    /**
+     * Confirmed At
+     */
+    confirmed_at: string;
+    /**
+     * Receipt Id
+     */
+    receipt_id: string;
+    /**
+     * Revoked At
+     */
+    revoked_at: string | null;
+};
+
+/**
+ * AgentTheoryPlanConfirmationShownVersion
+ */
+export type AgentTheoryPlanConfirmationShownVersion = {
+    /**
+     * Knowledge Release Id
+     */
+    knowledge_release_id: string;
+    /**
+     * Match Run Id
+     */
+    match_run_id: string;
+    /**
+     * Match Snapshot Version
+     */
+    match_snapshot_version: number;
+    /**
+     * Proposal Hash
+     */
+    proposal_hash: string;
+    /**
+     * Proposal Id
+     */
+    proposal_id: string;
+    /**
+     * Source Run Id
+     */
+    source_run_id: string;
+    /**
+     * Source Turn Id
+     */
+    source_turn_id: string;
+};
+
+/**
  * AgentTheoryPlanPresentationResponse
  *
  * Identity only; rendering a draft does not authorize its confirmation.
@@ -5900,6 +5962,21 @@ export type InferenceLinkContract = {
 };
 
 /**
+ * IssueAgentTheoryPlanConfirmationReceiptRequest
+ */
+export type IssueAgentTheoryPlanConfirmationReceiptRequest = {
+    /**
+     * Message
+     */
+    message: '确认';
+    shown: AgentTheoryPlanConfirmationShownVersion;
+    /**
+     * Task Id
+     */
+    task_id: string;
+};
+
+/**
  * JoinSharedKnowledgeRequest
  */
 export type JoinSharedKnowledgeRequest = {
@@ -9769,6 +9846,16 @@ export type ReviewMethodPlanRequest = {
 };
 
 /**
+ * RevokeAgentTheoryPlanConfirmationReceiptRequest
+ */
+export type RevokeAgentTheoryPlanConfirmationReceiptRequest = {
+    /**
+     * Task Id
+     */
+    task_id: string;
+};
+
+/**
  * RevokeCodingPlanRequest
  */
 export type RevokeCodingPlanRequest = {
@@ -12904,6 +12991,165 @@ export type GetAgentResearchStartProposalResponses = {
 };
 
 export type GetAgentResearchStartProposalResponse = GetAgentResearchStartProposalResponses[keyof GetAgentResearchStartProposalResponses];
+
+export type IssueAgentTheoryPlanConfirmationReceiptData = {
+    body: IssueAgentTheoryPlanConfirmationReceiptRequest;
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Conversation Id
+         */
+        conversation_id: string;
+    };
+    query?: never;
+    url: '/api/agent/conversations/{conversation_id}/theory-plan-confirmation-receipts';
+};
+
+export type IssueAgentTheoryPlanConfirmationReceiptErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * Not Found
+     */
+    404: ErrorResponse;
+    /**
+     * Conflict
+     */
+    409: ErrorResponse;
+    /**
+     * Unsupported Media Type
+     */
+    415: ErrorResponse;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorResponse;
+};
+
+export type IssueAgentTheoryPlanConfirmationReceiptError = IssueAgentTheoryPlanConfirmationReceiptErrors[keyof IssueAgentTheoryPlanConfirmationReceiptErrors];
+
+export type IssueAgentTheoryPlanConfirmationReceiptResponses = {
+    /**
+     * OK
+     */
+    200: AgentTheoryPlanConfirmationReceiptResponse;
+    /**
+     * Successful Response
+     */
+    201: AgentTheoryPlanConfirmationReceiptResponse;
+};
+
+export type IssueAgentTheoryPlanConfirmationReceiptResponse = IssueAgentTheoryPlanConfirmationReceiptResponses[keyof IssueAgentTheoryPlanConfirmationReceiptResponses];
+
+export type GetAgentTheoryPlanConfirmationCapabilityData = {
+    body?: never;
+    path: {
+        /**
+         * Conversation Id
+         */
+        conversation_id: string;
+    };
+    query: {
+        /**
+         * Task Id
+         */
+        task_id: string;
+    };
+    url: '/api/agent/conversations/{conversation_id}/theory-plan-confirmation-receipts/capability';
+};
+
+export type GetAgentTheoryPlanConfirmationCapabilityErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Not Found
+     */
+    404: ErrorResponse;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorResponse;
+};
+
+export type GetAgentTheoryPlanConfirmationCapabilityError = GetAgentTheoryPlanConfirmationCapabilityErrors[keyof GetAgentTheoryPlanConfirmationCapabilityErrors];
+
+export type GetAgentTheoryPlanConfirmationCapabilityResponses = {
+    /**
+     * Successful Response
+     */
+    200: AgentTheoryPlanConfirmationCapabilityResponse;
+};
+
+export type GetAgentTheoryPlanConfirmationCapabilityResponse = GetAgentTheoryPlanConfirmationCapabilityResponses[keyof GetAgentTheoryPlanConfirmationCapabilityResponses];
+
+export type RevokeAgentTheoryPlanConfirmationReceiptData = {
+    body: RevokeAgentTheoryPlanConfirmationReceiptRequest;
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Conversation Id
+         */
+        conversation_id: string;
+        /**
+         * Receipt Id
+         */
+        receipt_id: string;
+    };
+    query?: never;
+    url: '/api/agent/conversations/{conversation_id}/theory-plan-confirmation-receipts/{receipt_id}/revoke';
+};
+
+export type RevokeAgentTheoryPlanConfirmationReceiptErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * Not Found
+     */
+    404: ErrorResponse;
+    /**
+     * Unsupported Media Type
+     */
+    415: ErrorResponse;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorResponse;
+};
+
+export type RevokeAgentTheoryPlanConfirmationReceiptError = RevokeAgentTheoryPlanConfirmationReceiptErrors[keyof RevokeAgentTheoryPlanConfirmationReceiptErrors];
+
+export type RevokeAgentTheoryPlanConfirmationReceiptResponses = {
+    /**
+     * Successful Response
+     */
+    200: AgentTheoryPlanConfirmationReceiptResponse;
+};
+
+export type RevokeAgentTheoryPlanConfirmationReceiptResponse = RevokeAgentTheoryPlanConfirmationReceiptResponses[keyof RevokeAgentTheoryPlanConfirmationReceiptResponses];
 
 export type PrepareAgentMaterialContextData = {
     body: AgentMaterialContextRequest;

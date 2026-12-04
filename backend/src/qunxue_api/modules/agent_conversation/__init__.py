@@ -11,6 +11,10 @@ from qunxue_api.modules.agent_conversation.domain import (
     AgentTurn,
     Conversation,
     IdempotentTurn,
+    TheoryPlanConfirmationScope,
+    TheoryPlanPresentationEvidence,
+    TheoryPlanReceipt,
+    TheoryPlanReceiptRecord,
     UserConversation,
     user_question_without_discussion_excerpt,
 )
@@ -21,6 +25,9 @@ from qunxue_api.modules.agent_conversation.errors import (
     ConversationTaskBindingConflict,
     ResearchMaterialCitationUnavailable,
     RunAlreadyActive,
+    TheoryPlanConfirmationConflict,
+    TheoryPlanConfirmationIdempotencyConflict,
+    TheoryPlanConfirmationScopeNotFound,
 )
 from qunxue_api.modules.agent_conversation.ports import (
     AgentEvidence,
@@ -31,6 +38,7 @@ from qunxue_api.modules.agent_conversation.ports import (
     AgentToolContext,
     AgentToolEvent,
     SubjectAgentRunner,
+    TheoryPlanConfirmationStore,
 )
 from qunxue_api.modules.agent_conversation.research_map import (
     aggregate_research_map,
@@ -73,6 +81,14 @@ __all__ = [
     "RunAlreadyActive",
     "UserConversation",
     "SubjectAgentRunner",
+    "TheoryPlanConfirmationConflict",
+    "TheoryPlanConfirmationIdempotencyConflict",
+    "TheoryPlanConfirmationScope",
+    "TheoryPlanConfirmationScopeNotFound",
+    "TheoryPlanConfirmationStore",
+    "TheoryPlanPresentationEvidence",
+    "TheoryPlanReceipt",
+    "TheoryPlanReceiptRecord",
     "aggregate_research_map",
     "apply_research_map_patch",
     "empty_research_map",
