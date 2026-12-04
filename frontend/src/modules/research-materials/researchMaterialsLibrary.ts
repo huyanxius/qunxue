@@ -20,8 +20,8 @@ export function prepareAgentMaterialContext(conversationId: string | null, reque
   return prepareAgentMaterialContextRequest(conversationId, requestKey)
 }
 
-export function getAgentAttachmentMaterial(taskId: string, materialId: string) {
-  return getResearchMaterial(taskId, materialId)
+export function getAgentAttachmentMaterial(taskId: string, materialId: string, signal?: AbortSignal) {
+  return getResearchMaterial(taskId, materialId, signal)
 }
 
 export function removeResearchLibraryMaterial(taskId: string, materialId: string) {
