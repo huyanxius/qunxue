@@ -159,7 +159,7 @@
 .recent-research__task:focus-visible,
 .recent-research--empty .primary-action:focus-visible,
 .recent-research--error button:focus-visible {
-  outline: 2px solid light-dark(#1c5f89, #7da6bf);
+  outline: 2px solid var(--work-home-focus-ring, var(--focus-ring, var(--accent)));
   outline-offset: -3px;
 }
 
