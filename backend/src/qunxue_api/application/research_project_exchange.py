@@ -35,7 +35,7 @@ from qunxue_api.modules.research_exchange import (
     import_qdpx,
 )
 from qunxue_api.modules.research_framework import (
-    ResearchDocumentService,
+    ResearchDocumentMarkdownExport,
     ResearchDocumentSnapshot,
     ResearchDocumentStatus,
 )
@@ -91,7 +91,15 @@ class ResearchProjectAnalysisReader(Protocol):
 
 
 class ResearchProjectDocumentReader(Protocol):
-    def list_for_task(self, task_id: UUID) -> tuple[ResearchDocumentSnapshot, ...]: ...
+    def __call__(
+        self, *, user_id: UUID, task: ResearchTask
+    ) -> tuple[ResearchDocumentSnapshot, ...]: ...
+
+
+class ResearchProjectMarkdownExporter(Protocol):
+    def __call__(
+        self, *, document_id: UUID, version: int
+    ) -> ResearchDocumentMarkdownExport: ...
 
 
 class ResearchProjectCycleReader(Protocol):
@@ -199,7 +207,8 @@ class ResearchProjectExchangeApplication:
         materials: ResearchProjectMaterialReader,
         professional_archive: ResearchProjectProfessionalArchiveReader,
         analysis: ResearchProjectAnalysisReader,
-        documents: ResearchProjectDocumentReader,
+        list_documents_for_task: ResearchProjectDocumentReader,
+        export_document_markdown: ResearchProjectMarkdownExporter,
         cycles: ResearchProjectCycleReader,
         audit: ResearchProjectAuditRepository,
         project_mapper: ResearchProjectMapper,
@@ -210,7 +219,8 @@ class ResearchProjectExchangeApplication:
         self._materials = materials
         self._professional_archive = professional_archive
         self._analysis = analysis
-        self._documents = documents
+        self._list_documents_for_task = list_documents_for_task
+        self._export_document_markdown = export_document_markdown
         self._cycles = cycles
         self._audit = audit
         self._project_mapper = project_mapper
@@ -243,7 +253,7 @@ class ResearchProjectExchangeApplication:
         )
         self._audit.save_exchange(exchange)
         try:
-            mapping, document_artifacts = self._map_project(task)
+            mapping, document_artifacts = self._map_project(task, user_id=user_id)
             qdpx = export_qdpx(mapping.project)
             report = ExchangeReport(
                 format=mapping.report.format,
@@ -375,7 +385,7 @@ class ResearchProjectExchangeApplication:
         return self._audit.list_events(user_id=user_id, task_id=task_id)
 
     def _map_project(
-        self, task: ResearchTask
+        self, task: ResearchTask, *, user_id: UUID
     ) -> tuple[ResearchProjectMapping, tuple[ArchiveArtifact, ...]]:
         materials = self._materials.list(
             user_id=task.user_id,
@@ -420,7 +430,8 @@ class ResearchProjectExchangeApplication:
             for material in materials
             if material.status is MaterialStatus.DELETED
         }
-        documents = self._documents.list_for_task(task.task_id)
+        # Both JSON locations use the same owner-visible latest snapshots.
+        documents = self._list_documents_for_task(user_id=user_id, task=task)
         document_payloads = [_domain_payload(document) for document in documents]
         cycle_payloads = [
             _domain_payload(snapshot)
@@ -480,7 +491,6 @@ class ResearchProjectExchangeApplication:
     def _document_artifacts(
         self, documents: tuple[ResearchDocumentSnapshot, ...]
     ) -> tuple[ArchiveArtifact, ...]:
-        service = ResearchDocumentService(repository=self._documents)
         artifacts: list[ArchiveArtifact] = []
         for document in documents:
             stem = f"documents/{document.document_id}/v{document.version}"
@@ -500,7 +510,8 @@ class ResearchProjectExchangeApplication:
                 )
             )
             if document.status is ResearchDocumentStatus.CONFIRMED:
-                exported = service.export_markdown(
+                # Markdown remains a rendering of the stored confirmed revision.
+                exported = self._export_document_markdown(
                     document_id=document.document_id,
                     version=document.version,
                 )
