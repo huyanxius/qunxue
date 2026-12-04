@@ -224,7 +224,8 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
       if (work.poll === lease) work.poll = null
     }
   }, [activeId, activeState, canPoll, pollRevision, reload, setActive])
-  useEffect(() => {
+  // Hydrate the selected record before its controls can receive input.
+  useLayoutEffect(() => {
     const result = activeResult
     setScores(result?.teacher_scores?.length ? result.teacher_scores : (result?.suggested_scores ?? []).map((s) => ({ ...s })))
     setFeedback(result?.teacher_feedback || result?.feedback || result?.markdown || '')
