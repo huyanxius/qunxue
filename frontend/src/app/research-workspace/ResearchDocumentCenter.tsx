@@ -1,13 +1,16 @@
 import { lazy, Suspense, type ComponentProps } from 'react'
+import { useAppLocale } from '../../i18n/appLocale'
 import { ErrorState, LoadingState } from '../../ui/FeedbackStates'
 import type { ResearchDocumentWorkbench } from './ResearchDocumentWorkbench'
+import { getResearchProjectWorkspaceCopy } from './researchProjectWorkspaceCopy'
 
 function UnavailableResearchDocument() {
+  const { documentEntry } = getResearchProjectWorkspaceCopy(useAppLocale().locale)
   return (
     <ErrorState
-      title="研究文稿暂时打不开"
-      detail="已保存的文稿仍然保留。可以重新加载当前页面，或先使用其他研究工具。"
-      retryLabel="重新加载页面"
+      title={documentEntry.unavailable}
+      detail={documentEntry.recovery}
+      retryLabel={documentEntry.reload}
       onRetry={() => window.location.reload()}
       focusRetry
     />
@@ -42,8 +45,9 @@ const DeferredDocumentWithBibliography = lazy(() => Promise.all([
 ))
 
 export function ResearchDocumentCenter(props: DocumentCenterProps) {
+  const { documentEntry } = getResearchProjectWorkspaceCopy(useAppLocale().locale)
   return (
-    <Suspense fallback={<LoadingState message="正在打开研究文稿…" />}>
+    <Suspense fallback={<LoadingState message={documentEntry.loading} />}>
       {props.citationMetadataResolver
         ? <DeferredDocumentWithBibliography {...props} />
         : <DeferredDocumentWorkbench {...props} />}
