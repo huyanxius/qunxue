@@ -285,6 +285,12 @@ class ResearchDocumentToolRegistry(KnowledgeToolRegistry):
         self.research_material_tools_enabled = False
         self.research_analysis_tools_enabled = False
 
+    @property
+    def theory_plan_requires_human_receipt(self) -> bool:
+        # Read the same server policy as the legacy writer; turn input cannot
+        # select a different provider tool surface.
+        return getattr(self._workflow, "theory_plan_requires_human_receipt", False) is True
+
     def enable_research_handoff_tools(self) -> None:
         self.research_handoff_tools_enabled = True
 

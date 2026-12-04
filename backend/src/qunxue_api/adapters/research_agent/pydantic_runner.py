@@ -4,7 +4,7 @@ import re
 import threading
 from asyncio import sleep as async_sleep
 from collections.abc import AsyncGenerator, AsyncIterable, Callable, Mapping, Sequence
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import replace
 from typing import Any, Literal, cast
@@ -36,6 +36,7 @@ from pydantic_ai.models import ModelRequestParameters, StreamedResponse
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.settings import ModelSettings, merge_model_settings
+from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai.usage import UsageLimits
 
 from qunxue_api.adapters.model import (
@@ -71,6 +72,8 @@ from qunxue_api.modules.agent_conversation import (
     AgentToolEvent,
     AgentTurn,
 )
+
+_LEGACY_THEORY_PLAN_SAVE = "save_confirmed_theory_plan"
 
 
 class DeepResearchDecision(BaseModel):
@@ -748,6 +751,20 @@ class PydanticAIKnowledgeRunner:
         task_instructions = (
             "完成调用方给定的课堂任务，只使用输入中已授权的材料与回答，严格返回要求的JSON对象。"
         )
+        legacy_theory_save = (
+            "用户在之后的聊天消息确认时，先用 get_research_workflow_state 读取"
+            "pending_theory_plan，再将该版 plan_id、content_hash 和原样内容传给"
+            "save_confirmed_theory_plan；不要把修改内容视为确认，先展示新版。"
+            "只有工具返回已保存的 theory_plan_id，"
+            "才调用 propose_document_creation 生成待审批的 M5 草案。"
+        )
+        receipt_theory_read = (
+            "由用户在所见方案上明确确认，应用由服务端处理。修改内容需先展示新版。"
+            "只可调用 get_research_workflow_state 读取正式状态，"
+            "不得代为确认或宣称尚未保存的方案已确认。"
+            "只有读取到当前任务已保存的 theory_plan_id，"
+            "才调用 propose_document_creation 生成待审批的 M5 草案。"
+        )
         answer_instructions = (
             "你是群学致知的社会学学科 Agent，帮助学生解释社会现象、理解概念、"
             "比较理论并形成更有启发性的思考。回答问题是你的原生能力，不是工具。"
@@ -820,12 +837,8 @@ class PydanticAIKnowledgeRunner:
             "才能调用 start_theory_matching。未完成 M4 时不得调用文档创建工具。"
             "理论匹配后用 propose_theory_plan 提出候选取舍、分工和关系；"
             "系统会在回答末尾展示完整方案。新方案本轮不能正式保存。"
-            "用户在之后的聊天消息确认时，先用 get_research_workflow_state 读取"
-            "pending_theory_plan，再将该版 plan_id、content_hash 和原样内容传给"
-            "save_confirmed_theory_plan；不要把修改内容视为确认，先展示新版。"
-            "只有工具返回已保存的 theory_plan_id，"
-            "才调用 propose_document_creation 生成待审批的 M5 草案。"
-            "创建草案必须一次提供且仅提供 12 个规范章节：research_question、"
+            + legacy_theory_save
+            + "创建草案必须一次提供且仅提供 12 个规范章节：research_question、"
             "research_object_and_field、questions_or_hypotheses、core_concepts、theoretical_perspective、mechanisms、"
             "methodology、sample_and_sources、analysis_steps、ethics、limitations、"
             "evidence_gaps；不得缺失、重复或自造章节 key。"
@@ -969,6 +982,16 @@ class PydanticAIKnowledgeRunner:
             if not getattr(ctx.deps, "allows_unattributed_model_context", True):
                 return ""
             checkpoint = getattr(ctx.deps, "agent_run_checkpoint", {})
+            if _receipt_managed_theory_plan(ctx.deps):
+                # Do not echo a retired write or its obsolete arguments to the
+                # model during recovery. The persisted transcript is unchanged.
+                checkpoint = {
+                    **checkpoint,
+                    "tool_summary": [
+                        item for item in checkpoint.get("tool_summary", ())
+                        if isinstance(item, dict) and item.get("tool") != _LEGACY_THEORY_PLAN_SAVE
+                    ],
+                }
             if not checkpoint.get("partial_answer") and not checkpoint.get("tool_summary"):
                 return ""
             return resume_instructions + json.dumps(checkpoint, ensure_ascii=False)
@@ -987,6 +1010,21 @@ class PydanticAIKnowledgeRunner:
             default=None,
         )
         self._register_tools()
+        self._receipt_answer_tools = tuple(
+            tool
+            for toolset in self._agent.toolsets
+            if isinstance(toolset, FunctionToolset)
+            for name, tool in toolset.tools.items()
+            if name != _LEGACY_THEORY_PLAN_SAVE
+        )
+        # Pydantic overrides replace callbacks as well as the static string.
+        self._receipt_answer_instructions = (
+            answer_instructions.replace(legacy_theory_save, receipt_theory_read, 1),
+            attached_file_instructions,
+            deep_research_instructions,
+            memory_instructions,
+            interrupted_run_instructions,
+        )
         # Slots label authored fragments, never their per-turn content.
         self._prompt_recipes: list[StaticPromptRecipe] = [
             (
@@ -2366,20 +2404,21 @@ class PydanticAIKnowledgeRunner:
             if is_cancelled is not None and is_cancelled():
                 raise AgentInterrupted("Agent run was interrupted after retrieval")
             if not getattr(tools, "deep_research_enabled", False) and is_cancelled is None:
-                result = self._agent.run_sync(
-                    _compose_agent_prompt(
-                        prompt=prompt,
-                        research_map=_model_research_map(tools),
-                        document_context=getattr(tools, "document_prompt_context", None),
-                        material_context=getattr(tools, "material_prompt_context", None),
-                        retrieved_evidence=retrieved_evidence,
-                        shared_context=getattr(tools, "shared_reference_context", None),
-                    ),
-                    message_history=_agent_message_history(conversation),
-                    deps=tools,
-                    usage_limits=self._usage_limits_for(tools),
-                    event_stream_handler=stream_text,
-                )
+                with self._answer_tool_scope(tools):
+                    result = self._agent.run_sync(
+                        _compose_agent_prompt(
+                            prompt=prompt,
+                            research_map=_model_research_map(tools),
+                            document_context=getattr(tools, "document_prompt_context", None),
+                            material_context=getattr(tools, "material_prompt_context", None),
+                            retrieved_evidence=retrieved_evidence,
+                            shared_context=getattr(tools, "shared_reference_context", None),
+                        ),
+                        message_history=_agent_message_history(conversation),
+                        deps=tools,
+                        usage_limits=self._usage_limits_for(tools),
+                        event_stream_handler=stream_text,
+                    )
             else:
                 result = _run_cancellable(
                     self._run_answer(
@@ -2412,7 +2451,23 @@ class PydanticAIKnowledgeRunner:
             self._active_tool_event.reset(token)
             self._active_cancelled.reset(cancel_token)
 
+    def _answer_tool_scope(self, tools: AgentToolContext):
+        if _receipt_managed_theory_plan(tools):
+            return self._agent.override(
+                tools=self._receipt_answer_tools, instructions=self._receipt_answer_instructions,
+            )
+        return nullcontext()
+
     async def _run_answer(
+        self, prompt, *, message_history, deps, usage_limits, event_stream_handler=None,
+    ):
+        with self._answer_tool_scope(deps):
+            return await self._run_scoped_answer(
+                prompt, message_history=message_history, deps=deps,
+                usage_limits=usage_limits, event_stream_handler=event_stream_handler,
+            )
+
+    async def _run_scoped_answer(
         self, prompt, *, message_history, deps, usage_limits, event_stream_handler=None,
     ):
         if not getattr(deps, "deep_research_enabled", False):
@@ -3413,6 +3468,10 @@ def _prepare_research_handoff_tool(
         and callable(getattr(ctx.deps, definition.name, None))
         else None
     )
+
+
+def _receipt_managed_theory_plan(tools: AgentToolContext) -> bool:
+    return getattr(tools, "theory_plan_requires_human_receipt", False) is True
 
 
 def _prepare_document_tool(
