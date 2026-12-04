@@ -32,10 +32,13 @@ describe('ResearchMemoryPanel', () => {
     fireEvent.click(within(card).getByRole('button', { name: /修改历史/ }))
     expect(within(card).getByText('核验原文。')).toBeVisible()
     fireEvent.click(within(card).getByRole('button', { name: '删除' }))
-    fireEvent.click(within(card).getByRole('button', { name: '取消' }))
+    let confirmation = await screen.findByRole('alertdialog', { name: '确认删除记忆' })
+    expect(confirmation).toHaveAccessibleDescription('删除这条示例记忆？刷新预览可以恢复。')
+    fireEvent.click(within(confirmation).getByRole('button', { name: '取消' }))
     expect(card).toBeVisible()
     fireEvent.click(within(card).getByRole('button', { name: '删除' }))
-    fireEvent.click(within(card).getByRole('button', { name: '确认删除' }))
+    confirmation = await screen.findByRole('alertdialog', { name: '确认删除记忆' })
+    fireEvent.click(within(confirmation).getByRole('button', { name: '确认删除' }))
     expect(await screen.findByText('5 条记忆')).toBeVisible()
     expect(fetcher).not.toHaveBeenCalled()
   })
@@ -129,9 +132,54 @@ describe('ResearchMemoryPanel', () => {
     expect(await screen.findByText('概览：原记忆、新增记忆')).toBeVisible()
     expect(server.overviewVersions).toEqual([3, 37])
     fireEvent.click(screen.getByRole('button', { name: '删除' }))
-    fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
+    const confirmation = await screen.findByRole('alertdialog', { name: '确认删除记忆' })
+    fireEvent.click(within(confirmation).getByRole('button', { name: '确认删除' }))
     expect(await screen.findByText('概览：原记忆')).toBeVisible()
+    await waitFor(() => expect(screen.getByRole('button', { name: '收起记忆明细' })).toHaveFocus())
     expect(server.overviewVersions).toEqual([3, 37, 38])
+    expect(server.deletes).toEqual([{ path: '/api/memories/memory-new', version: '2', keyed: true }])
+  })
+
+  it('returns focus without deleting on Escape and protects the versioned confirmation while pending', async () => {
+    let resolveDelete!: (response: Response) => void
+    const pending = new Promise<Response>(resolve => { resolveDelete = resolve })
+    const server = installMemoryServer({ entries: [{ ...record('原记忆'), version: 3 }], deleteResponse: () => pending })
+    setup(false)
+    await screen.findByText('概览：原记忆')
+    fireEvent.click(screen.getByRole('button', { name: '查看记忆明细' }))
+    fireEvent.click(screen.getByRole('button', { name: '查看记忆：原记忆' }))
+    const detail = screen.getByRole('complementary', { name: '记忆详情' })
+    const trigger = within(detail).getByRole('button', { name: '删除' })
+    trigger.focus()
+    fireEvent.click(trigger)
+    let confirmation = await screen.findByRole('alertdialog', { name: '确认删除记忆' })
+    const cancel = within(confirmation).getByRole('button', { name: '取消' })
+    await waitFor(() => expect(cancel).toHaveFocus())
+    expect(confirmation).toHaveAccessibleDescription('删除这条记忆及其修改历史？原始对话仍保留。')
+    fireEvent.keyDown(cancel, { key: 'Escape' })
+    await waitFor(() => expect(trigger).toHaveFocus())
+    expect(confirmation).not.toBeInTheDocument()
+    expect(server.deletes).toEqual([])
+
+    fireEvent.click(trigger)
+    confirmation = await screen.findByRole('alertdialog', { name: '确认删除记忆' })
+    const accept = within(confirmation).getByRole('button', { name: '确认删除' })
+    act(() => {
+      fireEvent.click(accept)
+      fireEvent.click(accept)
+      fireEvent.click(within(confirmation).getByRole('button', { name: '取消' }))
+      fireEvent.keyDown(accept, { key: 'Escape' })
+    })
+    expect(confirmation).toHaveAttribute('aria-busy', 'true')
+    expect(accept).toHaveAttribute('aria-disabled', 'true')
+    await waitFor(() => expect(server.deletes).toEqual([{ path: '/api/memories/memory-1', version: '3', keyed: true }]))
+    await act(async () => { resolveDelete(json({ error: { message: 'conflict' } }, 409)) })
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('这条记录已在别处更新，请刷新后再试。')
+    await waitFor(() => expect(within(alert).getByRole('button', { name: '刷新记录' })).toHaveFocus())
+    expect(confirmation).not.toBeInTheDocument()
+    expect(detail).toBeVisible()
+    expect(server.deletes).toHaveLength(1)
   })
 
   it('does not restore an old overview when its response arrives after a save', async () => {
@@ -170,13 +218,15 @@ describe('ResearchMemoryPanel', () => {
 function record(content: string) {
   return { memory_id: 'memory-1', task_id: null, key: 'note.1', content, origin: 'manual' as const, version: 1, created_at: '2026-09-05T00:00:00Z', updated_at: '2026-09-05T00:00:00Z', source_quote: null, source_conversation_id: null, source_message_id: null }
 }
-function installMemoryServer({ entries, maxEntries = 100, nextWriteVersion = 4, overview, failRefresh = false }: {
+function installMemoryServer({ entries, maxEntries = 100, nextWriteVersion = 4, overview, failRefresh = false, deleteResponse }: {
   entries: ReturnType<typeof record>[]; maxEntries?: number; nextWriteVersion?: number;
   overview?: (version: number) => Promise<Response> | undefined; failRefresh?: boolean
+  deleteResponse?: () => Promise<Response>
 }) {
   let version = 3
   let settings = { task_id: null, version, use_memory: true, learn_memory: true }
   const overviewVersions: number[] = []
+  const deletes: { path: string; version: string | null; keyed: boolean }[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(String(input), init)
     const path = new URL(req.url).pathname
@@ -197,11 +247,13 @@ function installMemoryServer({ entries, maxEntries = 100, nextWriteVersion = 4, 
       return json(updated, req.method === 'POST' ? 201 : 200)
     }
     if (req.method === 'DELETE') {
-      entries = entries.filter(item => !path.endsWith(item.memory_id)); version++
-      return new Response(null, { status: 204 })
+      deletes.push({ path, version: new URL(req.url).searchParams.get('expected_version'), keyed: req.headers.has('Idempotency-Key') })
+      const response = await (deleteResponse?.() ?? new Response(null, { status: 204 }))
+      if (response.ok) { entries = entries.filter(item => !path.endsWith(item.memory_id)); version++ }
+      return response
     }
     if (failRefresh && version !== 3) return json({ detail: 'unavailable' }, 503)
     return json({ items: entries, limits: { max_entries: maxEntries, max_content_bytes: 2000 } })
   }))
-  return { overviewVersions }
+  return { overviewVersions, deletes }
 }
