@@ -734,6 +734,8 @@ def _conversation(
     ) = None,
     release_ids: dict[UUID, str | None] | None = None,
 ) -> AgentConversationResponse:
+    from qunxue_api.api.contracts.agent import AgentTheoryPlanPresentationResponse
+
     resolved_tool_summaries = tool_summaries or {}
     resolved_release_ids = release_ids or {}
     return AgentConversationResponse(
@@ -755,6 +757,10 @@ def _conversation(
                 ],
                 knowledge_release_id=resolved_release_ids.get(turn.turn_id),
                 canvas_patches=[dict(patch) for patch in turn.canvas_patches],
+                theory_plan_presentation=(
+                    AgentTheoryPlanPresentationResponse.model_validate(turn.theory_plan_presentation)
+                    if turn.theory_plan_presentation is not None else None
+                ),
             )
             for turn in item.turns
         ],

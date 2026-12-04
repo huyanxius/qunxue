@@ -773,6 +773,42 @@ export type AgentRunStopResponse = {
 };
 
 /**
+ * AgentTheoryPlanPresentationResponse
+ *
+ * Identity only; rendering a draft does not authorize its confirmation.
+ */
+export type AgentTheoryPlanPresentationResponse = {
+    /**
+     * Knowledge Release Id
+     */
+    knowledge_release_id: string;
+    /**
+     * Match Run Id
+     */
+    match_run_id: string;
+    /**
+     * Match Snapshot Version
+     */
+    match_snapshot_version: number;
+    /**
+     * Proposal Hash
+     */
+    proposal_hash: string;
+    /**
+     * Proposal Id
+     */
+    proposal_id: string;
+    /**
+     * Source Run Id
+     */
+    source_run_id: string;
+    /**
+     * Source Turn Id
+     */
+    source_turn_id: string;
+};
+
+/**
  * AgentToolTraceResponse
  */
 export type AgentToolTraceResponse = {
@@ -887,6 +923,7 @@ export type AgentTurnResponse = {
      * Knowledge Release Id
      */
     knowledge_release_id?: string | null;
+    theory_plan_presentation?: AgentTheoryPlanPresentationResponse | null;
     /**
      * Tool Traces
      */

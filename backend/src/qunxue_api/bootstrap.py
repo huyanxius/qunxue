@@ -51,7 +51,6 @@ from qunxue_api.adapters.research_agent import (
     OpenAICompatibleEmbeddingProvider,
     OpenWebResearchClient,
     PydanticAIKnowledgeRunner,
-    ResearchDocumentToolRegistry,
     SiliconFlowRerankerProvider,
 )
 from qunxue_api.adapters.research_agent.course_organization import (
@@ -1035,6 +1034,13 @@ def create_app(
     def disciplinary_agent_scope(
         *, teaching: bool = False
     ) -> Iterator[DisciplinaryAgentApplication]:
+        from qunxue_api.adapters.research_agent.theory_presentation_tools import (
+            ResearchToolsWithTheoryPresentation,
+        )
+        from qunxue_api.adapters.sqlite.agent_theory_presentation import (
+            SqliteTheoryPlanPresentations,
+        )
+
         with resolved_database.session() as session:
             conversation_repository = SqliteConversationRepository(session)
             conversations = ConversationService(conversation_repository)
@@ -1207,7 +1213,13 @@ def create_app(
                             research_start_application.bind_material_first_draft(**payload).task_id
                         )
                     ),
-                    tools_factory=lambda: ResearchDocumentToolRegistry(
+                    tools_factory=lambda: ResearchToolsWithTheoryPresentation(
+                        theory_presentations=SqliteTheoryPlanPresentations(
+                            session,
+                            tasks=task_repository,
+                            owned_match=matching_application.get,
+                            allows_match=model_context.allows_saved_result,
+                        ),
                         frontier=app.state.frontier_agent_service,
                         catalog=app.state.knowledge_catalog,
                         retriever=app.state.knowledge_retriever,
