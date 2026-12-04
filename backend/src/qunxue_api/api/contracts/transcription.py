@@ -1,5 +1,4 @@
 from datetime import datetime
-from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -107,23 +106,3 @@ class TranscriptionWorkspaceResponse(BaseModel):
             ),
             versions=[TranscriptVersionResponse.from_domain(item) for item in value.versions],
         )
-
-
-class TranscriptImportErrorDetail(BaseModel):
-    code: Literal["invalid_transcript_import", "unsupported_transcript_import"]
-    message: str
-    trace_id: UUID
-
-
-class TranscriptImportErrorResponse(BaseModel):
-    error: TranscriptImportErrorDetail
-
-
-class TranscriptCorrectionConflictDetail(BaseModel):
-    code: Literal["transcript_version_conflict"]
-    message: str
-    trace_id: UUID
-
-
-class TranscriptCorrectionConflictResponse(BaseModel):
-    error: TranscriptCorrectionConflictDetail

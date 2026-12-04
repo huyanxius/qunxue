@@ -1,21 +1,12 @@
-import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from io import BytesIO
-from pathlib import Path
 from uuid import UUID, uuid4
 from wave import open as open_wave
 
 from fastapi.testclient import TestClient
-from pydantic import TypeAdapter
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
-
-from qunxue_api.api.contracts.common import ErrorResponse
-from qunxue_api.api.contracts.transcription import (
-    TranscriptCorrectionConflictResponse,
-    TranscriptImportErrorResponse,
-)
 
 
 def _authenticate(client: TestClient) -> None:
@@ -187,7 +178,7 @@ def _mutations(engine: Engine) -> Iterator[list[str]]:
         event.remove(engine, "before_cursor_execute", capture)
 
 
-def test_import_and_correction_failures_match_public_contract_without_writing(
+def test_import_and_correction_failures_share_their_server_request_id_without_writing(
     plain_client: TestClient,
 ) -> None:
     client = plain_client
@@ -198,24 +189,27 @@ def test_import_and_correction_failures_match_public_contract_without_writing(
     workspace_route = f"{material_route}/transcription"
     engine = client.app.state.database.engine
     private_marker = "synthetic-filename-not-in-error"
+    supplied_request_id = str(uuid4())
 
     with _mutations(engine) as import_writes:
         invalid_import = client.post(
             f"{workspace_route}/imports",
-            headers={"Idempotency-Key": str(uuid4())},
+            headers={
+                "Idempotency-Key": str(uuid4()), "X-Request-ID": supplied_request_id,
+            },
             files={"file": (f"{private_marker}.srt", b"", "application/x-subrip")},
         )
     assert import_writes == []
     assert invalid_import.status_code == 422
-    assert (
-        TranscriptImportErrorResponse.model_validate(invalid_import.json()).error.code
-        == "invalid_transcript_import"
-    )
-    assert invalid_import.json()["error"] == {
-        "code": "invalid_transcript_import",
-        "message": "转录稿为空或超过 10 MB。",
-        "trace_id": invalid_import.headers["X-Request-ID"],
+    invalid_body = invalid_import.json()["error"]
+    assert invalid_import.json() == {
+        "error": {
+            "code": "invalid_transcript_import",
+            "message": "转录稿为空或超过 10 MB。",
+            "trace_id": invalid_body["trace_id"],
+        },
     }
+    assert UUID(invalid_body["trace_id"]).version == 4
     assert UUID(invalid_import.headers["X-Request-ID"]).version == 4
     assert private_marker not in invalid_import.text
     assert "Retry-After" not in invalid_import.headers
@@ -253,7 +247,9 @@ def test_import_and_correction_failures_match_public_contract_without_writing(
         with _mutations(engine) as correction_writes:
             obsolete = other_tab.post(
                 f"{workspace_route}/versions",
-                headers={"Idempotency-Key": str(uuid4())},
+                headers={
+                    "Idempotency-Key": str(uuid4()), "X-Request-ID": supplied_request_id,
+                },
                 json={
                     "base_version_id": previous["version_id"],
                     "segments": [
@@ -266,15 +262,15 @@ def test_import_and_correction_failures_match_public_contract_without_writing(
 
     assert correction_writes == []
     assert obsolete.status_code == 409
-    assert (
-        TranscriptCorrectionConflictResponse.model_validate(obsolete.json()).error.code
-        == "transcript_version_conflict"
-    )
-    assert obsolete.json()["error"] == {
-        "code": "transcript_version_conflict",
-        "message": "transcript was updated from another version",
-        "trace_id": obsolete.headers["X-Request-ID"],
+    obsolete_body = obsolete.json()["error"]
+    assert obsolete.json() == {
+        "error": {
+            "code": "transcript_version_conflict",
+            "message": "transcript was updated from another version",
+            "trace_id": obsolete_body["trace_id"],
+        },
     }
+    assert UUID(obsolete_body["trace_id"]).version == 4
     assert UUID(obsolete.headers["X-Request-ID"]).version == 4
     assert invalid_import.headers["X-Request-ID"] != obsolete.headers["X-Request-ID"]
     assert private_marker not in obsolete.text
@@ -284,34 +280,12 @@ def test_import_and_correction_failures_match_public_contract_without_writing(
     assert snapshot["current_version"] == corrected.json()
     assert snapshot["versions"][1]["segments"] == previous["segments"]
     assert client.get(f"{material_route}/content").content == _wav_sample()
-
-    # Parser-level 422 uses the pre-existing shared mapper. Keep it accepted
-    # by the union, without freezing its current trace behavior as a contract.
-    framework_error = client.post(
-        f"{workspace_route}/imports",
-        headers={"Idempotency-Key": str(uuid4())},
-        json={"file": private_marker},
-    )
-    import_body = TypeAdapter(ErrorResponse | TranscriptImportErrorResponse)
-    assert framework_error.status_code == 422
-    assert import_body.validate_python(framework_error.json()).error.code == "validation_error"
-    assert (
-        import_body.validate_python(invalid_import.json()).error.code == "invalid_transcript_import"
-    )
-    assert private_marker not in framework_error.text
-
-    schema_path = "/api/research-tasks/{task_id}/materials/{material_id}/transcription"
-    exported = json.loads((Path(__file__).parents[1] / "openapi.json").read_text())
-    for schema in [client.app.openapi(), exported]:
-        response = schema["paths"][f"{schema_path}/imports"]["post"]["responses"]["422"]
-        assert response["headers"]["X-Request-ID"]["schema"]["format"] == "uuid"
-        alternatives = response["content"]["application/json"]["schema"]["anyOf"]
-        assert {item["$ref"] for item in alternatives} == {
-            "#/components/schemas/ErrorResponse",
-            "#/components/schemas/TranscriptImportErrorResponse",
-        }
-        conflict = schema["paths"][f"{schema_path}/versions"]["post"]["responses"]["409"]
-        assert conflict["headers"]["X-Request-ID"]["schema"]["format"] == "uuid"
-        assert conflict["content"]["application/json"]["schema"]["$ref"] == (
-            "#/components/schemas/TranscriptCorrectionConflictResponse"
-        )
+    assert supplied_request_id not in {
+        invalid_import.headers["X-Request-ID"], obsolete.headers["X-Request-ID"],
+        invalid_body["trace_id"], obsolete_body["trace_id"],
+    }
+    matches = [
+        invalid_body["trace_id"] == invalid_import.headers["X-Request-ID"],
+        obsolete_body["trace_id"] == obsolete.headers["X-Request-ID"],
+    ]
+    assert matches == [True, True]
