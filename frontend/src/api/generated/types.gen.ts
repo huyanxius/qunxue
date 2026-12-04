@@ -3456,7 +3456,10 @@ export type ErrorCode = 'unauthenticated' | 'session_expired' | 'forbidden' | 'n
  * ErrorDetail
  */
 export type ErrorDetail = {
-    code: ErrorCode;
+    /**
+     * Code
+     */
+    code: ErrorCode | 'VALIDATION_ERROR';
     /**
      * Message
      */
@@ -10457,31 +10460,6 @@ export type TeachingCitation = {
      * Title
      */
     title: string;
-};
-
-/**
- * TeachingConflictErrorDetail
- */
-export type TeachingConflictErrorDetail = {
-    /**
-     * Code
-     */
-    code: 'VALIDATION_ERROR';
-    /**
-     * Message
-     */
-    message: string;
-    /**
-     * Trace Id
-     */
-    trace_id: string;
-};
-
-/**
- * TeachingConflictErrorResponse
- */
-export type TeachingConflictErrorResponse = {
-    error: TeachingConflictErrorDetail;
 };
 
 /**
@@ -19975,7 +19953,7 @@ export type CreateTeachingActivityErrors = {
     /**
      * Conflict
      */
-    409: TeachingConflictErrorResponse;
+    409: ErrorResponse;
     /**
      * Unprocessable Entity
      */
@@ -20045,7 +20023,7 @@ export type UpdateTeachingSettingsErrors = {
     /**
      * Conflict
      */
-    409: TeachingConflictErrorResponse;
+    409: ErrorResponse;
     /**
      * Unprocessable Entity
      */
@@ -20115,7 +20093,7 @@ export type UpdateTeachingActivityErrors = {
     /**
      * Conflict
      */
-    409: TeachingConflictErrorResponse;
+    409: ErrorResponse;
     /**
      * Unprocessable Entity
      */
@@ -20155,7 +20133,7 @@ export type PublishTeachingActivityErrors = {
     /**
      * Conflict
      */
-    409: TeachingConflictErrorResponse;
+    409: ErrorResponse;
     /**
      * Unprocessable Entity
      */
@@ -20195,7 +20173,7 @@ export type RunTeachingActivityErrors = {
     /**
      * Conflict
      */
-    409: TeachingConflictErrorResponse;
+    409: ErrorResponse;
     /**
      * Unprocessable Entity
      */

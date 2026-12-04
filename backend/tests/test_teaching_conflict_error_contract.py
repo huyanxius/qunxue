@@ -4,10 +4,29 @@ import json
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import pytest
+from pydantic import ValidationError
 from sqlalchemy import event
 from test_research_material_api import _authenticate
 from test_shared_knowledge_api import create_library
 from test_teaching_assistant_api import create_activity
+
+from qunxue_api.api.contracts.common import ErrorCode, ErrorDetail, ErrorResponse
+from qunxue_api.api.routes import research_materials, transcription
+
+
+def test_teaching_legacy_code_is_not_a_canonical_non_teaching_code():
+    payload = {"code": "VALIDATION_ERROR", "message": "测试字段", "trace_id": "synthetic"}
+    assert ErrorCode.VALIDATION_ERROR.value == "validation_error"
+    with pytest.raises(ValueError):
+        ErrorCode(payload["code"])
+    assert research_materials._public_error_code(payload["code"]) is ErrorCode.VALIDATION_ERROR
+    legacy_passthrough = transcription._error(422, payload["code"], payload["message"])
+    assert json.loads(legacy_passthrough.body)["error"]["code"] == "VALIDATION_ERROR"
+    ordinary = ErrorDetail.model_validate({**payload, "code": "validation_error"})
+    assert ordinary.code is ErrorCode.VALIDATION_ERROR
+    with pytest.raises(ValidationError):
+        ErrorDetail.model_validate({**payload, "code": "synthetic_unknown_code"})
 
 
 def test_teaching_conflicts_keep_legacy_code_and_share_the_declared_request_id(
@@ -115,7 +134,17 @@ def test_teaching_conflicts_keep_legacy_code_and_share_the_declared_request_id(
             }
             assert set(entry["headers"]) == {"X-Request-ID"}
             content = entry["content"]["application/json"]["schema"]
-            assert content == {"$ref": "#/components/schemas/TeachingConflictErrorResponse"}
+            assert content == {"$ref": "#/components/schemas/ErrorResponse"}
+            parsed = ErrorResponse.model_validate_json(response.content)
+            assert parsed.model_dump(mode="json") == body
+            schemas = live["components"]["schemas"]
+            assert schemas["ErrorResponse"] == exported["components"]["schemas"]["ErrorResponse"]
+            assert schemas["ErrorDetail"] == exported["components"]["schemas"]["ErrorDetail"]
+            assert schemas["ErrorDetail"]["properties"]["code"]["anyOf"] == [
+                {"$ref": "#/components/schemas/ErrorCode"},
+                {"const": "VALIDATION_ERROR", "type": "string"},
+            ]
+            assert "VALIDATION_ERROR" not in schemas["ErrorCode"]["enum"]
     finally:
         event.remove(engine, "before_cursor_execute", record_write)
     assert writes == []

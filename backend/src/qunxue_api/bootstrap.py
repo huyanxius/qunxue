@@ -783,10 +783,19 @@ def create_app(
 
     @app.exception_handler(TeachingError)
     async def teaching_error_handler(request, error):
-        detail = {"code": "VALIDATION_ERROR", "message": str(error)}
         if error.status == status.HTTP_409_CONFLICT:
-            detail["trace_id"] = request_id_for(request)
-        return JSONResponse(status_code=error.status, content={"error": detail})
+            body = ErrorResponse(
+                error=ErrorDetail(
+                    code="VALIDATION_ERROR",
+                    message=str(error),
+                    trace_id=request_id_for(request),
+                )
+            )
+            return JSONResponse(status_code=error.status, content=body.model_dump(mode="json"))
+        return JSONResponse(
+            status_code=error.status,
+            content={"error": {"code": "VALIDATION_ERROR", "message": str(error)}},
+        )
 
     transcription_provider = _build_transcription_provider(resolved_settings)
 

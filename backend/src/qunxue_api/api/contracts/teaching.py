@@ -114,17 +114,6 @@ class CreateTeachingActivity(StrictModel):
     source_activity_id: UUID | None = None
 
 
-class TeachingConflictErrorDetail(StrictModel):
-    # Preserve the legacy code used by this module's existing callers.
-    code: Literal["VALIDATION_ERROR"]
-    message: str
-    trace_id: str
-
-
-class TeachingConflictErrorResponse(StrictModel):
-    error: TeachingConflictErrorDetail
-
-
 class TeachingVersion(StrictModel):
     version: int = Field(ge=1)
 

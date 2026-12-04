@@ -9,7 +9,6 @@ from qunxue_api.api.contracts.teaching import (
     LearningSummary,
     TeachingActivity,
     TeachingActivityList,
-    TeachingConflictErrorResponse,
     TeachingSettings,
     TeachingSource,
     TeachingVersion,
@@ -25,7 +24,7 @@ router = APIRouter(
     prefix="/api", tags=["teaching-assistant"], responses={422: {"model": ErrorResponse}},
 )
 TEACHING_CONFLICT_RESPONSES = {
-    409: {"model": TeachingConflictErrorResponse, "headers": REQUEST_ID_RESPONSE},
+    409: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE},
 }
 
 
