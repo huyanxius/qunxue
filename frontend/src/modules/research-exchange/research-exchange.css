@@ -72,7 +72,7 @@
   margin-top: 16px;
   padding: 17px;
   border-radius: var(--qx-radius-control);
-  background: var(--qx-color-surface-subtle);
+  background: var(--qx-color-surface-muted);
 }
 
 .research-exchange__preview > div span { color: var(--qx-color-muted); font-size: var(--qx-text-locator); font-weight: 700; letter-spacing: .08em; }
