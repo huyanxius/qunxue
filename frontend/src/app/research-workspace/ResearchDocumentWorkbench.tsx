@@ -290,7 +290,18 @@ export function ResearchDocumentWorkbench({
   const [navigation, setNavigation] = useState<ResearchTaskNavigationResponse | null>(null)
   const [document, setDocument] = useState<ResearchDocumentResponse | null>(null)
   const [m5RevisionReceipt, setM5RevisionReceipt] = useState<M5RevisionReceipt | null>(null)
-  const [proposals, setProposals] = useState<ResearchDocumentProposalResponse[]>([])
+  // Proposals belong to this visit to a task, not to its currently selected document.
+  const proposalVisit = useMemo(() => ({ account, taskId }), [account, taskId])
+  const [proposalSnapshot, setProposalSnapshot] = useState<{
+    visit: typeof proposalVisit
+    items: ResearchDocumentProposalResponse[]
+  } | null>(null)
+  const proposals = proposalSnapshot?.visit === proposalVisit ? proposalSnapshot.items : []
+  const replaceProposal = (replacement: ResearchDocumentProposalResponse) => {
+    setProposalSnapshot((current) => current?.visit === proposalVisit
+      ? { visit: proposalVisit, items: current.items.map(item => item.proposal_id === replacement.proposal_id ? replacement : item) }
+      : current)
+  }
   const [historyRefreshGeneration, setHistoryRefreshGeneration] = useState(0)
   const [restoreNotice, setRestoreNotice] = useState<RestoreNotice | null>(null)
   const [confirmationNotice, setConfirmationNotice] = useState<ConfirmationNotice | null>(null)
@@ -546,7 +557,7 @@ export function ResearchDocumentWorkbench({
       setSettledDocumentLoad({ request: routeDocumentRequest, status: 'ready' })
       const taskProposals = await reads.readProposals()
       if (!isCurrent()) return
-      if (taskProposals.data) setProposals(taskProposals.data.items)
+      if (taskProposals.data) setProposalSnapshot({ visit: proposalVisit, items: taskProposals.data.items })
     })
     void opening.result.catch(() => {
       if (!opening.isRetired() && activeRouteDocumentRequest.current === routeDocumentRequest) {
@@ -555,7 +566,7 @@ export function ResearchDocumentWorkbench({
       }
     })
     return opening.cancel
-  }, [readOwner, routeDocumentRequest])
+  }, [proposalVisit, readOwner, routeDocumentRequest])
 
   const availableAgentPanelWidth = useCallback(() => {
     const workspaceWidth = workspaceRef.current?.getBoundingClientRect().width || window.innerWidth
@@ -690,13 +701,13 @@ export function ResearchDocumentWorkbench({
       ? existing : current)
     const taskProposals = await reads.readProposals()
     if (!isCurrent()) return
-    if (taskProposals.data) setProposals(taskProposals.data.items)
+    if (taskProposals.data) setProposalSnapshot({ visit: proposalVisit, items: taskProposals.data.items })
     // Keep the current visit's saved history when this older list was already
     // superseded. A newer or different document still refreshes normally.
     if (current && !(mode === 'framework' && isOlderDocumentRead(current, displayedServerDocument.current))) {
       setHistoryRefreshGeneration(generation => generation + 1)
     }
-  }, [initialDocumentId, mode, navigation])
+  }, [initialDocumentId, mode, navigation, proposalVisit])
   const refreshDocumentState = useCallback(async () => {
     if (!taskId || activeRouteDocumentRequest.current !== routeDocumentRequest) return false
     refreshRead.current?.cancel()
@@ -884,7 +895,7 @@ export function ResearchDocumentWorkbench({
     })
     if (result.data && activeEditorSession.current === editorSession) {
       setDocument(result.data.document)
-      setProposals((current) => current.map((item) => item.proposal_id === proposal.proposal_id ? result.data!.proposal : item))
+      replaceProposal(result.data.proposal)
       const refreshed = await refreshDocumentState()
       if (!refreshed || activeRouteDocumentRequest.current !== routeDocumentRequest) return
       await resumeFromServer()
@@ -898,7 +909,7 @@ export function ResearchDocumentWorkbench({
       headers: { 'Idempotency-Key': key() },
       body: { reason: '用户拒绝本次局部修改建议。' },
     })
-    if (result.data) setProposals((current) => current.map((item) => item.proposal_id === proposal.proposal_id ? result.data! : item))
+    if (result.data) replaceProposal(result.data)
   }
 
   async function confirmDocument() {
