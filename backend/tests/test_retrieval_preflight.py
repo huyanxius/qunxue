@@ -27,9 +27,12 @@ def run_preflight(tmp_path, **overrides):
         env={
             "PATH": os.environ.get("PATH", ""),
             "PYTHONPATH": str(Path(__file__).parents[1] / "src"),
+            "PYTHONUTF8": "1",
+            **{key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR") if key in os.environ},
         },
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert env_file.read_bytes() == before

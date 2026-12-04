@@ -1,9 +1,10 @@
+import os
+import signal
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
-from signal import SIGKILL
 from threading import Event
 from time import monotonic, sleep
 from unittest.mock import Mock, patch
@@ -234,7 +235,11 @@ def test_real_lifespan_rescans_lease_that_expires_after_restart(
             if child.is_alive():
                 child.kill()
             child.join(timeout=20)
-    assert child.exitcode == -SIGKILL
+    if os.name == "posix":
+        assert child.exitcode == -signal.SIGKILL
+    else:
+        # Windows TerminateProcess has no negative POSIX signal exit code.
+        assert child.exitcode is not None and child.exitcode != 0
     interrupted = _read_ingestion(client, job_id)
     expires_at = claimed_at + timedelta(minutes=10)
     assert interrupted.lease_expires_at == expires_at
