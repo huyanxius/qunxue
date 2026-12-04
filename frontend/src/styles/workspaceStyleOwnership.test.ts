@@ -1,0 +1,136 @@
+// @vitest-environment node
+
+import { globSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { generate, parse as parseCSS } from 'css-tree'
+import { parse, type Declaration, type Rule } from 'postcss'
+import { expect, it } from 'vitest'
+
+const source = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const sheets = globSync('**/*.css', { cwd: source }).map((path) => {
+  const file = path.replaceAll('\\', '/')
+  return { file, css: parse(readFileSync(join(source, path), 'utf8'), { from: file }) }
+})
+const base = 'styles/base.css'
+const theme = 'styles/theme.css'
+const compatibility = 'styles/tokens.css'
+const archive = 'modules/research-exchange/research-exchange.css'
+const home = 'app/home/app-home.css'
+const recent = 'modules/account/recent-research.css'
+
+const selectors = (selector: string): string[] =>
+  parseCSS(selector, { context: 'selectorList' }).children.toArray().map(generate)
+const valueParts = (value: string): string[] =>
+  parseCSS(value, { context: 'value', parseCustomProperty: true }).children.toArray().map(generate)
+
+function ownRule(file: string, selector: string): Rule {
+  const [hint] = selector.split(/[\s:]/, 1)
+  const [name] = selectors(selector)
+  const hits: { file: string; rule: Rule }[] = []
+  for (const sheet of sheets) {
+    sheet.css.walkRules((rule) => {
+      if (rule.selector.includes(hint) && selectors(rule.selector).includes(name)) {
+        hits.push({ file: sheet.file, rule })
+      }
+    })
+  }
+  expect(hits.map((hit) => ({
+    file: hit.file,
+    scope: hit.rule.parent?.type,
+  })), 'default owner of ' + name).toEqual([{ file, scope: 'root' }])
+  return hits[0].rule
+}
+
+function onlyValue(rule: Rule, property: string): string {
+  const matching = rule.nodes.filter((node): node is Declaration => node.type === 'decl' && node.prop === property)
+  expect(matching, rule.selector + ' needs one direct ' + property).toHaveLength(1)
+  return matching[0].value
+}
+
+const sharedRing = 'var(--focus-ring,var(--accent))'
+const homeRing = '--work-home-focus-ring'
+const homeOutline = 'var(' + homeRing + ')'
+const recentOutline = 'var(' + homeRing + ',' + sharedRing + ')'
+
+it('keeps the visible archive picker on the same focus treatment as the adjacent export button', () => {
+  const buttons = ownRule(base, 'button:focus-visible')
+  const filePicker = ownRule(
+    archive,
+    '.research-exchange__actions label.qx-button:has(> input[type="file"]:focus-visible)',
+  )
+  const globalOutline = valueParts(onlyValue(buttons, 'outline'))
+  expect(globalOutline).toContain(sharedRing)
+  expect(valueParts(onlyValue(filePicker, 'outline')).sort()).toEqual(globalOutline.sort())
+  expect(valueParts(onlyValue(filePicker, 'outline-offset'))).toEqual(valueParts(onlyValue(buttons, 'outline-offset')))
+})
+
+it('owns the workbench and recent-research focus color once, with the legacy fallback intact', () => {
+  const owners: unknown[] = []
+  for (const { file, css } of sheets) {
+    css.walkDecls(homeRing, (node) => {
+      const rule = node.parent
+      owners.push({
+        file,
+        selector: rule?.type === 'rule' ? selectors(rule.selector) : undefined,
+        scope: rule?.parent?.type,
+      })
+    })
+  }
+  expect(owners).toEqual([{ file: home, selector: ['.work-home'], scope: 'root' }])
+  for (const selector of [
+    '.workbench-destination:focus-visible',
+    '.work-home__start:focus-visible',
+    '.work-home__views a:focus-visible',
+  ]) {
+    const ring = ownRule(home, selector)
+    expect(valueParts(onlyValue(ring, 'outline')), selector).toContain(homeOutline)
+  }
+  for (const selector of [
+    '.recent-research__task:focus-visible',
+    '.recent-research--empty .primary-action:focus-visible',
+    '.recent-research--error button:focus-visible',
+  ]) {
+    const ring = ownRule(recent, selector)
+    expect(valueParts(onlyValue(ring, 'outline')), selector).toContain(recentOutline)
+  }
+})
+
+it('keeps the shared workspace button and its states out of leaf stylesheets and CSS layers', () => {
+  const common = ownRule(theme, '.qx-button')
+  const hover = ownRule(theme, '.qx-button:hover:not(:disabled)')
+  ownRule(theme, '.qx-button:disabled')
+  const primary = ownRule(theme, '.qx-button--primary')
+  const primaryHover = ownRule(theme, '.qx-button--primary:hover:not(:disabled)')
+
+  // Only equal-specificity pairs need this ordering. Scoped consumers (such as
+  // the archive label and method history controls) can still add local rules.
+  expect(common.root().index(common)).toBeLessThan(primary.root().index(primary))
+  expect(hover.root().index(hover)).toBeLessThan(primaryHover.root().index(primaryHover))
+  expect(valueParts(onlyValue(common, 'color'))).toEqual(['var(--qx-color-ink)'])
+  expect(valueParts(onlyValue(common, 'background'))).toEqual(['var(--qx-color-surface)'])
+  expect(valueParts(onlyValue(primary, 'background'))).toEqual(['var(--qx-color-accent)'])
+  expect(valueParts(onlyValue(primaryHover, 'background'))).toEqual(['var(--qx-color-accent-hover)'])
+})
+
+it('keeps the root legacy ink alias pointing through the semantic role to the brand theme', () => {
+  // Check the same-scope root chain only; the app shell and account paper
+  // palette intentionally override these semantic roles under their own selectors.
+  for (const [name, source] of [
+    ['--ink-strong', '--qx-color-ink'],
+    ['--qx-color-ink', '--ui-color-ink'],
+  ]) {
+    const aliases: { file: string; node: Declaration }[] = []
+    for (const { file, css } of sheets) {
+      css.walkDecls(name, (node) => {
+        const rule = node.parent
+        if (rule?.type === 'rule' && rule.parent?.type === 'root' &&
+          rule.selector.includes(':root') && selectors(rule.selector).includes(':root')) {
+          aliases.push({ file, node })
+        }
+      })
+    }
+    expect(aliases.map((alias) => alias.file), 'default root owner of ' + name).toEqual([compatibility])
+    expect(valueParts(aliases[0].node.value), name).toEqual(['var(' + source + ')'])
+  }
+})
