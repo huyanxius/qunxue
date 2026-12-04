@@ -160,11 +160,24 @@ it('continues to show an active Word rendering failure without delivering a file
   expect(downloads).toEqual([])
 })
 
-it('continues to clear the working state and preserve a genuine export transport rejection', async () => {
-  const failure = new Error('fixture network rejection')
-  request.mockRejectedValueOnce(failure)
+it('reports a current transport failure without exposing its raw error or retrying', async () => {
+  request.mockRejectedValueOnce(new Error('fixture network rejection'))
   const { result } = setup()
-  await act(async () => { await expect(result.current.start('markdown')).rejects.toBe(failure) })
+  await act(async () => { await result.current.start('markdown') })
   expect(result.current.state.working).toBe(false)
+  expect(result.current.state.exportFailure).toMatchObject({ kind: 'requestFailed', requestId: null })
+  expect(request).toHaveBeenCalledTimes(1)
+  expect(downloads).toEqual([])
+})
+
+it('ignores server-supplied text that does not match the request ID contract', async () => {
+  request.mockResolvedValueOnce({
+    data: undefined,
+    error: { error: { code: 'internal_server_error', message: 'fixture only', trace_id: 'ca836763-122d-454a-9d16-a599bf697d9c' } },
+    response: new Response(null, { status: 503, headers: { 'X-Request-ID': 'unrelated raw text' } }),
+  })
+  const { result } = setup()
+  await act(async () => { await result.current.start('audit') })
+  expect(result.current.state.exportFailure).toMatchObject({ kind: 'requestFailed', requestId: null })
   expect(downloads).toEqual([])
 })
