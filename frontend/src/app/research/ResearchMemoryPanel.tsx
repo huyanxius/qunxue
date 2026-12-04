@@ -11,6 +11,57 @@ const originLabels = { manual: '手动记录', explicit: '对话中记住', lear
 const date = (value: string) => new Date(value).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' })
 const message = (error: unknown) => error instanceof Error ? error.message : '操作未完成，请重试。'
 
+function loadMemoryDeleteUi() {
+  return import('../../ui').then(({
+    AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+    AlertDialogDescription, AlertDialogFooter, AlertDialogTitle,
+  }) => ({
+    AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+    AlertDialogDescription, AlertDialogFooter, AlertDialogTitle,
+  }))
+}
+
+type MemoryDeleteUi = Awaited<ReturnType<typeof loadMemoryDeleteUi>>
+
+let memoryDeleteAssets: Promise<MemoryDeleteUi> | undefined
+
+function loadMemoryDeleteAssets() {
+  // Keep a failed preload closed until page reload; Vite may have already
+  // registered a stylesheet that failed, so the same document cannot retry safely.
+  return memoryDeleteAssets ??= Promise.all([loadMemoryDeleteUi(), import('../../ui/materials-pilot.css')]).then(([ui]) => ui)
+}
+
+function MemoryDeleteConfirmation({ ui, preview, busy, onDismiss, onConfirm, onRestoreFocus }: {
+  ui: MemoryDeleteUi
+  preview: boolean
+  busy: boolean
+  onDismiss: () => void
+  onConfirm: () => void
+  onRestoreFocus: () => void
+}) {
+  const {
+    AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+    AlertDialogDescription, AlertDialogFooter, AlertDialogTitle,
+  } = ui
+  return <AlertDialog open onOpenChange={open => { if (!open) onDismiss() }}>
+    <AlertDialogContent className="research-memory__delete-dialog" aria-modal="true" aria-busy={busy || undefined} onCloseAutoFocus={event => {
+      event.preventDefault()
+      onRestoreFocus()
+    }}>
+      <AlertDialogTitle>确认删除记忆</AlertDialogTitle>
+      <AlertDialogDescription>{preview ? '删除这条示例记忆？刷新预览可以恢复。' : '删除这条记忆及其修改历史？原始对话仍保留。'}</AlertDialogDescription>
+      <AlertDialogFooter>
+        <AlertDialogCancel aria-disabled={busy || undefined}>取消</AlertDialogCancel>
+        <AlertDialogAction variant="destructive" aria-disabled={busy || undefined} onClick={event => {
+          // The confirmation stays visible until the existing versioned request settles.
+          event.preventDefault()
+          onConfirm()
+        }}>确认删除</AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>
+}
+
 export function ResearchMemoryPanel({ taskId, projectName, preview = false }: { taskId: string | null; projectName?: string; preview?: boolean }) {
   const [params] = useSearchParams()
   const exitParams = new URLSearchParams(params); exitParams.delete('preview')
@@ -35,14 +86,44 @@ export function ResearchMemoryPanel({ taskId, projectName, preview = false }: { 
   const [content, setContent] = useState('')
   const [busy, setBusy] = useState(false)
   const [deleteId, setDeleteId] = useState<string | null>(null)
+  const [deleteUi, setDeleteUi] = useState<MemoryDeleteUi | null>(null)
   const [history, setHistory] = useState<Record<string, ResearchMemory[]>>({})
   const [historyId, setHistoryId] = useState<string | null>(null)
   const [historyBusy, setHistoryBusy] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const editorRef = useRef<HTMLTextAreaElement>(null)
+  const deleteTrigger = useRef<HTMLButtonElement>(null)
+  const recordsDisclosure = useRef<HTMLButtonElement>(null)
+  const refreshRecords = useRef<HTMLButtonElement>(null)
+  const deleteFocus = useRef<'trigger' | 'records' | 'refresh'>('trigger')
+  const deleting = useRef(false)
   const overviewRequest = useRef<AbortController | null>(null)
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  useEffect(() => {
+    if (!deleteId || deleteUi) return
+    let cancelled = false
+    function cancelPendingDialog(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      cancelled = true
+      setDeleteId(null)
+    }
+    // Only the unresolved chunk needs its own Escape handling. The mounted
+    // dialog owns the keyboard and focus behavior via the pinned shared UI.
+    document.addEventListener('keydown', cancelPendingDialog)
+    void loadMemoryDeleteAssets().then(ui => {
+      if (!cancelled) setDeleteUi(ui)
+    }).catch(() => {
+      if (cancelled) return
+      setDeleteId(null)
+      setError('删除确认暂时无法打开，请刷新页面后再试。')
+    })
+    return () => {
+      cancelled = true
+      document.removeEventListener('keydown', cancelPendingDialog)
+    }
+  }, [deleteId, deleteUi])
   useEffect(() => {
     if (preview) return
     const controller = new AbortController()
@@ -85,7 +166,7 @@ export function ResearchMemoryPanel({ taskId, projectName, preview = false }: { 
     } finally { if (alive.current) setLoading(false) }
   }
 
-  function edit(item: ResearchMemory | 'new') { setDetailsOpen(true); setSelectedId(item === 'new' ? null : item.memory_id); setEditor(item); setContent(item === 'new' ? '' : item.content); setError(''); setNotice('') }
+  function edit(item: ResearchMemory | 'new') { setDeleteId(null); setDetailsOpen(true); setSelectedId(item === 'new' ? null : item.memory_id); setEditor(item); setContent(item === 'new' ? '' : item.content); setError(''); setNotice('') }
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!editor || busy || !limits || !content.trim()) return
@@ -109,16 +190,38 @@ export function ResearchMemoryPanel({ taskId, projectName, preview = false }: { 
     } catch (cause) { if (alive.current) setError(message(cause)) }
     finally { if (alive.current) setBusy(false) }
   }
+  function openDelete(item: ResearchMemory) {
+    if (busy || deleteId) return
+    deleteFocus.current = 'trigger'
+    setDeleteId(item.memory_id)
+  }
+  function restoreDeleteFocus() {
+    const target = deleteFocus.current === 'refresh' ? refreshRecords.current
+      : deleteFocus.current === 'records' ? recordsDisclosure.current : deleteTrigger.current
+    const destination = target?.isConnected ? target : recordsDisclosure.current
+    destination?.focus()
+  }
   async function remove(item: ResearchMemory) {
+    if (deleting.current || busy) return
+    deleting.current = true
     setBusy(true); setError('')
     try {
       if (!preview) await removeMemory(item)
       if (!alive.current) return
+      deleteFocus.current = 'records'
       setItems(current => current.filter(entry => entry.memory_id !== item.memory_id)); setDeleteId(null); setSelectedId(null); setEditor(null)
       setNotice(preview ? '示例已删除，刷新可恢复。' : '记忆已删除。')
       if (!preview) await refreshAfterWrite()
-    } catch (cause) { if (alive.current) setError(message(cause)) }
-    finally { if (alive.current) setBusy(false) }
+    } catch (cause) {
+      if (alive.current) {
+        deleteFocus.current = 'refresh'
+        setError(message(cause))
+        setDeleteId(null)
+      }
+    } finally {
+      deleting.current = false
+      if (alive.current) setBusy(false)
+    }
   }
   async function toggle(field: 'use_memory' | 'learn_memory') {
     if (!settings || busy) return
@@ -166,7 +269,7 @@ export function ResearchMemoryPanel({ taskId, projectName, preview = false }: { 
         : summaryError ? <div className="research-memory__summary-status"><p>{summaryError}</p><button type="button" onClick={() => setReload(value => value + 1)}>重新整理</button></div>
         : <p className="research-memory__summary-status">{error ? '暂时无法读取记忆。' : taskId ? '这里保存当前项目的研究约定。你可以先添加一条，也可以在项目对话中让 Agent 记住。' : '这里会逐渐形成 Agent 对你的了解。你可以先添加一条记忆，也可以在对话中让它记住。'}</p>}
       <footer className="research-memory__overview-footer">
-        <button className="research-memory__disclosure" type="button" aria-expanded={detailsOpen} aria-controls="memory-records" onClick={() => setDetailsOpen(open => !open)}><CaretDownIcon size={15} />{detailsOpen ? '收起记忆明细' : '查看记忆明细'}</button>
+        <button ref={recordsDisclosure} className="research-memory__disclosure" type="button" aria-expanded={detailsOpen} aria-controls="memory-records" onClick={() => { setDeleteId(null); setDetailsOpen(open => !open) }}><CaretDownIcon size={15} />{detailsOpen ? '收起记忆明细' : '查看记忆明细'}</button>
         <button type="button" disabled={loading || busy || !settings || !limits || atCapacity} onClick={() => edit('new')}><PlusIcon size={15} />添加记忆</button>
         {!preview && summary ? <span>根据已保存的记忆整理，仅供阅读；Agent 每轮按需参考。</span> : null}
       </footer>
@@ -179,7 +282,7 @@ export function ResearchMemoryPanel({ taskId, projectName, preview = false }: { 
       <div><div><strong>使用{taskId ? '项目' : '个人'}记忆</strong><p>{taskId ? '在当前项目的对话中按需参考这些记忆。' : '在对话中按需参考你的个人记忆。'}关闭后保留内容，不会同时关闭学习。</p></div><button type="button" role="switch" aria-label={`使用${taskId ? '项目' : '个人'}记忆`} aria-checked={settings?.use_memory ?? false} disabled={!settings || busy} onClick={() => void toggle('use_memory')} /></div>
       <div><div><strong>从对话中学习</strong><p>对话闲置后，后台整理值得保留的信息。此开关独立控制学习；关闭后仍可手动添加或在对话中明确要求记住。</p></div><button type="button" role="switch" aria-label="从对话中学习" aria-checked={settings?.learn_memory ?? false} disabled={!settings || busy} onClick={() => void toggle('learn_memory')} /></div>
     </section> : null}
-    {error ? <p className="research-memory__error" role="alert">{error} {!preview ? <button type="button" onClick={() => { setReload(value => value + 1); setEditor(null) }}>刷新记录</button> : null}</p> : null}
+    {error ? <p className="research-memory__error" role="alert">{error} {!preview ? <button ref={refreshRecords} type="button" onClick={() => { setReload(value => value + 1); setEditor(null) }}>刷新记录</button> : null}</p> : null}
     {notice ? <p className="research-memory__notice" role="status">{notice}</p> : null}
     {detailsOpen ? <section className="research-memory__details" id="memory-records" aria-label="记忆明细">
     <p className="research-memory__notice">手动添加、修改或明确要求记住的内容，后台学习不会覆盖；这不代表每轮对话都会加载全文。</p>
@@ -202,14 +305,19 @@ export function ResearchMemoryPanel({ taskId, projectName, preview = false }: { 
       </div>
       {detailOpen ? <aside className="research-memory__detail" aria-label="记忆详情">
         {editor ? editorForm : selected ? <>
-          <header><h2>记忆详情</h2><button type="button" aria-label="关闭记忆详情" disabled={busy} onClick={() => setSelectedId(null)}><XIcon size={17} /></button></header>
+          <header><h2>记忆详情</h2><button type="button" aria-label="关闭记忆详情" disabled={busy} onClick={() => { setDeleteId(null); setSelectedId(null) }}><XIcon size={17} /></button></header>
           <p className="research-memory__content">{selected.content}</p>
-          <div className="research-memory__detail-actions"><button type="button" disabled={busy} onClick={() => edit(selected)}><PencilSimpleIcon size={15} />编辑</button><button type="button" disabled={busy} onClick={() => setDeleteId(selected.memory_id)}><TrashIcon size={15} />删除</button></div>
+          <div className="research-memory__detail-actions"><button type="button" disabled={busy} onClick={() => edit(selected)}><PencilSimpleIcon size={15} />编辑</button><button ref={deleteTrigger} type="button" aria-haspopup="dialog" aria-busy={deleteId === selected.memory_id && !deleteUi || undefined} disabled={busy} onClick={() => openDelete(selected)}><TrashIcon size={15} />删除</button></div>
           <dl><div><dt>范围</dt><dd>{taskId ? projectName ?? '当前项目' : '个人记忆'}</dd></div><div><dt>来源</dt><dd>{originLabels[selected.origin]}</dd></div><div><dt>创建于</dt><dd>{date(selected.created_at)}</dd></div><div><dt>更新于</dt><dd>{date(selected.updated_at)}</dd></div></dl>
           {selected.source_quote ? <section className="research-memory__source"><h3><QuotesIcon size={14} />来源原话</h3><blockquote>{selected.source_quote}</blockquote>{selected.source_conversation_id ? <Link to={`/agent?conversation_id=${encodeURIComponent(selected.source_conversation_id)}`}>打开来源对话</Link> : null}</section> : null}
           <button type="button" className="research-memory__history-trigger" aria-expanded={historyId === selected.memory_id} disabled={historyBusy} onClick={() => void showHistory(selected)}><ClockCounterClockwiseIcon size={15} />修改历史<span>最近 {Math.min(selected.version, 50)} 个版本</span></button>
           {historyId === selected.memory_id ? <div className="research-memory__history" aria-label="修改历史">{historyBusy && !history[selected.memory_id] ? <BrandLoading compact message="正在读取修改历史…" /> : history[selected.memory_id]?.slice().sort((a, b) => b.version - a.version).map(revision => <div key={revision.version}><small>第 {revision.version} 版 · {date(revision.updated_at)} · {originLabels[revision.origin]}</small><p>{revision.content}</p>{revision.source_quote ? <blockquote>{revision.source_quote}</blockquote> : null}</div>)}</div> : null}
-          {deleteId === selected.memory_id ? <div className="research-memory__delete" role="group" aria-label="确认删除记忆"><p>{preview ? '删除这条示例记忆？刷新预览可以恢复。' : '删除这条记忆及其修改历史？原始对话仍保留。'}</p><button type="button" disabled={busy} onClick={() => setDeleteId(null)}>取消</button><button type="button" className="research-memory__danger" disabled={busy} onClick={() => void remove(selected)}>确认删除</button></div> : null}
+          {deleteId === selected.memory_id && deleteUi ? <MemoryDeleteConfirmation
+            ui={deleteUi} preview={preview} busy={busy}
+            onDismiss={() => { if (!deleting.current) setDeleteId(null) }}
+            onConfirm={() => void remove(selected)}
+            onRestoreFocus={restoreDeleteFocus}
+          /> : null}
         </> : null}
       </aside> : null}
     </div>
