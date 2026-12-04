@@ -7,8 +7,12 @@ export const requiredStyleRoles = {
   tokens: {
     'text.supporting': '--qx-color-muted',
     'text.primary': '--qx-color-ink',
+    'shape.surface-radius': '--qx-radius-surface',
   },
   files: {
+    'modules/research-materials/research-materials.css': [
+      { selector: '.qx-library__search-results > button', property: 'border-radius', role: 'shape.surface-radius' },
+    ],
     'ui/materials-pilot.css': [
       {
         selector: ".qx-reader__search-field input[data-slot='input']::placeholder",

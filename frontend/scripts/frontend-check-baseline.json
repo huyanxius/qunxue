@@ -112,7 +112,6 @@
     "app/research/research-materials-page.css | .research-hub__tabs::before | width | undefined custom property --tab-count",
     "modules/research-materials/research-materials.css | .qx-code-node.is-active .qx-code-node__swatch | background | undefined custom property --code-color",
     "modules/research-materials/research-materials.css | .qx-code-node__swatch | border | undefined custom property --code-color",
-    "modules/research-materials/research-materials.css | .qx-library__search-results > button | border-radius | undefined custom property --radius-card",
     "modules/research-materials/research-materials.css | .qx-reader__color-dot | background | undefined custom property --code-color",
     "modules/research-materials/research-materials.css | .qx-reader__color-dot | border | undefined custom property --code-color",
     "modules/research-materials/research-materials.css | .qx-reader__color-menu i | background | undefined custom property --code-color",
