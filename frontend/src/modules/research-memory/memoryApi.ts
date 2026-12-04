@@ -1,18 +1,19 @@
 import { apiClient } from '../../api/client'
+import { ApiRequestError } from '../../api/error'
 import { summarizeMemory, createMemory, deleteMemory, getMemorySettings, listMemories, listMemoryRevisions, updateMemory, updateMemorySettings } from '../../api/generated'
 
 import type { ResearchMemory, ResearchMemorySettings, ResearchMemoryLimits } from './memoryModel'
 
 function failure(status?: number, error?: unknown) {
-  if (status === 409) return new Error('这条记录已在别处更新，请刷新后再试。')
+  if (status === 409) return new ApiRequestError('这条记录已在别处更新，请刷新后再试。', status)
   if (status === 422) {
     const envelope = error && typeof error === 'object' && 'error' in error ? error.error : null
     const reason = envelope && typeof envelope === 'object' && 'message' in envelope ? envelope.message : null
-    if (typeof reason === 'string' && reason.trim()) return new Error(reason)
+    if (typeof reason === 'string' && reason.trim()) return new ApiRequestError(reason, status)
     const detail = error && typeof error === 'object' && 'detail' in error ? error.detail : null
-    return new Error(typeof detail === 'string' && detail.trim() ? detail : '这条记忆无法保存，请检查内容后重试。')
+    return new ApiRequestError(typeof detail === 'string' && detail.trim() ? detail : '这条记忆无法保存，请检查内容后重试。', status)
   }
-  return new Error('记忆暂时无法保存或读取，请稍后重试。')
+  return new ApiRequestError('记忆暂时无法保存或读取，请稍后重试。', status)
 }
 const headers = () => ({ 'Idempotency-Key': crypto.randomUUID() })
 const query = (taskId: string | null) => taskId ? { task_id: taskId } : undefined
@@ -52,7 +53,7 @@ export async function loadMemoryOverview(taskId: string | null, version: number,
   const result = await summarizeMemory({ client: apiClient, headers: headers(), body: { task_id: taskId, expected_version: version }, signal })
   if (!result.data) {
     const status = result.response?.status
-    throw new Error(status === 409 ? '记忆已更新，请刷新记录后重新整理。' : status === 429 ? '正在整理记忆，请稍后重试。' : '概览暂未生成，你仍可查看和编辑记忆明细。')
+    throw new ApiRequestError(status === 409 ? '记忆已更新，请刷新记录后重新整理。' : status === 429 ? '正在整理记忆，请稍后重试。' : '概览暂未生成，你仍可查看和编辑记忆明细。', status)
   }
   return result.data.summary
 }
