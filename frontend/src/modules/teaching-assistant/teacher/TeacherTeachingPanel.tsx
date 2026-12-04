@@ -32,9 +32,15 @@ type PanelProps = { course: SharedCourse; onDirtyChange?: (dirty: boolean) => vo
 type ActivityCursor = Pick<TeachingActivity, 'id' | 'state' | 'version'>
 type RecordEntry = 'history' | 'revision' | 'evidence'
 type RecordOpening = { id: string; controller: AbortController }
-type SourceRead = { controller: AbortController }
+type SourceRead = { id: string; controller: AbortController }
 type SourceIntent = { entry: RecordEntry } | { segmentId: string; showSourceTab: boolean }
-type ActivitySource = { id: string; content: TeachingSource; segmentId: string | null }
+type ActivitySource = { id: string; segmentId: string | null } & (
+  { state: 'idle' | 'loading' | 'error' } | { state: 'ready'; content: TeachingSource }
+)
+type OverviewRead<T> =
+  | { state: 'loading'; data?: T }
+  | { state: 'ready'; data: T }
+  | { state: 'error'; overviewMessage?: string }
 type PollLease = { id: string; signal: AbortSignal; cancel: () => void }
 type MaterialRead = { state: 'idle' | 'loading' | 'ready' } | { state: 'error'; message: string }
 
@@ -49,8 +55,11 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
   const { locale } = useAppLocale()
   const assignment = teacherAssignmentCopy[locale]
   const [settings, setSettings] = useState<TeachingSettings | null>(null)
-  const [items, setItems] = useState<TeachingActivity[]>([])
-  const [summary, setSummary] = useState<LearningSummary | null>(null)
+  const [activitiesRead, setActivitiesRead] = useState<OverviewRead<TeachingActivity[]>>({ state: 'loading' })
+  const [summaryRead, setSummaryRead] = useState<OverviewRead<LearningSummary>>({ state: 'loading' })
+  const items = activitiesRead.state === 'error' ? [] : activitiesRead.data ?? []
+  const hasItemCounts = activitiesRead.state === 'ready' || items.length > 0
+  const summary = summaryRead.state === 'error' ? undefined : summaryRead.data
   const [active, showActive] = useState<TeachingActivity | null>(null)
   const [pollRevision, resumePolling] = useState(0)
   const [kind, setKind] = useState<'lesson_plan' | 'assignment_review'>('lesson_plan')
@@ -72,7 +81,6 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
   const [settingsError, setSettingsError] = useState('')
-  const [overviewError, setOverviewError] = useState('')
   const [notice, setNotice] = useState('')
   const [tab, setTab] = useState<'source' | 'feedback'>('feedback')
   const [dirty, setDirty] = useState(false)
@@ -88,14 +96,18 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
   const record = useRef<{ active: ActivityCursor | null; opening: RecordOpening | null; poll: PollLease | null; sourceRead: SourceRead | null }>({
     active: null, opening: null, poll: null, sourceRead: null,
   })
-  const cancelSourceRead = useCallback(() => {
+  const cancelSourceRead = useCallback((resetPending = true) => {
     const work = record.current
     const previous = work.sourceRead
     work.sourceRead = null
     previous?.controller.abort()
+    if (previous && resetPending) {
+      setSource((value) => value?.id === previous.id && value.state === 'loading'
+        ? { ...value, state: 'idle' } : value)
+    }
   }, [])
   // Stop scoped reads on the commit that removes the course/account, before passive cleanup.
-  useLayoutEffect(() => cancelSourceRead, [cancelSourceRead])
+  useLayoutEffect(() => () => cancelSourceRead(false), [cancelSourceRead])
   const setActive = useCallback((next: TeachingActivity | null) => {
     const work = record.current
     if (next?.id !== work.active?.id) {
@@ -120,18 +132,24 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
   const canManage = course.access === 'owner'
   const reload = useCallback(async (showAsOverviewError = false, signal?: AbortSignal) => {
     const version = ++overviewReadVersion.current
-    try {
-      const [nextItems, nextSummary] = await Promise.all([
-        listTeachingActivities(course.id, signal),
-        getLearningSummary(course.id, signal),
-      ])
-      if (signal?.aborted || overviewReadVersion.current !== version) return
-      setItems(nextItems); setSummary(nextSummary); setOverviewError('')
-    } catch (reason) {
-      if (signal?.aborted || overviewReadVersion.current !== version) return
-      if (!showAsOverviewError) throw reason
-      setOverviewError(message(reason))
+    const isCurrent = () => !signal?.aborted && overviewReadVersion.current === version
+    // Each section owns its result, while the same scope/version fences a superseded refresh.
+    setActivitiesRead((read) => ({ state: 'loading', data: read.state === 'error' ? undefined : read.data }))
+    setSummaryRead((read) => ({ state: 'loading', data: read.state === 'error' ? undefined : read.data }))
+    function read<T>(request: Promise<T>, update: (next: OverviewRead<T>) => void) {
+      return request.then((data) => {
+        if (isCurrent()) update({ state: 'ready', data })
+      }, (reason: unknown) => {
+        if (!isCurrent()) return
+        // A write or poll still owns its original detailed alert. This zone only marks the failed read.
+        update({ state: 'error', overviewMessage: showAsOverviewError ? message(reason) : undefined })
+        if (!showAsOverviewError) throw reason
+      })
     }
+    await Promise.all([
+      read(listTeachingActivities(course.id, signal), setActivitiesRead),
+      read(getLearningSummary(course.id, signal), setSummaryRead),
+    ])
   }, [course.id])
   useEffect(() => {
     if (!canManage) return
@@ -255,27 +273,28 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
     // A visible older record may remain in place while a different one opens.
     if (!activity || activity.id !== id || (work.opening && work.opening.id !== id)) return
     cancelSourceRead()
-    const read: SourceRead = { controller: new AbortController() }
+    const read: SourceRead = { id, controller: new AbortController() }
     const { signal } = read.controller
     const current = generation.current
     work.sourceRead = read
     const isCitation = 'segmentId' in intent
     const stillSelected = () => generation.current === current && work.sourceRead === read
       && work.active === activity && !signal.aborted
+    const sourceSelection = (previous: ActivitySource | null) => isCitation ? intent.segmentId
+      : intent.entry !== 'history' && previous?.id === id ? previous.segmentId : null
+    setSource((previous) => ({ id, state: 'loading', segmentId: sourceSelection(previous) }))
     if (isCitation) { setCitationBusy(true); setError(''); setNotice('') }
     try {
       const content = await getTeachingSource(id, signal)
       if (!stillSelected()) return
-      setSource((previous) => ({
-        id,
-        content,
-        segmentId: isCitation ? intent.segmentId
-          : intent.entry !== 'history' && previous?.id === id ? previous.segmentId : null,
-      }))
+      setSource((previous) => ({ id, state: 'ready', content, segmentId: sourceSelection(previous) }))
       if (isCitation && intent.showSourceTab) setTab('source')
       if (!isCitation && intent.entry === 'evidence') setForm(false)
     } catch (reason) {
-      if (stillSelected()) setError(message(reason))
+      if (stillSelected()) {
+        setSource((previous) => ({ id, state: 'error', segmentId: sourceSelection(previous) }))
+        setError(message(reason))
+      }
     } finally {
       if (stillSelected()) {
         work.sourceRead = null
@@ -378,9 +397,9 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
     <header className="classroom-heading"><div><span className="classroom-eyebrow">教学工作区</span><h3>备课、批改与教学反馈</h3><p>从课程资料出发，把备课、作业反馈与下一次教学连在一起。</p></div><button type="button" className="qx-button" onClick={() => { if (leave()) { setShowSettings(!showSettings); setActive(null); setForm(false); setDirty(false) } }}><SlidersHorizontalIcon size={17} />课程教学要求</button></header>
     {loading ? <BrandLoading compact message="正在读取教学工作区…" /> : busy ? <BrandLoading compact message="正在处理教学记录…" /> : null}
     <div className="classroom-overview" aria-label="教学概览">
-      <div><BookOpenIcon size={20} /><span>备课文稿<strong>{items.filter((item) => item.kind === 'lesson_plan').length}<small>份</small></strong></span></div>
-      <div><ClipboardTextIcon size={20} /><span>待处理作业<strong>{items.filter((item) => item.kind === 'assignment_review' && item.state !== 'published').length}<small>份</small></strong></span></div>
-      <div><CheckCircleIcon size={20} /><span>已发布反馈<strong>{items.filter((item) => item.kind === 'assignment_review' && item.state === 'published').length}<small>份</small></strong></span></div>
+      <div><BookOpenIcon size={20} /><span>备课文稿<strong>{hasItemCounts ? <>{items.filter((item) => item.kind === 'lesson_plan').length}<small>份</small></> : '—'}</strong></span></div>
+      <div><ClipboardTextIcon size={20} /><span>待处理作业<strong>{hasItemCounts ? <>{items.filter((item) => item.kind === 'assignment_review' && item.state !== 'published').length}<small>份</small></> : '—'}</strong></span></div>
+      <div><CheckCircleIcon size={20} /><span>已发布反馈<strong>{hasItemCounts ? <>{items.filter((item) => item.kind === 'assignment_review' && item.state === 'published').length}<small>份</small></> : '—'}</strong></span></div>
       <div><FilesIcon size={20} /><span>可用课程资料<strong>{course.documents.filter((doc) => doc.status === 'ready').length}<small>份</small></strong></span></div>
     </div>
     <div className="classroom-launchers">
@@ -389,10 +408,14 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
     </div>
     <nav className="classroom-workspace-tabs" aria-label="教师工作区导航">{([['overview', '教学总览'], ['lessons', '教案文稿'], ['assignments', assignment.tab], ['shared', '学生分享']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={workspaceView === value} onClick={() => { if (leave()) { setWorkspaceView(value); setActive(null); setForm(false); setShowSettings(false); setDirty(false); setRecordQuery('') } }}>{label}</button>)}</nav>
     <div className="classroom-layout"><div className="classroom-main">
-    {workspaceView !== 'overview' && !form && !active && !showSettings && <section className="classroom-library"><header><div><span className="classroom-eyebrow">{workspaceView === 'lessons' ? '课程教案库' : assignmentQueue ? assignment.queue : '学生主动分享'}</span><h3>{workspaceView === 'lessons' ? '教案文稿' : assignmentQueue ? assignment.tab : '学习记录'}</h3></div><label>{assignmentQueue ? assignment.search : '搜索教学记录'}<input type="search" value={recordQuery} onChange={(event) => setRecordQuery(event.target.value)} placeholder={assignmentQueue ? assignment.searchHint : '搜索主题或学习目标'} /></label></header><div className="classroom-table-scroll"><table aria-label={assignmentQueue ? assignment.table : '教学记录列表'}><thead><tr>{(assignmentQueue ? assignment.headings : ['名称', '状态', '更新日期', '操作']).map((heading, index) => <th key={index}>{heading}</th>)}</tr></thead><tbody>{libraryItems.map((item) => <tr key={item.id}><td><strong>{item.input.title || item.input.objectives || (assignmentQueue ? assignment.untitled : '未命名记录')}</strong><small>{item.kind === 'lesson_plan' ? `${item.input.duration_minutes ?? '—'} 分钟 · 文稿版本 ${item.version}` : item.kind === 'assignment_review' ? item.shared_with_teacher ? assignment.studentSubmission : assignment.teacherUpload : '学生授权查看'}</small></td><td><span className="classroom-state" data-state={item.state}>{activityState(item)}</span></td><td><time>{new Date(item.updated_at).toLocaleDateString()}</time></td><td><button className="courses-page__text-button" onClick={() => void openRecord(item.id, 'history')}>{item.kind === 'lesson_plan' ? '打开文稿' : item.kind === 'assignment_review' ? assignment.open : '查看记录'}<ArrowUpRightIcon size={14} /></button></td></tr>)}</tbody></table></div>{!libraryItems.length && <p className="classroom-library-empty">{recordQuery ? (assignmentQueue ? assignment.noMatch : '没有找到匹配记录。') : workspaceView === 'lessons' ? '还没有教案。选择上方“设计下一次课堂”，开始准备课程内容。' : assignmentQueue ? assignment.empty : '学生主动分享学习记录后，会出现在这里。'}</p>}</section>}
+    {workspaceView !== 'overview' && !form && !active && !showSettings && <section className="classroom-library"><header><div><span className="classroom-eyebrow">{workspaceView === 'lessons' ? '课程教案库' : assignmentQueue ? assignment.queue : '学生主动分享'}</span><h3>{workspaceView === 'lessons' ? '教案文稿' : assignmentQueue ? assignment.tab : '学习记录'}</h3></div><label>{assignmentQueue ? assignment.search : '搜索教学记录'}<input type="search" value={recordQuery} onChange={(event) => setRecordQuery(event.target.value)} placeholder={assignmentQueue ? assignment.searchHint : '搜索主题或学习目标'} /></label></header><div className="classroom-table-scroll"><table aria-label={assignmentQueue ? assignment.table : '教学记录列表'}><thead><tr>{(assignmentQueue ? assignment.headings : ['名称', '状态', '更新日期', '操作']).map((heading, index) => <th key={index}>{heading}</th>)}</tr></thead><tbody>{libraryItems.map((item) => <tr key={item.id}><td><strong>{item.input.title || item.input.objectives || (assignmentQueue ? assignment.untitled : '未命名记录')}</strong><small>{item.kind === 'lesson_plan' ? `${item.input.duration_minutes ?? '—'} 分钟 · 文稿版本 ${item.version}` : item.kind === 'assignment_review' ? item.shared_with_teacher ? assignment.studentSubmission : assignment.teacherUpload : '学生授权查看'}</small></td><td><span className="classroom-state" data-state={item.state}>{activityState(item)}</span></td><td><time>{new Date(item.updated_at).toLocaleDateString()}</time></td><td><button className="courses-page__text-button" onClick={() => void openRecord(item.id, 'history')}>{item.kind === 'lesson_plan' ? '打开文稿' : item.kind === 'assignment_review' ? assignment.open : '查看记录'}<ArrowUpRightIcon size={14} /></button></td></tr>)}</tbody></table></div>
+      {activitiesRead.state === 'loading' && <p className="classroom-library-empty">正在读取教学记录…</p>}
+      {activitiesRead.state === 'error' && <p className="classroom-library-empty">教学记录未能读取。</p>}
+      {activitiesRead.state === 'ready' && !libraryItems.length && <p className="classroom-library-empty">{recordQuery ? (assignmentQueue ? assignment.noMatch : '没有找到匹配记录。') : workspaceView === 'lessons' ? '还没有教案。选择上方“设计下一次课堂”，开始准备课程内容。' : assignmentQueue ? assignment.empty : '学生主动分享学习记录后，会出现在这里。'}</p>}</section>}
 
     {settingsError && <p role="alert">{settingsError}</p>}
-    {overviewError && <p role="alert">{overviewError}</p>}
+    {activitiesRead.state === 'error' && activitiesRead.overviewMessage && <p role="alert">{activitiesRead.overviewMessage}</p>}
+    {summaryRead.state === 'error' && summaryRead.overviewMessage && <p role="alert">{summaryRead.overviewMessage}</p>}
     {error && <p role="alert">{review || assignmentQueue ? assignment.problem(error) : error}</p>}{notice && <p role="status">{notice}</p>}
     {showSettings && settings && <form className="courses-page__form" onSubmit={(e) => { e.preventDefault(); void action(async () => {
       setSettings(await updateTeachingSettings(course.id, { version: settings.version, objectives: settings.objectives, rubric: settings.rubric.length ? settings.rubric : defaultRubric })); setDirty(false); setNotice('课程要求已保存。')
@@ -451,12 +474,14 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
         onRevise={async (markdown, instruction, selected) => { const next = await updateTeachingActivity(active.id, { version: active.version, document_markdown: markdown, revision_instruction: instruction, selected_text: selected }); setActive(await runTeachingActivity(next.id, { version: next.version })); setDirty(false) }} />}
       {active.kind === 'lesson_plan' && !!active.result?.citations?.length && <section aria-label="教案资料依据">
         <h4>资料依据</h4>{active.result.citations.map((cite, i) => <button key={i} className="courses-page__text-button" onClick={() => void readActivitySource(active.id, { segmentId: cite.segment_id, showSourceTab: false })}>{cite.title} · {cite.quote}</button>)}
-        {currentSource?.segmentId && <TeacherSources source={currentSource.content} selected={currentSource.segmentId} />}
+        {currentSource?.segmentId && <TeacherSources source={currentSource.state === 'ready' ? currentSource.content : null}
+          loading={currentSource.state === 'loading'} unavailable={currentSource.state === 'error'} selected={currentSource.segmentId} />}
       </section>}
       {review && active.result && <>
         <div className="teaching-mobile-tabs" role="tablist" aria-label={assignment.readingTabs}><button role="tab" aria-selected={tab === 'source'} onClick={() => setTab('source')}>{assignment.original}</button><button role="tab" aria-selected={tab === 'feedback'} onClick={() => setTab('feedback')}>{assignment.review}</button></div>
         <div className="teaching-review" data-tab={tab}>
-          <div className="teaching-review__source"><TeacherSources source={currentSource?.content ?? null} selected={currentSource?.segmentId ?? null} /></div>
+          <div className="teaching-review__source"><TeacherSources source={currentSource?.state === 'ready' ? currentSource.content : null}
+            loading={currentSource?.state === 'loading'} unavailable={currentSource?.state === 'error'} selected={currentSource?.segmentId ?? null} /></div>
           <div className="teaching-review__feedback">
             {(active.result.suggested_scores ?? []).map((suggestion, index) => {
               const dimension = active.input.rubric?.find((d) => d.id === suggestion.dimension_id)
@@ -476,14 +501,21 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll }: PanelProps & { can
       </>}
       {active.kind === 'learning_check' && active.result && <article><p>学生仅分享本次学习记录。</p><p>目标：{active.input.objectives}</p>{active.input.diagnostic_answers?.map((answer) => <p key={answer.question_id}>{answer.answer}</p>)}<ReactMarkdown remarkPlugins={[remarkGfm]}>{active.result.feedback || active.result.markdown}</ReactMarkdown>{active.result.difficulties?.map((d, i) => <p key={i}>{d.description} · 依据：{d.evidence}</p>)}</article>}
     </section>}
-    </div><aside className="classroom-rail"><section className="classroom-insights" aria-label="共性困难"><div className="classroom-section-title"><span><ChartBarIcon size={18} />教学观察</span><small>来自正式反馈</small></div><h3>已提交作业中的问题</h3><p>当前样本 {summary?.sample_count ?? 0} 份，仅代表已授权提交的作业，问题依据来自已发布反馈。</p>
-      {!summary?.issues.length && <p className="courses-page__hint">暂时没有可汇总的原文依据。</p>}
+    </div><aside className="classroom-rail"><section className="classroom-insights" aria-label="共性困难"><div className="classroom-section-title"><span><ChartBarIcon size={18} />教学观察</span><small>来自正式反馈</small></div><h3>已提交作业中的问题</h3>
+      {summary && (summaryRead.state === 'ready' || summary.sample_count > 0 || summary.issues.length > 0) &&
+        <p>当前样本 {summary.sample_count} 份，仅代表已授权提交的作业，问题依据来自已发布反馈。</p>}
+      {summaryRead.state === 'loading' && <p className="courses-page__hint">正在读取教学观察…</p>}
+      {summaryRead.state === 'error' && <p className="courses-page__hint">教学观察未能读取。</p>}
+      {summaryRead.state === 'ready' && !summaryRead.data.issues.length && <p className="courses-page__hint">暂时没有可汇总的原文依据。</p>}
       {summary?.issues.map((issue, i) => <article key={i}><p>{issue.description}</p><p>{issue.evidence.join('；')}</p>
         {issue.activity_ids.map((id) => <button key={id} className="courses-page__text-button" onClick={() => void openRecord(id, 'evidence')}>打开依据作业</button>)}
         <button className="qx-button" onClick={() => newForm('lesson_plan', undefined, `${issue.description}\n依据：${issue.evidence.join('；')}\n活动：${issue.activity_ids.join(',')}`, issue.activity_ids)}>据此备课</button>
       </article>)}
     </section>
-    <section className="classroom-history" aria-label="教学活动历史"><div className="classroom-section-title"><span><ClockIcon size={18} />教学记录</span><small>{items.length} 条</small></div>{!items.length && <p className="courses-page__hint">还没有教学记录，从备课或一份作业开始。</p>}
+    <section className="classroom-history" aria-label="教学活动历史"><div className="classroom-section-title"><span><ClockIcon size={18} />教学记录</span><small>{hasItemCounts ? `${items.length} 条` : '—'}</small></div>
+      {activitiesRead.state === 'loading' && <p className="courses-page__hint">正在读取教学记录…</p>}
+      {activitiesRead.state === 'error' && <p className="courses-page__hint">教学记录未能读取。</p>}
+      {activitiesRead.state === 'ready' && !items.length && <p className="courses-page__hint">还没有教学记录，从备课或一份作业开始。</p>}
       <div className="teacher-teaching__history">{items.map((item) => <button key={item.id} type="button" className="courses-page__text-button" onClick={() => void openRecord(item.id, 'history')} aria-current={active?.id === item.id ? 'true' : undefined}><span className="classroom-record-title">{item.kind === 'lesson_plan' ? <BookOpenIcon size={17} /> : <ClipboardTextIcon size={17} />}<strong>{item.input.title || (item.kind === 'lesson_plan' ? '课堂教案' : item.kind === 'assignment_review' ? assignment.assignment : '学习记录')}</strong></span><span className="classroom-record-meta"><span className="classroom-state" data-state={item.state}>{activityState(item)}</span><time>{new Date(item.updated_at).toLocaleDateString()}</time></span></button>)}</div>
     </section></aside></div>
   </section>
