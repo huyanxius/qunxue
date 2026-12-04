@@ -12,8 +12,8 @@ import {
   searchResearchMaterials as searchResearchMaterialsRequest,
   uploadResearchMaterial as uploadResearchMaterialRequest,
   type ListResearchMaterialsErrors,
+  type ListResearchMaterialsResponse,
   type ListResearchMaterialsResponses,
-  type ResearchMaterialListResponse,
   type ResearchMaterialSearchHitResponse,
 } from '../../api/generated'
 import {
@@ -23,6 +23,8 @@ import {
   normalizeResearchMaterialSegment,
   normalizeResearchMaterialSearchHit,
   normalizeResearchMaterialSearchResult,
+  type MaterialListCanonicalKey,
+  type MaterialMetadataCanonicalKey,
   type ResearchMaterial,
   type ResearchMaterialKind,
   type ResearchMaterialIngestionStatus,
@@ -109,7 +111,13 @@ function idempotencyKey() {
     ?? `research-material:${Date.now()}:${Math.random().toString(36).slice(2)}`
 }
 
-async function readLegacyMaterialList(taskId: string, signal?: AbortSignal): Promise<ResearchMaterialListResponse> {
+// Only this adapter binds the list decoder's actual lookup keys to the SDK.
+// The model keeps treating wire values as untrusted so old JSON still decodes.
+type MaterialListPayload = Omit<Pick<ListResearchMaterialsResponse, MaterialListCanonicalKey>, 'items'> & {
+  items: Array<Pick<ListResearchMaterialsResponse['items'][number], MaterialMetadataCanonicalKey>>
+}
+
+async function readLegacyMaterialList(taskId: string, signal?: AbortSignal): Promise<MaterialListPayload> {
   const result = await listResearchMaterialsRequest({
     client: apiClient,
     path: { task_id: taskId },
@@ -150,7 +158,7 @@ export async function listResearchMaterialPage(
     query: { pagination: 'keyset-v1', cursor: cursor ?? undefined },
     signal,
   })
-  const body: ResearchMaterialListResponse = requireData(result, '研究材料暂时无法加载。')
+  const body: MaterialListPayload = requireData(result, '研究材料暂时无法加载。')
   const page = normalizeResearchMaterialRows(body, taskId)
   if (page.taskId !== taskId || page.items.some((item) => item.taskId !== taskId)) {
     throw new ResearchMaterialsApiError('研究材料不属于当前研究。', statusOf(result))
