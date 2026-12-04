@@ -1,7 +1,5 @@
-import type {
-  M5ExportFormat,
-  M5ResearchDeliveryState,
-} from '../../api/m5ResearchDelivery'
+import type { M5ExportFormat } from '../../api/m5ResearchDelivery'
+import type { M5VisibleDeliveryState } from './useM5DeliveryReads'
 import { useAppLocale } from '../../i18n/appLocale'
 import { M5CompletionGate } from './M5CompletionGate'
 import { M5ExportPanel } from './M5ExportPanel'
@@ -17,7 +15,7 @@ import './m5-research-delivery.css'
 type SaveState = 'saved' | 'saving' | 'unsaved'
 
 type Props = {
-  state: M5ResearchDeliveryState
+  state: M5VisibleDeliveryState
   theoryPlanLabel: string
   saveState: SaveState
   verification?: 'checking' | 'failed' | 'outdated' | null
@@ -35,8 +33,8 @@ type Props = {
 }
 
 function proposalPresentation(
-  proposal: M5ResearchDeliveryState['proposals'][number],
-  state: M5ResearchDeliveryState,
+  proposal: M5VisibleDeliveryState['proposals'][number],
+  state: M5VisibleDeliveryState,
   copy: ReturnType<typeof getM5ProposalReviewCopy>,
 ): M5Proposal {
   const target = proposal.proposedSections[0] ?? null
@@ -111,6 +109,8 @@ export function M5ResearchDeliveryPanel({
         <M5ProposalReview
           key={proposal.proposalId}
           proposal={proposalPresentation(proposal, state, proposalCopy)}
+          allowAccept={proposal.kind === 'create' ? state.document === null
+            : proposal.baseDocumentVersion === state.document?.version}
           onAccept={onAcceptProposal}
           onReject={onRejectProposal}
         />
@@ -122,6 +122,7 @@ export function M5ResearchDeliveryPanel({
           <M5VersionHistory
             currentVersion={state.document.version}
             versions={versions}
+            restoreDisabled={Boolean(verification) || saveState !== 'saved'}
             onRestore={onRestoreVersion}
           />
           {historyPending === 'loading' && <p role="status">{loading}</p>}
