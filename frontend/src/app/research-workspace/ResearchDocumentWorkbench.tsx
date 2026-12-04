@@ -1,12 +1,11 @@
 import { BrandLoading } from '../../ui/BrandLoading'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { isCancelledError, useQueryClient } from '@tanstack/react-query'
 import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
 import { CheckCircleIcon, CircleNotchIcon, DownloadSimpleIcon, WarningCircleIcon } from '@phosphor-icons/react'
-import { type CSSProperties, type ErrorInfo, type KeyboardEvent, type RefObject, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type ErrorInfo, type KeyboardEvent, type RefObject, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 
 import {
@@ -37,7 +36,7 @@ import type { AgentConversation } from '../../modules/research-agent'
 import { ErrorState } from '../../ui/FeedbackStates'
 import { RecoveryBoundary } from '../../ui/RecoveryBoundary'
 import { useAppLocale } from '../../i18n/appLocale'
-import { privateQueryPrefix, usePrivateQueryKey } from '../../query/privateQueryKey'
+import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { PageContent, PageShell } from '../ui/PageShell'
 import { M5ResearchDeliveryController } from './M5ResearchDeliveryController'
 import {
@@ -48,6 +47,7 @@ import {
 import { confirmSavedResearchDocument } from './confirmSavedResearchDocument'
 import { type DocumentDraftScope, draftPrincipal, sameDraftRevision } from './documentDraftRuntime'
 import { researchDocumentOpeningReads } from './researchDocumentOpeningReads'
+import { useResearchDocumentReadOwner } from './researchDocumentReadOwner'
 import { getResearchDocumentWorkbenchCopy } from './researchDocumentWorkbenchCopy'
 import { documentDraftRevision, useResearchDocumentDraft } from './useResearchDocumentDraft'
 import { useResearchDocumentExport } from './useResearchDocumentExport'
@@ -285,6 +285,7 @@ export function ResearchDocumentWorkbench({
   const mode = stage === 'framework' ? 'framework' : 'match'
   const privateKey = usePrivateQueryKey(userId)
   const [, authenticatedUserId, authenticatedSessionId] = privateKey
+  const readOwner = useResearchDocumentReadOwner(authenticatedUserId, authenticatedSessionId)
   const account = JSON.stringify(privateKey)
   const principal = authenticatedUserId && authenticatedSessionId && (!userId || userId === authenticatedUserId)
     ? draftPrincipal(authenticatedUserId, authenticatedSessionId) : null
@@ -384,7 +385,7 @@ export function ResearchDocumentWorkbench({
     && ownsDocumentRoute(settledDocumentLoad.request, routeDocumentRequest, document.document_id)
     ? document : null
   const { versions, rememberVersion, status: historyStatus, readInitialHistory, knownDeliveryHistory } = useResearchDocumentVersionHistory(
-    taskId, account, historyDocument, historyRefreshGeneration, principal && m5Displayed ? m5Scope : null,
+    taskId, account, historyDocument, historyRefreshGeneration, principal && m5Displayed ? m5Scope : null, readOwner,
   )
   const activeEditorSession = useRef<DocumentEditorSession | null>(editorSession)
   const activeRouteDocumentRequest = useRef<typeof routeDocumentRequest | null>(routeDocumentRequest)
@@ -533,10 +534,10 @@ export function ResearchDocumentWorkbench({
       setError('研究任务地址无效。')
       return
     }
-    const controller = new AbortController()
-    const isCurrent = () => !controller.signal.aborted && activeRouteDocumentRequest.current === routeDocumentRequest
-    const reads = researchDocumentOpeningReads(taskId, mode, controller.signal)
-    reads.readWorkspace().then(async ([nav, docs, analysis, cycle]) => {
+    const opening = readOwner('opening', async ({ signal, isRetired }) => {
+      const isCurrent = () => !isRetired() && activeRouteDocumentRequest.current === routeDocumentRequest
+      const reads = researchDocumentOpeningReads(taskId, mode, signal)
+      const [nav, docs, analysis, cycle] = await reads.readWorkspace()
       if (!isCurrent()) return
       if (!nav.data || !docs.data) throw new Error('研究工作区暂时无法加载。')
       setNavigation(nav.data)
@@ -563,14 +564,15 @@ export function ResearchDocumentWorkbench({
       const taskProposals = await reads.readProposals()
       if (!isCurrent()) return
       if (taskProposals.data) setProposals(taskProposals.data.items)
-    }).catch(() => {
-      if (isCurrent()) {
+    })
+    void opening.result.catch(() => {
+      if (!opening.isRetired() && activeRouteDocumentRequest.current === routeDocumentRequest) {
         setSettledDocumentLoad({ request: routeDocumentRequest, status: 'error' })
         setError('当前 Agent 运行环境未连接；不会把静态示例当作真实研究结果。')
       }
     })
-    return () => controller.abort()
-  }, [routeDocumentRequest])
+    return opening.cancel
+  }, [readOwner, routeDocumentRequest])
 
   const availableAgentPanelWidth = useCallback(() => {
     const workspaceWidth = workspaceRef.current?.getBoundingClientRect().width || window.innerWidth
@@ -658,14 +660,11 @@ export function ResearchDocumentWorkbench({
     updateAgentPanelWidth(nextWidth, true)
   }
 
-  const refreshClient = useQueryClient()
-  const refreshOwner = useId()
-  const refreshSequence = useRef(0)
   const refreshRead = useRef<{ cancel: () => void } | null>(null)
   useLayoutEffect(() => () => {
     refreshRead.current?.cancel()
     refreshRead.current = null
-  }, [refreshClient, routeDocumentRequest])
+  }, [readOwner, routeDocumentRequest])
   const readBackgroundDocumentState = useCallback(async (taskId: string, signal: AbortSignal, isCurrent: () => boolean) => {
     const reads = researchDocumentOpeningReads(taskId, mode, signal)
     const [navigationResult, result, analysis, cycle] = await reads.readWorkspace()
@@ -718,46 +717,20 @@ export function ResearchDocumentWorkbench({
   const refreshDocumentState = useCallback(async () => {
     if (!taskId || activeRouteDocumentRequest.current !== routeDocumentRequest) return false
     refreshRead.current?.cancel()
-    const controller = new AbortController()
-    const queryKey = [...privateQueryPrefix, authenticatedUserId, authenticatedSessionId,
-      'research-document-refresh', refreshOwner, ++refreshSequence.current]
-    const filter = { queryKey, exact: true }
-    const read = { cancel() {
-      controller.abort()
-      void refreshClient.cancelQueries(filter)
-    } }
+    const read = readOwner('background', ({ signal, isRetired }) =>
+      readBackgroundDocumentState(taskId, signal, () =>
+        !isRetired() && activeRouteDocumentRequest.current === routeDocumentRequest))
     refreshRead.current = read
-    const isCurrent = () => refreshRead.current === read && !controller.signal.aborted
-      && activeRouteDocumentRequest.current === routeDocumentRequest
     try {
-      await refreshClient.fetchQuery({
-        queryKey, retry: false, networkMode: 'always', staleTime: 0, gcTime: 0,
-        // Session replacement cancels private queries before the new route commits.
-        queryFn: async ({ signal }) => {
-          const cancel = () => controller.abort()
-          signal.addEventListener('abort', cancel, { once: true })
-          try {
-            await readBackgroundDocumentState(taskId, controller.signal, isCurrent)
-            return null // Responses remain in the current Workbench, not in the query cache.
-          } catch (reason) {
-            if (!isCurrent()) return null
-            controller.abort() // A failed read must also release any still-pending siblings.
-            throw reason
-          } finally {
-            signal.removeEventListener('abort', cancel)
-          }
-        },
-      })
-      return isCurrent()
+      await read.result
+      return !read.isRetired() && refreshRead.current === read && activeRouteDocumentRequest.current === routeDocumentRequest
     } catch (reason) {
-      if (!isCancelledError(reason)) throw reason
+      if (!read.isRetired()) throw reason
       return false
     } finally {
       if (refreshRead.current === read) refreshRead.current = null
-      refreshClient.removeQueries(filter)
     }
-  }, [authenticatedSessionId, authenticatedUserId, readBackgroundDocumentState, refreshClient,
-    refreshOwner, routeDocumentRequest, taskId])
+  }, [readBackgroundDocumentState, readOwner, routeDocumentRequest, taskId])
 
   const previousRefreshKey = useRef(refreshKey)
   useEffect(() => {

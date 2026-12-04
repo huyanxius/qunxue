@@ -831,3 +831,124 @@ it('keeps a current accepted proposal refresh and its server resume', async () =
   expect(screen.getByLabelText('当前地址')).toHaveTextContent(workspace + 'theory')
   expect(f.writes).toEqual(['POST ' + f.acceptPath])
 })
+
+type OwnedEntryRead = 'opening' | 'history'
+
+function pendingEntryReadFixture(kind: OwnedEntryRead) {
+  const old = document('entry-owner-draft', 'entry-owner-theory')
+  const newer = { ...old, version: 4, revision_id: 'entry-owner-draft-4',
+    sections: [{ ...old.sections[0], content: '替换会话的文稿正文' }] }
+  const documentPath = taskPath + '/research-documents'
+  const historyPath = '/api/research-documents/' + old.document_id + '/versions'
+  const heldPath = kind === 'opening' ? documentPath : historyPath
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const responsesInCache: unknown[] = []
+  const reads: string[] = []
+  const writes: string[] = []
+  let session = 'entry-session-a'
+  let held: { request: Request; respond: (response: Response) => void } | undefined
+
+  const versionList = (row: typeof old) => Response.json({ items: [row] })
+  const expired = () => Response.json({ error: { code: 'fixture_expired' } }, { status: 401 })
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init)
+    const path = new URL(request.url).pathname
+    if (request.method !== 'GET') {
+      writes.push(request.method + ' ' + path)
+      return Response.json({}, { status: 405 })
+    }
+    reads.push(path)
+    if (path === '/api/session') return Response.json({
+      session_id: session, version: 1, status: 'active', allowed_actions: ['logout'],
+      expires_at: '2030-01-01T00:00:00Z',
+      user: { user_id: 'same-entry-owner', email: 'fixture@example.invalid', display_name: '合成用户' },
+    })
+    if (path === heldPath && !held) {
+      // The real interceptor sees the original Request even if this synthetic
+      // transport deliberately delivers the old response in spite of its signal.
+      return new Promise<Response>(respond => { held = { request, respond } })
+    }
+    if (path === taskPath + '/navigation') return Response.json({
+      task_id: taskId, current_theory_plan_id: old.theory_plan_id, current_framework_id: old.document_id,
+      current_match_run_id: null, allowed_actions: [], knowledge_release_id: 'fixture-release', resume_path: workspace + 'writing',
+    })
+    if (path === documentPath || path === historyPath) return versionList(session === 'entry-session-a' ? old : newer)
+    return Response.json({ items: [] })
+  }))
+
+  function Active() {
+    const { retrySession, sessionState } = useAccount()
+    return <>
+      <output aria-label="当前打开会话">{sessionState.status === 'authenticated' ? sessionState.session.sessionId : sessionState.status}</output>
+      <button type="button" onClick={() => { session = 'entry-session-b'; retrySession() }}>读取同一用户的新会话</button>
+      {sessionState.status === 'authenticated' && <ResearchDocumentWorkbench
+        embedded workspaceMode="framework" focusDocument initialDocumentId={old.document_id}
+      />}
+    </>
+  }
+  const isLease = (queryKey: readonly unknown[]) => queryKey[0] === 'private' && queryKey[3] === 'research-document-read'
+  const stopObserving = client.getQueryCache().subscribe(event => {
+    if (isLease(event.query.queryKey)) responsesInCache.push(event.query.state.data)
+  })
+  render(<QueryClientProvider client={client}><AccountProvider><MemoryRouter initialEntries={[workspace + 'writing']}>
+    <Routes><Route path="/research/:task_id/workspace/:tool" element={<Active />} /></Routes>
+  </MemoryRouter></AccountProvider></QueryClientProvider>)
+
+  return {
+    client, responsesInCache, stopObserving, writes, old, newer,
+    readsOf: (path: string) => reads.filter(read => read === path).length,
+    heldPath, documentPath, historyPath, held: () => held,
+    release: (status: 200 | 401) => held!.respond(status === 200 ? versionList(old) : expired()),
+  }
+}
+
+it.each([
+  ['opening', 401], ['history', 401], ['opening', 200], ['history', 200],
+] as const)('retires the old %s read before committing the new session, even with late %s', async (kind, status) => {
+  const f = pendingEntryReadFixture(kind)
+  let beforeCommit: { session: string | null; cancelled: boolean } | undefined
+  const unwatch = f.client.getQueryCache().subscribe(event => {
+    if (beforeCommit || event.type !== 'updated' || event.query.queryKey.join('/') !== 'account/session') return
+    if ((event.query.state.data as { sessionId?: string } | undefined)?.sessionId !== 'entry-session-b') return
+    beforeCommit = {
+      session: screen.getByLabelText('当前打开会话').textContent,
+      cancelled: f.held()!.request.signal.aborted,
+    }
+    f.release(status)
+  })
+  try {
+    await waitFor(() => expect(f.held()).toBeDefined())
+    expect(screen.getByLabelText('当前打开会话')).toHaveTextContent('entry-session-a')
+    if (kind === 'history') expect(screen.getByText(f.old.sections[0].content)).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: '读取同一用户的新会话' }))
+    await waitFor(() => expect(beforeCommit?.session).toBe('entry-session-a'))
+    expect(await screen.findByText(f.newer.sections[0].content)).toBeVisible()
+    expect(screen.getByLabelText('当前打开会话')).toHaveTextContent('entry-session-b')
+    expect(beforeCommit?.cancelled).toBe(true)
+    expect(screen.queryByText(f.old.sections[0].content)).not.toBeInTheDocument()
+    await waitFor(() => expect(f.readsOf(f.heldPath)).toBe(2))
+    expect(f.readsOf(f.documentPath)).toBe(2)
+    expect(f.readsOf('/api/session')).toBe(2)
+    await waitFor(() => expect(f.client.getQueryCache().findAll({ queryKey: ['private'] })).toHaveLength(0))
+    expect(f.responsesInCache).toContain(null)
+    expect(f.responsesInCache.every(data => data === undefined || data === null)).toBe(true)
+    expect(f.writes).toEqual([])
+  } finally {
+    unwatch()
+    f.stopObserving()
+  }
+})
+
+it.each(['opening', 'history'] as const)('still expires a genuinely current session when its %s read gets 401', async (kind) => {
+  const f = pendingEntryReadFixture(kind)
+  try {
+    await waitFor(() => expect(f.held()).toBeDefined())
+    expect(f.held()!.request.signal.aborted).toBe(false)
+    await act(async () => { f.release(401) })
+    await waitFor(() => expect(screen.getByLabelText('当前打开会话')).toHaveTextContent('expired'))
+    expect(f.readsOf('/api/session')).toBe(1)
+    expect(f.readsOf(f.heldPath)).toBe(1)
+    expect(f.writes).toEqual([])
+  } finally { f.stopObserving() }
+})
