@@ -5,7 +5,7 @@ import { Fragment, type ReactNode } from 'react'
 import { Link, MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { AccountProvider } from '../../modules/account'
+import { AccountProvider, useAccount } from '../../modules/account'
 import { PrivateQuerySessionContext } from '../../query/privateQueryKey'
 import { ResearchDocumentDraftProvider } from './ResearchDocumentDraftProvider'
 import { ResearchDocumentWorkbench } from './ResearchDocumentWorkbench'
@@ -61,6 +61,12 @@ const inaccessibleFailure = '无法确认此版本。请检查登录状态或访
 type ConfirmationFixture = 'matching' | 'wrong-theory' | 'wrong-version' | {
   rejection: { status: number; code: string }
   diagnostic?: 'matching' | 'newer' | 'foreign' | 'failed' | 'not-provenance' | 'held'
+}
+
+// Draft recovery is only mounted after authentication in the application.
+function AuthenticatedDraftWorkspace({ children }: { children: ReactNode }) {
+  const { sessionState } = useAccount()
+  return sessionState.status === 'authenticated' ? children : null
 }
 
 function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitialProposals = false, withDraftRecovery = false,
@@ -164,7 +170,13 @@ function setup(initialTool: 'writing' | 'theory', standalone = false, holdInitia
   const app = (sessionId: string) => (
     <QueryClientProvider client={query}>
       {withDraftRecovery
-        ? <AccountProvider><ResearchDocumentDraftProvider>{workspaceRouter()}</ResearchDocumentDraftProvider></AccountProvider>
+        ? (
+          <AccountProvider>
+            <ResearchDocumentDraftProvider>
+              <AuthenticatedDraftWorkspace>{workspaceRouter()}</AuthenticatedDraftWorkspace>
+            </ResearchDocumentDraftProvider>
+          </AccountProvider>
+        )
         : <PrivateQuerySessionContext.Provider value={{ sessionId, user: { userId: 'fixture-user' } }}>
           {workspaceRouter()}
         </PrivateQuerySessionContext.Provider>}
@@ -560,9 +572,9 @@ it.each([false, true])('does not submit an explicitly restored draft; changed co
   })
   try {
     const f = setup('writing', false, false, true)
-    await f.awaitReady()
-    await waitFor(() => expect(f.sessionReads()).toBe(1))
-    fireEvent.click(screen.getByRole('button', { name: '编辑本节' }))
+    const edit = await screen.findByRole('button', { name: '编辑本节' })
+    expect(f.sessionReads()).toBe(1)
+    fireEvent.click(edit)
     const original = await activeEditor()
     await act(async () => { original.commands.insertContent('只在当前标签页的旧稿') })
 
