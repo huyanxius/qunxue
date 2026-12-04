@@ -75,6 +75,24 @@ from qunxue_api.modules.agent_conversation import (
 
 _LEGACY_THEORY_PLAN_SAVE = "save_confirmed_theory_plan"
 
+# Keep the authored user-message fragments and the manifest slots on the same source.
+_DEEP_INVESTIGATION_SUFFIX = (
+    "\n\n当前阶段：证据调查。按已确认提案开展递进检索与原文阅读，"
+    "围绕每个子问题追查证据与反例。完成后给下一阶段留下证据清单、"
+    "来源边界、冲突和仍未解决的缺口；此处不要写面向用户的最终报告。"
+)
+_DEEP_REVIEW_PREFIX = (
+    "当前阶段：复核证据并形成结论。对照下面的已确认任务与上一阶段证据，"
+    "检查是否覆盖问题、有无只读摘要、过时数据、关键读取失败、缺乏反例或越界断言。"
+    "存在可补的缺口就继续调用检索与原文工具，查到足够支持或确定无法取得后再收束；"
+    "不为凑次数重复搜索。最后输出完整、有来源的研究报告，明确哪些已证实、"
+    "哪些只是推论、哪些仍未知。不得宣称失败的读取或未执行的步骤已完成。\n\n"
+)
+_DEEP_CONTINUATION_PROMPT = (
+    "上一段因输出长度限制中断。请从中断位置接着完成同一份报告，"
+    "不要重写前文或重新研究，补齐尚未输出的结论、边界和来源后收束。"
+)
+
 
 class DeepResearchDecision(BaseModel):
     """Structured planning output; it keeps research UX out of free-form text."""
@@ -1036,6 +1054,9 @@ class PydanticAIKnowledgeRunner:
                     ("deep_research", deep_instructions),
                     ("memory", None),
                     ("resume", resume_instructions),
+                    ("deep_research.investigation.user_suffix", _DEEP_INVESTIGATION_SUFFIX),
+                    ("deep_research.review.user_prefix", _DEEP_REVIEW_PREFIX),
+                    ("deep_research.continuation.user", _DEEP_CONTINUATION_PROMPT),
                 ),
                 None,
             ),
@@ -2478,18 +2499,12 @@ class PydanticAIKnowledgeRunner:
         # Investigation stays internal; only the reviewed conclusion is streamed.
         # Both phases share one budget, so review cannot reset the request limit.
         investigation = await self._agent.run(
-            prompt + "\n\n当前阶段：证据调查。按已确认提案开展递进检索与原文阅读，"
-            "围绕每个子问题追查证据与反例。完成后给下一阶段留下证据清单、"
-            "来源边界、冲突和仍未解决的缺口；此处不要写面向用户的最终报告。",
+            prompt + _DEEP_INVESTIGATION_SUFFIX,
             message_history=message_history, deps=deps, usage_limits=usage_limits,
             model_settings={"max_tokens": 12000},
         )
         result = await self._agent.run(
-            "当前阶段：复核证据并形成结论。对照下面的已确认任务与上一阶段证据，"
-            "检查是否覆盖问题、有无只读摘要、过时数据、关键读取失败、缺乏反例或越界断言。"
-            "存在可补的缺口就继续调用检索与原文工具，查到足够支持或确定无法取得后再收束；"
-            "不为凑次数重复搜索。最后输出完整、有来源的研究报告，明确哪些已证实、"
-            "哪些只是推论、哪些仍未知。不得宣称失败的读取或未执行的步骤已完成。\n\n" + prompt,
+            _DEEP_REVIEW_PREFIX + prompt,
             message_history=investigation.all_messages(), deps=deps,
             usage=investigation.usage, usage_limits=usage_limits,
             model_settings={"max_tokens": 12000},
@@ -2502,8 +2517,7 @@ class PydanticAIKnowledgeRunner:
             if result.response.finish_reason != "length":
                 return replace(result, output=answer)
             result = await self._agent.run(
-                "上一段因输出长度限制中断。请从中断位置接着完成同一份报告，"
-                "不要重写前文或重新研究，补齐尚未输出的结论、边界和来源后收束。",
+                _DEEP_CONTINUATION_PROMPT,
                 message_history=result.all_messages(), deps=deps,
                 usage=result.usage, usage_limits=usage_limits,
                 model_settings={"max_tokens": 12000},

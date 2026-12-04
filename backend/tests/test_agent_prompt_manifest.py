@@ -8,10 +8,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
+import test_agent_billing as billing
+from fastapi.testclient import TestClient
+from openai import AsyncOpenAI
 from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
+from qunxue_api.adapters.research_agent import pydantic_runner
 from qunxue_api.adapters.research_agent.prompt_manifest import static_prompt_manifest
 from qunxue_api.adapters.research_agent.pydantic_runner import PydanticAIKnowledgeRunner
 from qunxue_api.adapters.sqlite.agent_conversation_repository import SqliteConversationRepository
@@ -26,6 +31,10 @@ from qunxue_api.modules.agent_conversation import (
 USER_SENTINEL = "synthetic-user-content-not-metadata"
 PRIVATE_MEMORY = "synthetic-memory-not-metadata"
 KEY = AgentPromptManifest.SNAPSHOT_KEY
+PRE_DEEP_CASE_RECIPE = AgentPromptManifest(
+    "b7b03e8b0adfd24837f67ee7571b9af7c37b050ad34b5f97cae7451361483ecb"
+)
+make_agent = billing.make_agent
 
 
 def _runner(*, direct_task=False):
@@ -50,13 +59,30 @@ def test_same_authored_recipe_is_stable_and_declared_changes_are_detected(monkey
     authored = standard.initial_prompt_manifest()
     assert authored == _runner().initial_prompt_manifest()
     assert authored == AgentPromptManifest(
-        "b7b03e8b0adfd24837f67ee7571b9af7c37b050ad34b5f97cae7451361483ecb"
+        "ee567f1bbc2e8fad0d1211583bba8fa3acbfa554af3738ecdfbaeee945fb5b73"
     )
     assert _runner(direct_task=True).initial_prompt_manifest() != authored
     assert static_prompt_manifest([]) is None
     assert static_prompt_manifest(list(reversed(standard._prompt_recipes))) != authored
 
     role, agent, literal, slots, output = standard._prompt_recipes[0]
+    deep_slots = slots[-3:]
+    assert tuple(label for label, _ in deep_slots) == (
+        "deep_research.investigation.user_suffix",
+        "deep_research.review.user_prefix",
+        "deep_research.continuation.user",
+    )
+    # Prove the previous digest described its then-authored recipe, not the new slots.
+    assert static_prompt_manifest(
+        [(role, agent, literal, slots[:-3], output), *standard._prompt_recipes[1:]]
+    ) == PRE_DEEP_CASE_RECIPE
+    for offset in range(len(slots) - len(deep_slots), len(slots)):
+        label, fragment = slots[offset]
+        assert fragment is not None
+        changed = (*slots[:offset], (label, fragment + "。"), *slots[offset + 1:])
+        assert static_prompt_manifest(
+            [(role, agent, literal, changed, output), *standard._prompt_recipes[1:]]
+        ) != authored
     assert (
         static_prompt_manifest(
             [(role, agent, literal + "。", slots, output), *standard._prompt_recipes[1:]]
@@ -285,7 +311,9 @@ def test_resume_preserves_original_or_unknown_without_consulting_new_recipe(plai
         raise AgentInterrupted("synthetic cancellation")
 
     with db.session() as session, first._agent.override(model=FunctionModel(interrupted)):
-        app = _app(session, first, origin=first.initial_prompt_manifest if tracked else None)
+        # This is the actual pre-extension digest, not a receipt recalculated on resume.
+        old_origin = (lambda: PRE_DEEP_CASE_RECIPE) if tracked else None
+        app = _app(session, first, origin=old_origin)
         with pytest.raises(AgentInterrupted):
             app.run_turn(
                 user_id=user,
@@ -294,7 +322,8 @@ def test_resume_preserves_original_or_unknown_without_consulting_new_recipe(plai
                 idempotency_key=abandoned,
             )
         recorded = app.find_run(user_id=user, idempotency_key=abandoned)
-    wanted = first.initial_prompt_manifest() if tracked else None
+    wanted = PRE_DEEP_CASE_RECIPE if tracked else None
+    assert first.initial_prompt_manifest() != wanted
     assert AgentPromptManifest.read(recorded.request_snapshot) == wanted
 
     def factory_was_not_called():
@@ -317,3 +346,157 @@ def test_resume_preserves_original_or_unknown_without_consulting_new_recipe(plai
     assert resumed.run_id == recorded.run_id
     assert AgentPromptManifest.read(actual.request_snapshot) == wanted
     assert actual.request_snapshot["message"] == USER_SENTINEL
+
+
+@pytest.mark.parametrize("runtime_mode", ["base", "sft"])
+def test_confirmed_deep_review_binds_authored_text_before_any_provider_call(
+    make_agent, monkeypatch, runtime_mode,
+):
+    """Real HTTP/SSE and SQLite; replace only the OpenAI SDK's transport."""
+    app = make_agent(
+        runtime_mode=runtime_mode,
+        model_sft_resource_id="synthetic-fixture" if runtime_mode == "sft" else None,
+        billing_max_operation_usd_micro=4_000_000,
+        billing_max_attempt_usd_micro=300_000,
+        billing_daily_budget_usd_micro=10_000_000,
+        billing_agent_daily_budget_usd_micro=10_000_000,
+        billing_agent_user_daily_budget_usd_micro=10_000_000,
+    )
+    authored = "检查是否覆盖问题、有无只读摘要"
+    changed = "逐项核对是否覆盖问题、有无只读摘要"
+    original_prefix = pydantic_runner._DEEP_REVIEW_PREFIX
+    stages = ("plan", "investigation", "review")
+    records = []
+
+    def read_run():
+        with app.state.database.session() as db:
+            row = SqliteConversationRepository(db).find_run(
+                user_id=UUID(user), idempotency_key=key,
+            )
+        assert row is not None
+        return row
+
+    def reject_network(*_args):
+        pytest.fail("Unexpected HTTP outside the local model fixture")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", reject_network)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reject_network)
+
+    def provider(request):
+        assert request.url.host == "r12.invalid"
+        assert request.url.path == "/v1/chat/completions"
+        expected_adapter = "synthetic-fixture" if runtime_mode == "sft" else None
+        assert request.headers.get("X-LoRA-ID") == expected_adapter
+        raw = request.content
+        payload = json.loads(raw)
+        stage = stages[len(records)]
+        row = read_run()
+        manifest = AgentPromptManifest.read(row.request_snapshot)
+        assert row.status == "running" and manifest is not None
+        assert row.request_snapshot[KEY] == {
+            "schema": AgentPromptManifest.SCHEMA, "sha256": manifest.sha256,
+        }
+        records.append((row.run_id, manifest, raw))
+        reply = {"id": str(uuid4()), "created": 1, "model": payload["model"]}
+        usage = {
+            "prompt_tokens": 80, "completion_tokens": 20, "total_tokens": 100,
+            "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+        }
+        if stage == "plan":
+            args = {"request_type": "research", "title": "合成案例", "steps": ["核对记录"]}
+            call = {
+                "id": "synthetic-plan", "type": "function",
+                "function": {
+                    "name": payload["tools"][0]["function"]["name"],
+                    "arguments": json.dumps(args, ensure_ascii=False),
+                },
+            }
+            message = {"role": "assistant", "tool_calls": [call]}
+            finish = "tool_calls"
+        elif stage == "investigation":
+            last_user_message = payload["messages"][-1]["content"]
+            assert question in last_user_message
+            assert last_user_message.endswith(pydantic_runner._DEEP_INVESTIGATION_SUFFIX)
+            message = {"role": "assistant", "content": "Synthetic evidence."}
+            finish = "stop"
+        else:
+            assert payload["stream"]
+            assert payload["messages"][-1]["content"].startswith(
+                pydantic_runner._DEEP_REVIEW_PREFIX
+            )
+            chunks = [
+                {"choices": [{"index": 0, "delta": {"role": "assistant", "content": "Report."}}]},
+                {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+                {"choices": [], "usage": usage},
+            ]
+            frames = [
+                "data: " + json.dumps({**reply, "object": "chat.completion.chunk", **chunk})
+                for chunk in chunks
+            ]
+            return httpx.Response(
+                200, headers={"content-type": "text/event-stream"},
+                content="\n\n".join([*frames, "data: [DONE]"]) + "\n\n",
+            )
+        return httpx.Response(200, json={
+            **reply, "object": "chat.completion", "usage": usage,
+            "choices": [{"index": 0, "finish_reason": finish, "message": message}],
+        })
+
+    def model_client(**kwargs):
+        return AsyncOpenAI(
+            **kwargs, http_client=httpx.AsyncClient(
+                transport=httpx.MockTransport(provider), trust_env=False,
+            ),
+        )
+
+    monkeypatch.setattr(pydantic_runner, "AsyncOpenAI", model_client)
+    original_question = "研究合成案例：校内公共空间分配"
+    other_question = "研究合成案例：社区公共空间分配"
+    cases = []
+    with TestClient(app) as client:
+        user = billing.register(client, "deep-manifest-fixture@example.invalid")
+        billing.set_balance(client, user, 100_000)
+        for question, prefix in (
+            (original_question, original_prefix),
+            (original_question, original_prefix.replace(authored, changed)),
+            (other_question, original_prefix.replace(authored, changed)),
+        ):
+            monkeypatch.setattr(pydantic_runner, "_DEEP_REVIEW_PREFIX", prefix)
+            key = str(uuid4())
+            records.clear()
+            initial = {"message": question, "mode": "deep_research"}
+            waiting = billing.turn(client, key, **initial)
+            assert "event: research_waiting" in waiting, waiting
+            assert len(records) == 1
+            proposed = read_run()
+            assert proposed.status == "awaiting_plan_confirmation"
+            started = billing.event_data(waiting, "turn_started")
+            assert started["run_id"] == str(proposed.run_id)
+            assert started["runtime_mode"] == runtime_mode
+            confirmation = {
+                **initial, "conversation_id": str(proposed.conversation_id),
+                "deep_research_run_id": started["run_id"], "deep_research_action": "confirm",
+            }
+            finalized = billing.turn(client, key, **confirmation)
+            assert "event: turn_completed" in finalized and "Report." in finalized, finalized
+            assert len(records) == 3
+            complete = read_run()
+            assert complete.status == "completed"
+            digest = records[0][1]
+            assert all(record[:2] == (proposed.run_id, digest) for record in records)
+            assert AgentPromptManifest.read(proposed.request_snapshot) == digest
+            assert AgentPromptManifest.read(complete.request_snapshot) == digest
+            replay = billing.turn(client, key, **confirmation)
+            assert "event: turn_completed" in replay and len(records) == 3
+            assert read_run().request_snapshot == complete.request_snapshot
+            fetched = client.get(f"/api/agent/conversations/{complete.conversation_id}")
+            assert fetched.status_code == 200
+            assert all(secret not in waiting + finalized + replay + fetched.text
+                       for secret in (KEY, digest.sha256))
+            cases.append((digest, [record[2] for record in records]))
+
+    (first, first_wire), (edited, edited_wire), (dynamic, dynamic_wire) = cases
+    assert first != edited == dynamic
+    assert first_wire[:2] == edited_wire[:2]
+    assert first_wire[2].replace(authored.encode(), changed.encode(), 1) == edited_wire[2]
+    assert all(old != new for old, new in zip(edited_wire, dynamic_wire, strict=True))

@@ -14,11 +14,53 @@ BACKEND = Path(__file__).resolve().parents[1]
 SCRIPT = BACKEND / "scripts" / "evaluate_agent_prompt_policy.py"
 SUITE = BACKEND / "evals" / "agent_prompt_policy_v1.json"
 REFERENCE = BACKEND / "evals" / "agent_prompt_policy_v1_reference.json"
+REPLAY = BACKEND / "evals" / "agent_prompt_policy_v1_recipe_v2_transition.json"
+
+# Test-only projection replays the original receipt scope, not an old executable.
+# The current full recipe is independently required to match the reviewed pair.
+_PROJECT_RECIPE = """
+import sys
+sys.path.insert(0, "scripts")
+import evaluate_agent_prompt_policy as gate
+
+mode = sys.argv.pop(1)
+original = gate._runner_pair
+deep_slots = (
+    "deep_research.investigation.user_suffix",
+    "deep_research.review.user_prefix",
+    "deep_research.continuation.user",
+)
+
+def project_pair(control):
+    runners = original(control)
+    if mode == "missing-classroom":
+        del runners["classroom"]
+    for name, runner in runners.items():
+        role, agent, literal, slots, output = runner._prompt_recipes[0]
+        if mode in {"historical", f"old-{name}"}:
+            assert tuple(key for key, _ in slots if key in deep_slots) == deep_slots
+            slots = tuple(item for item in slots if item[0] not in deep_slots)
+        elif name in mode.split(","):
+            # Frozen v1 cases do not use this stage; the full provenance must still change.
+            slots = tuple(
+                (key, fragment + "。") if key == deep_slots[1] else (key, fragment)
+                for key, fragment in slots
+            )
+        runner._prompt_recipes[0] = (role, agent, literal, slots, output)
+    return runners
+
+gate._runner_pair = project_pair
+raise SystemExit(gate.main())
+"""
 
 
-def _invoke(tmp_path, args=(), *, seed=17, cli=True):
+def _invoke(tmp_path, args=(), *, seed=17, cli=True, projection=None):
+    entry = [str(SCRIPT)] if cli else ["-c"]
+    if projection is not None:
+        assert cli
+        entry = ["-c", _PROJECT_RECIPE, projection]
     return subprocess.run(
-        [sys.executable, *([str(SCRIPT)] if cli else ["-c"]), *args],
+        [sys.executable, *entry, *args],
         cwd=BACKEND,
         env={
             "HOME": str(tmp_path),
@@ -42,25 +84,107 @@ def _json(receipt, *, expected_exit=0):
     return json.loads(receipt.stdout)
 
 
+def _exact_replay(receipt, split, *, historical=False):
+    if historical:
+        reference = json.loads(REFERENCE.read_text(encoding="utf-8"))
+        suite = json.loads(SUITE.read_text(encoding="utf-8"))
+        wanted = suite["reference_manifest"]
+        wanted_stdout = reference[f"{split}_stdout_sha256"]
+        suite_sha = reference["suite_sha256"]
+    else:
+        replay = json.loads(REPLAY.read_text(encoding="utf-8"))
+        wanted = replay["reviewed"]["manifest"]
+        wanted_stdout = replay["reviewed"]["stdout_sha256"][split]
+        suite_sha = replay["suite_sha256"]
+    report = _json(receipt)
+    assert report["observed_manifest"] == wanted, "unreviewed full authored manifest pair"
+    assert report["suite_sha256"] == suite_sha
+    assert report["triggers"] == ([] if historical else ["manifest_changed"])
+    assert hashlib.sha256(receipt.stdout).hexdigest() == wanted_stdout
+    assert report["status"] == "evaluated" and report["passed"] is True
+    return report
+
+
+def test_additive_receipt_binds_the_original_frozen_reference():
+    replay = json.loads(REPLAY.read_text(encoding="utf-8"))
+    suite = json.loads(SUITE.read_text(encoding="utf-8"))
+    reference = json.loads(REFERENCE.read_text(encoding="utf-8"))
+    assert replay["kind"] == "r47a-deep-authored-replay-v1"
+    assert replay["suite_sha256"] == reference["suite_sha256"]
+    assert replay["baseline"]["manifest"] == suite["reference_manifest"]
+    assert replay["baseline"]["stdout_sha256"] == {
+        split: reference[f"{split}_stdout_sha256"] for split in ("calibration", "test")
+    }
+    baseline = replay["baseline"]["manifest"]
+    reviewed = replay["reviewed"]["manifest"]
+    assert set(reviewed) == set(baseline) == {"standard", "classroom"}
+    assert all(reviewed[role] != baseline[role] for role in reviewed)
+
+
 @pytest.mark.parametrize(("split", "count"), [("calibration", 3), ("test", 5)])
 def test_exact_reference_replays_byte_for_byte_without_raw_content(tmp_path, split, count):
-    reference = json.loads(REFERENCE.read_text(encoding="utf-8"))
     suite = json.loads(SUITE.read_text(encoding="utf-8"))
-    first = _invoke(tmp_path, ("--split", split), seed=19)
-    second = _invoke(tmp_path, ("--split", split), seed=1789)
-    assert first.stdout == second.stdout and first.returncode == second.returncode == 0
-    assert hashlib.sha256(first.stdout).hexdigest() == reference[f"{split}_stdout_sha256"]
-    report = _json(first)
-    assert report["suite_sha256"] == reference["suite_sha256"]
-    assert report["triggers"] == [] and report["passed"] is True
-    assert report["status"] == "evaluated" and len(report["cases"]) == count
-    assert all(case["rubric_passed"] == case["rubric_total"] == 9 for case in report["cases"])
-    assert all(not case["failed_budgets"] for case in report["cases"])
-    for case in suite["cases"]:
-        if len(case["prompt"]) > 3:
-            assert case["prompt"].encode() not in first.stdout
-    assert "社会学学科 Agent".encode() not in first.stdout
-    assert b"synthetic-fixture" not in first.stdout
+    reports = []
+    for historical in (True, False):
+        projection = "historical" if historical else None
+        first = _invoke(tmp_path, ("--split", split), seed=19, projection=projection)
+        second = _invoke(tmp_path, ("--split", split), seed=1789, projection=projection)
+        assert first.stdout == second.stdout and first.returncode == second.returncode == 0
+        report = _exact_replay(first, split, historical=historical)
+        assert report["reference_manifest"] == suite["reference_manifest"]
+        assert len(report["cases"]) == count
+        assert all(case["rubric_passed"] == case["rubric_total"] == 9 for case in report["cases"])
+        assert all(not case["failed_budgets"] for case in report["cases"])
+        for case in suite["cases"]:
+            if len(case["prompt"]) > 3:
+                assert case["prompt"].encode() not in first.stdout
+        assert "社会学学科 Agent".encode() not in first.stdout
+        assert b"synthetic-fixture" not in first.stdout
+        reports.append(report)
+    old, new = reports
+    assert {key for key in old if old[key] != new[key]} == {"observed_manifest", "triggers"}
+
+
+@pytest.mark.parametrize("changed", ["standard", "classroom", "standard,classroom"])
+def test_unknown_pair_can_evaluate_but_cannot_pass_exact_replay(tmp_path, changed):
+    frozen = _invoke(
+        tmp_path, ("--when-changed", "--paths-complete", "--changed-file", "docs/unrelated.md"),
+        projection=changed,
+    )
+    report = _json(frozen)
+    assert report["status"] == "evaluated" and report["passed"] is True
+    assert report["triggers"] == ["manifest_changed"]
+    reviewed = json.loads(REPLAY.read_text(encoding="utf-8"))["reviewed"]["manifest"]
+    observed = report["observed_manifest"]
+    drifted_roles = {role for role in reviewed if observed[role] != reviewed[role]}
+    assert drifted_roles == set(changed.split(","))
+    with pytest.raises(AssertionError, match="unreviewed full authored manifest pair"):
+        _exact_replay(frozen, "test")
+
+
+@pytest.mark.parametrize("projection", ["old-classroom", "old-standard", "missing-classroom"])
+def test_held_out_cut_cannot_accept_a_mixed_pair_or_a_missing_role(tmp_path, projection):
+    run = _invoke(tmp_path, ("--split", "test"), projection=projection)
+    report = _json(run)
+    assert report["status"] == "evaluated" and report["passed"] is True
+    assert len(report["cases"]) == 5 and report["triggers"] == ["manifest_changed"]
+    replay = json.loads(REPLAY.read_text(encoding="utf-8"))
+    expected = dict(replay["reviewed"]["manifest"])
+    kind, role = projection.split("-", 1)
+    if kind == "old":
+        expected[role] = replay["baseline"]["manifest"][role]
+    else:
+        del expected[role]
+    assert report["observed_manifest"] == expected
+    with pytest.raises(AssertionError, match="unreviewed full authored manifest pair"):
+        _exact_replay(run, "test")
+
+
+def test_historical_pair_cannot_stand_in_for_current_runs(tmp_path):
+    frozen = _invoke(tmp_path, projection="historical")
+    _exact_replay(frozen, "test", historical=True)
+    with pytest.raises(AssertionError, match="unreviewed full authored manifest pair"):
+        _exact_replay(frozen, "test")
 
 
 def test_calibration_and_heldout_groups_are_disjoint():
@@ -108,6 +232,7 @@ def test_same_marker_with_a_relevant_source_does_not_skip(tmp_path):
         _invoke(
             tmp_path,
             ("--when-changed", "--paths-complete", "--changed-file", "docs/unrelated.md"),
+            projection="historical",
         )
     )
     assert skipped["status"] == "skipped_unchanged" and skipped["passed"] is None
@@ -121,14 +246,25 @@ def test_same_marker_with_a_relevant_source_does_not_skip(tmp_path):
                 "--changed-file",
                 "backend/src/qunxue_api/adapters/research_agent/pydantic_runner.py",
             ),
+            projection="historical",
         )
     )
     assert selected["status"] == "evaluated" and selected["passed"] is True
     assert selected["triggers"] == ["watched_source_changed"]
     assert selected["reference_manifest"] == selected["observed_manifest"]
-    unknown = _json(_invoke(tmp_path, ("--when-changed",)))
+    unknown = _json(_invoke(tmp_path, ("--when-changed",), projection="historical"))
     assert unknown["status"] == "evaluated"
     assert unknown["triggers"] == ["changed_file_inventory_unknown"]
+
+
+    # A reviewed new pair still differs from the frozen v1 reference.
+    new = _invoke(
+        tmp_path, ("--when-changed", "--paths-complete", "--changed-file", "docs/unrelated.md"),
+    )
+    _exact_replay(new, "test")
+    rerun = _json(_invoke(tmp_path, ("--when-changed",)))
+    assert rerun["status"] == "evaluated" and rerun["passed"] is True
+    assert rerun["triggers"] == ["manifest_changed", "changed_file_inventory_unknown"]
 
 
 @pytest.mark.parametrize(
@@ -145,9 +281,12 @@ def test_bad_and_reordered_controls_fail_without_outbound_models(
     args = ["--control", control]
     if trigger:
         args += ["--when-changed", "--paths-complete"]
+    old = _json(_invoke(tmp_path, args, projection="historical"), expected_exit=1)
     report = _json(_invoke(tmp_path, args), expected_exit=1)
+    assert old["triggers"] == ([trigger] if trigger else [])
+    assert report["triggers"] == ["manifest_changed"]
     assert report["status"] == "evaluated" and report["passed"] is False
-    assert report["triggers"] == ([trigger] if trigger else [])
+    assert report["cases"] == old["cases"]
     assert any(rubric in case["failed_rubric"] for case in report["cases"])
     assert all(case["runner_error"] is None for case in report["cases"])
     if budget:
@@ -165,15 +304,16 @@ def test_cosmetic_object_reorder_is_identical_but_frozen_budget_edit_rejected(tm
     copy = tmp_path / "suite.json"
     data = reorder(json.loads(SUITE.read_text(encoding="utf-8")))
     copy.write_text(json.dumps(data), encoding="utf-8")
-    cosmetic = _invoke(tmp_path, ("--suite", str(copy)), seed=79)
-    reference = json.loads(REFERENCE.read_text(encoding="utf-8"))
-    assert cosmetic.returncode == 0
-    assert hashlib.sha256(cosmetic.stdout).hexdigest() == reference["test_stdout_sha256"]
+    for historical in (True, False):
+        projection = "historical" if historical else None
+        cosmetic = _invoke(tmp_path, ("--suite", str(copy)), seed=79, projection=projection)
+        _exact_replay(cosmetic, "test", historical=historical)
     data["cases"][0]["maximums"]["model_requests"] += 1
     copy.write_text(json.dumps(data), encoding="utf-8")
-    tampered = _invoke(tmp_path, ("--suite", str(copy)))
-    assert tampered.returncode == 2 and b"fixture_pin_mismatch" in tampered.stderr
-    assert not tampered.stdout
+    for projection in ("historical", None):
+        tampered = _invoke(tmp_path, ("--suite", str(copy)), projection=projection)
+        assert tampered.returncode == 2 and b"fixture_pin_mismatch" in tampered.stderr
+        assert not tampered.stdout
 
 
 def test_unknown_marker_blocks_and_socket_guard_allows_no_ip(tmp_path):
