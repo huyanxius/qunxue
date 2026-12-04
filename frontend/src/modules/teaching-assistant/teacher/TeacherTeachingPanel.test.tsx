@@ -552,3 +552,63 @@ test('the English assignment queue and review translate controls without changin
   expect(api.publishTeachingActivity).toHaveBeenCalledWith(record.id, { version: 2 })
   expect(screen.getByLabelText(/^Feedback for the student/)).toBeDisabled()
 })
+
+
+test.each(['', '服务器上已保存的旧反馈'])('initializes review fields before the first edit, with saved feedback %j', async (priorFeedback) => {
+  const first = citedActivity('first-review', '第一份作业')
+  const second = citedActivity('second-review', '下一份作业')
+  first.result = { ...first.result, teacher_feedback: priorFeedback }
+  second.result = { ...second.result, teacher_feedback: '这份作业自己的反馈' }
+  const selecting = pendingActivity()
+  const source = pendingSource()
+  const feedback = '保留老师刚开始输入的反馈'
+  const saved = { ...first, version: 2, result: { ...first.result, teacher_feedback: feedback } }
+  const title = first.input.title!
+  vi.mocked(api.listTeachingActivities).mockResolvedValue([first, second])
+  vi.mocked(api.getTeachingActivity).mockReturnValueOnce(selecting.promise).mockResolvedValueOnce(second)
+  vi.mocked(api.getTeachingSource).mockReturnValueOnce(source.promise).mockResolvedValueOnce({ items: [] })
+  vi.mocked(api.updateTeachingActivity).mockRejectedValueOnce(new Error('复核版本已变化')).mockResolvedValueOnce(saved)
+  render(teacherPanel(course, session, 'en-US'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Assignments' }))
+  const openFirst = screen.getAllByRole('button', { name: 'Open assignment' })[0]
+  const label = /^Feedback for the student/
+  let observer!: MutationObserver
+  const firstEdit = new Promise<{ score: string; initialFeedback: string }>((resolve) => {
+    observer = new MutationObserver(() => {
+      const field = screen.queryByLabelText<HTMLTextAreaElement>(label)
+      if (!field) return
+      observer.disconnect()
+      const score = screen.getByRole<HTMLInputElement>('spinbutton').value
+      const initialFeedback = field.value
+      fireEvent.change(field, { target: { value: feedback } })
+      resolve({ score, initialFeedback })
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+  })
+  try {
+    fireEvent.click(openFirst)
+    selecting.resolve(first)
+    expect(await firstEdit).toEqual({ score: '25', initialFeedback: priorFeedback })
+    expect(screen.getByRole('heading', { name: title + ' · Ready for review' })).toBeVisible()
+    expect(screen.getByLabelText(label)).toHaveValue(feedback)
+    const save = screen.getByRole('button', { name: 'Save feedback' })
+    expect(save).toBeDisabled()
+    await act(async () => { source.resolve({ items: [] }) })
+    expect(save).toBeEnabled()
+    fireEvent.click(save)
+    expect(await screen.findByRole('alert')).toHaveTextContent('复核版本已变化')
+    expect(screen.getByLabelText(label)).toHaveValue(feedback)
+    fireEvent.click(save)
+    expect(await screen.findByText('Feedback saved.')).toBeVisible()
+    expect(screen.getByLabelText(label)).toHaveValue(feedback)
+    const payload = { version: 1, teacher_scores: first.result?.suggested_scores, teacher_feedback: feedback, reviewed: false }
+    expect(api.updateTeachingActivity).toHaveBeenNthCalledWith(1, first.id, payload)
+    expect(api.updateTeachingActivity).toHaveBeenNthCalledWith(2, first.id, payload)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Assignments' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open assignment' })[1])
+    expect(await screen.findByRole('heading', { name: '下一份作业 · Ready for review' })).toBeVisible()
+    expect(screen.getByLabelText(label)).toHaveValue('这份作业自己的反馈')
+    expect(api.updateTeachingActivity).toHaveBeenCalledTimes(2)
+  } finally { observer.disconnect() }
+})
