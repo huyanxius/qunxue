@@ -1,6 +1,7 @@
 @import "./public-site-focus.css";
+@import "./public-site-ink.css";
 
-.product-site { --product-ink: light-dark(#25343e, #e2e5e7); --product-muted: light-dark(#60717c, #a8b2b9); --product-line: light-dark(#dce3e7, #3a4146); --product-surface: light-dark(#eef2f5, #242a2e); min-height: 100vh; color: var(--product-ink); background: light-dark(#f6f7f7, #1a1b1b); font-family: var(--qx-font-ui); }
+.product-site { --product-ink: var(--qx-public-site-ink); --product-muted: var(--qx-public-site-muted); --product-line: light-dark(#dce3e7, #3a4146); --product-surface: light-dark(#eef2f5, #242a2e); min-height: 100vh; color: var(--product-ink); background: light-dark(#f6f7f7, #1a1b1b); font-family: var(--qx-font-ui); }
 .product-site .site-header { position: relative; }
 .product-main, .docs-main { width: min(1200px, calc(100% - 2 * clamp(24px, 5vw, 76px))); margin: auto; }
 .product-site a { color: inherit; }.product-site :is(a,summary):focus-visible { outline: var(--qx-public-site-focus-outline); outline-offset: var(--qx-public-site-focus-offset); }
