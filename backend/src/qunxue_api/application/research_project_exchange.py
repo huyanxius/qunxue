@@ -46,6 +46,7 @@ from qunxue_api.modules.research_intake import (
 )
 from qunxue_api.modules.research_materials import (
     MaterialParseVersion,
+    MaterialStatus,
     ProfessionalMaterialArchive,
     ResearchMaterial,
 )
@@ -413,6 +414,12 @@ class ResearchProjectExchangeApplication:
             )
             is not None
         }
+        # The exported view must not advertise a confirmed deletion as a live source.
+        deleted_material_ids = {
+            material.material_id
+            for material in materials
+            if material.status is MaterialStatus.DELETED
+        }
         documents = self._documents.list_for_task(task.task_id)
         document_payloads = [_domain_payload(document) for document in documents]
         cycle_payloads = [
@@ -428,9 +435,14 @@ class ResearchProjectExchangeApplication:
                     user_id=task.user_id,
                     task_id=task.task_id,
                 ),
-                annotations=self._analysis.list_annotations(
-                    user_id=task.user_id,
-                    task_id=task.task_id,
+                annotations=tuple(
+                    annotation.source_tombstone(reason="source_deleted")
+                    if annotation.material_id in deleted_material_ids
+                    else annotation
+                    for annotation in self._analysis.list_annotations(
+                        user_id=task.user_id,
+                        task_id=task.task_id,
+                    )
                 ),
                 codes=self._analysis.list_codes(user_id=task.user_id, task_id=task.task_id),
                 memos=self._analysis.list_memos(user_id=task.user_id, task_id=task.task_id),
