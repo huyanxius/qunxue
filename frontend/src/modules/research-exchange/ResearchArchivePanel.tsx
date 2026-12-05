@@ -127,7 +127,7 @@ export function ResearchArchivePanel({ taskId }: ResearchArchivePanelProps) {
       </header>
 
       <div className="research-exchange__actions">
-        <article>
+        <article className={workspaceControls.panelSurface}>
           <ArchiveBoxIcon size={22} aria-hidden="true" />
           <div>
             <h3>{copy.exportTitle}</h3>
@@ -139,7 +139,7 @@ export function ResearchArchivePanel({ taskId }: ResearchArchivePanelProps) {
           </button>
         </article>
 
-        <article>
+        <article className={workspaceControls.panelSurface}>
           <FileArrowUpIcon size={22} aria-hidden="true" />
           <div>
             <h3>{copy.previewTitle}</h3>
