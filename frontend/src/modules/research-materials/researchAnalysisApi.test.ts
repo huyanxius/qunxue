@@ -114,6 +114,34 @@ describe('research analysis generated-client boundary', () => {
     expect(await memoRequest.json()).toEqual(memo)
   })
 
+  it('distinguishes synthesized failures from supplied messages without rewriting the server detail', async () => {
+    const code = {
+      label: '原文编码', definition: '保留原文', rationale: '保留依据', annotation_ids: ['annotation-1'],
+    }
+    const memo: CreateAnalysisMemoInput = {
+      title: '原文备忘', content: '保留原文', memo_kind: 'reflexive', annotation_ids: ['annotation-1'], code_ids: ['code-1'],
+    }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json({}, 503))
+      .mockResolvedValueOnce(json({ error: { message: '编码未保存。' } }, 409))
+      .mockResolvedValueOnce(json({ message: '审阅者原文 · Do not rewrite' }, 422))
+      .mockResolvedValueOnce(json({}, 503))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(createAnalysisCode('task-1', code)).rejects.toMatchObject({
+      status: 503, message: '编码未保存。', usesFallback: true,
+    })
+    await expect(createAnalysisCode('task-1', code)).rejects.toMatchObject({
+      status: 409, message: '编码未保存。', usesFallback: false,
+    })
+    await expect(createAnalysisMemo('task-1', memo)).rejects.toMatchObject({
+      status: 422, message: '审阅者原文 · Do not rewrite', usesFallback: false,
+    })
+    await expect(getAnalysisSnapshot('task-1')).rejects.toMatchObject({
+      status: 503, message: '质性分析记录暂时无法加载。', usesFallback: true,
+    })
+  })
+
   it('sends user candidate decisions with the visible CAS version and reason', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = requestOf(input, init)

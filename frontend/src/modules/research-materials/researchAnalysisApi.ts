@@ -53,11 +53,13 @@ import type { ResearchCycleSnapshot } from './researchCycleModel'
 
 export class ResearchAnalysisApiError extends Error {
   readonly status: number
+  readonly usesFallback: boolean
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, usesFallback = false) {
     super(message)
     this.name = 'ResearchAnalysisApiError'
     this.status = status
+    this.usesFallback = usesFallback
   }
 }
 
@@ -73,24 +75,22 @@ function record(value: unknown): Record<string, unknown> {
     : {}
 }
 
-function errorMessage(error: unknown, fallback: string): string {
+function suppliedErrorMessage(error: unknown): string | null {
   const raw = record(error)
   const nested = record(raw.error)
   if (typeof nested.message === 'string' && nested.message.trim()) return nested.message
   if (typeof raw.message === 'string' && raw.message.trim()) return raw.message
-  return fallback
+  return null
 }
 
 function requireData<T>(result: GeneratedResult<T>, fallback: string): T {
   if (result.error !== undefined && result.error !== null) {
     if (record(result.error).name === 'AbortError') throw result.error
-    throw new ResearchAnalysisApiError(
-      errorMessage(result.error, fallback),
-      result.response?.status ?? 0,
-    )
+    const detail = suppliedErrorMessage(result.error)
+    throw new ResearchAnalysisApiError(detail ?? fallback, result.response?.status ?? 0, detail === null)
   }
   if (result.data === undefined || result.data === null) {
-    throw new ResearchAnalysisApiError(fallback, result.response?.status ?? 0)
+    throw new ResearchAnalysisApiError(fallback, result.response?.status ?? 0, true)
   }
   return result.data
 }
