@@ -2912,11 +2912,9 @@ export function ResearchAgentConversationPage({
               activities={activities}
               citations={citationsForRail}
               selectedCitationId={selectedCitationId}
-              variant="sections"
               elapsedSeconds={embedded ? null : deepResearchElapsedSeconds}
               onClose={closeResearchPanel}
               onBack={backToResearchPanel}
-              onPanelChange={setContextTab}
               onActivitySelect={(activity) => {
                 setSelectedCitationContext(null)
                 setSelectedActivityId(activity.id)

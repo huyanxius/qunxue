@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, CaretRightIcon, CheckCircleIcon, CircleNotchIcon, FileTextIcon, MagnifyingGlassIcon, WarningCircleIcon, XIcon } from '@phosphor-icons/react'
+import { ArrowLeftIcon, CaretRightIcon, CheckCircleIcon, CircleNotchIcon, FileTextIcon, WarningCircleIcon, XIcon } from '@phosphor-icons/react'
 import { useId, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 
@@ -47,24 +47,11 @@ type ResearchContextRailProps = {
   readonly citations?: readonly ResearchCitation[]
   readonly basisContent?: ReactNode
   readonly selectedCitationId?: string | null
-  /**
-   * tabs：一次只显示一个面板，由外部按钮切换。
-   * sections：知识库 / 网页 / 工作流程同屏堆叠，供独立侧栏与工作区浮层共用。
-   */
-  readonly variant?: 'tabs' | 'sections'
   readonly elapsedSeconds?: number | null
   readonly onClose?: () => void
   readonly onBack?: () => void
-  readonly onPanelChange?: (tab: ResearchContextTab) => void
   readonly onActivitySelect?: (activity: ResearchActivity) => void
   readonly onCitationSelect?: (citation: ResearchCitation) => void
-}
-
-const tabLabels: Record<ResearchContextTab, string> = {
-  agent: 'Agent',
-  activity: '活动',
-  sources: '来源',
-  basis: '依据',
 }
 
 const toolLabel = (tool: string) => tool.replaceAll('_', ' ')
@@ -131,9 +118,6 @@ function ActivityStatus({ status, interrupted }: { status: ResearchActivity['sta
 function ActivityPanel({ activities, onSelect }: { activities: readonly ResearchActivity[]; onSelect?: (activity: ResearchActivity) => void }) {
   const { locale } = useAppLocale()
   const { activity: activityCopy } = getResearchContextRailCopy(locale)
-  if (!activities.length) {
-    return <div className="research-context-rail__empty"><MagnifyingGlassIcon size={20} /><strong>{activityCopy.empty.title}</strong><p>{activityCopy.empty.body}</p></div>
-  }
   return (
     <div className="research-context-rail__activity-list">
       {activities.map((activity) => (
@@ -156,11 +140,8 @@ function ActivityPanel({ activities, onSelect }: { activities: readonly Research
   )
 }
 
-function SourcesPanel({ citations, selectedCitationId, onSelect, numberOf }: { citations: readonly ResearchCitation[]; selectedCitationId?: string | null; onSelect?: (citation: ResearchCitation) => void; numberOf?: (citation: ResearchCitation) => number }) {
-  const { locale } = useAppLocale()
-  const { sources } = getResearchContextRailCopy(locale)
-  if (!citations.length) return <div className="research-context-rail__empty"><FileTextIcon size={20} /><strong>{sources.empty.title}</strong><p>{sources.empty.body}</p></div>
-  return <div className="research-context-rail__source-list">{citations.map((citation) => <button type="button" className="research-context-rail__source" data-citation-id={citation.id} data-dimension={citation.dimension ?? undefined} aria-current={citation.id === selectedCitationId ? 'true' : undefined} key={citation.id} onClick={() => onSelect?.(citation)}><span className="research-context-rail__source-index">{numberOf ? numberOf(citation) : citations.indexOf(citation) + 1}</span><span><strong>{citation.title}</strong>{citation.subtitle ? <small>{citation.subtitle}</small> : null}{citation.excerpt ? <em>{citation.excerpt}</em> : null}</span></button>)}</div>
+function SourcesPanel({ citations, selectedCitationId, onSelect, numberOf }: { citations: readonly ResearchCitation[]; selectedCitationId?: string | null; onSelect?: (citation: ResearchCitation) => void; numberOf: (citation: ResearchCitation) => number }) {
+  return <div className="research-context-rail__source-list">{citations.map((citation) => <button type="button" className="research-context-rail__source" data-citation-id={citation.id} data-dimension={citation.dimension ?? undefined} aria-current={citation.id === selectedCitationId ? 'true' : undefined} key={citation.id} onClick={() => onSelect?.(citation)}><span className="research-context-rail__source-index">{numberOf(citation)}</span><span><strong>{citation.title}</strong>{citation.subtitle ? <small>{citation.subtitle}</small> : null}{citation.excerpt ? <em>{citation.excerpt}</em> : null}</span></button>)}</div>
 }
 
 type RailSectionProps = {
@@ -200,29 +181,18 @@ function RailSection({ title, count, index, meta, emptyHint, children }: RailSec
   )
 }
 
-function SectionsRail({
-  tab,
-  activities,
-  citations,
+export function ResearchContextRail({
+  activeTab: tab = 'agent',
+  activities = [],
+  citations = [],
   basisContent,
   selectedCitationId,
-  elapsedSeconds,
+  elapsedSeconds = null,
   onBack,
   onClose,
   onActivitySelect,
   onCitationSelect,
-}: {
-  tab: ResearchContextTab
-  activities: readonly ResearchActivity[]
-  citations: readonly ResearchCitation[]
-  basisContent?: ReactNode
-  selectedCitationId?: string | null
-  elapsedSeconds?: number | null
-  onBack?: () => void
-  onClose?: () => void
-  onActivitySelect?: (activity: ResearchActivity) => void
-  onCitationSelect?: (citation: ResearchCitation) => void
-}) {
+}: ResearchContextRailProps) {
   const { locale } = useAppLocale()
   const { basis, panel, sections } = getResearchContextRailCopy(locale)
   const knowledge = citations.filter((citation) => (citation.group ?? 'knowledge') === 'knowledge')
@@ -287,53 +257,6 @@ function SectionsRail({
             </RailSection>
           </section>
         )}
-      </div>
-    </aside>
-  )
-}
-
-export function ResearchContextRail({
-  activeTab: controlledTab,
-  activities = [],
-  citations = [],
-  basisContent,
-  selectedCitationId,
-  variant = 'tabs',
-  elapsedSeconds = null,
-  onClose,
-  onBack,
-  onActivitySelect,
-  onCitationSelect,
-}: ResearchContextRailProps) {
-  const { locale } = useAppLocale()
-  const { basis, tabs } = getResearchContextRailCopy(locale)
-  const tab = controlledTab ?? 'agent'
-  if (variant === 'sections') {
-    return (
-      <SectionsRail
-        tab={tab}
-        activities={activities}
-        citations={citations}
-        basisContent={basisContent}
-        selectedCitationId={selectedCitationId}
-        elapsedSeconds={elapsedSeconds}
-        onBack={onBack}
-        onClose={onClose}
-        onActivitySelect={onActivitySelect}
-        onCitationSelect={onCitationSelect}
-      />
-    )
-  }
-  return (
-    <aside className="research-context-rail" aria-label={tabs.region}>
-      <header className="research-context-rail__header"><div><strong>{tabLabels[tab]}</strong></div><button type="button" aria-label={tabs.close} onClick={onClose}><XIcon size={17} /></button></header>
-      <div className="research-context-rail__body">
-        <section className="research-context-rail__panel" role="region" aria-label={tabLabels[tab]} tabIndex={0}>
-          {tab === 'agent' ? <div className="research-context-rail__agent-note"><span className="research-context-rail__agent-mark">Q</span><strong>{tabs.agentLabel}</strong><p>{tabs.agentText}</p></div> : null}
-          {tab === 'activity' ? <ActivityPanel activities={activities} onSelect={onActivitySelect} /> : null}
-          {tab === 'sources' ? <SourcesPanel citations={citations} selectedCitationId={selectedCitationId} onSelect={onCitationSelect} /> : null}
-          {tab === 'basis' ? <div className="research-context-rail__basis">{basisContent ?? <div className="research-context-rail__empty"><FileTextIcon size={20} /><strong>{basis.empty.title}</strong><p>{basis.empty.body}</p></div>}</div> : null}
-        </section>
       </div>
     </aside>
   )
