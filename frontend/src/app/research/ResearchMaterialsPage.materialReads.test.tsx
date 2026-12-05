@@ -70,11 +70,11 @@ function SessionAwarePage() {
 }
 const materialLink = (name: string) => screen.queryByRole('link', { name: '打开材料 ' + name })
 const materialVisible = (name: string) => screen.findByRole('link', { name: '打开材料 ' + name })
-function upload() {
+function upload(filename = documents.created.filename) {
   fireEvent.click(screen.getByRole('button', { name: '添加材料' }))
   const dialog = screen.getByRole('dialog', { name: '添加材料' })
   const field = dialog.querySelector<HTMLInputElement>('input[type=file]')!
-  fireEvent.change(field, { target: { files: [new File(['合成材料'], documents.created.filename, { type: 'text/plain' })] } })
+  fireEvent.change(field, { target: { files: [new File(['合成材料'], filename, { type: 'text/plain' })] } })
 }
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -116,6 +116,43 @@ describe('aggregate material library read ownership', () => {
     expect(f.getReads().map(item => item.path)).toEqual([materials('a'), materials('a')])
   })
 
+  it('retries only failed overview projects without replacing an active read or refetching ready materials', async () => {
+    let aReads = 0
+    const retryA = deferred()
+    const pendingC = deferred()
+    const documentC = row('c', 'id-c', '原文 C.txt')
+    const f = fixture((_request, p) => {
+      if (p === materials('a')) return ++aReads === 1 ? json({}, 503) : retryA.promise
+      if (p === materials('b')) return list('b', documents.b)
+      if (p === materials('c')) return pendingC.promise
+      throw new Error('Unexpected fixture path ' + p)
+    }, () => [study('a'), study('b'), study('c')])
+    go(path + '?tab=files')
+
+    const b = await materialVisible(documents.b.filename)
+    const c = f.getReads().find(x => x.path === materials('c'))!
+    expect(c.signal.aborted).toBe(false)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('1 个项目的文件暂时无法读取。')
+    const retry = within(alert).getByRole('button', { name: '重试' })
+    act(() => { retry.click(); retry.click() })
+    expect(c.signal.aborted).toBe(false)
+    await waitFor(() => expect(f.getReads().map(item => item.path)).toEqual([
+      materials('a'), materials('b'), materials('c'), materials('a'),
+    ]))
+    expect(materialLink(documents.b.filename)).toBe(b)
+    expect(b).not.toHaveAttribute('aria-disabled', 'true')
+
+    await act(async () => { retryA.resolve(list('a', documents.a)) })
+    expect(await materialVisible(documents.a.filename)).toBeVisible()
+    expect(materialLink(documentC.filename)).toBeNull()
+    expect(c.signal.aborted).toBe(false)
+    await act(async () => { pendingC.resolve(list('c', documentC)) })
+    expect(await materialVisible(documentC.filename)).toBeVisible()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(f.writes()).toEqual([])
+  })
+
   it('does not let a successful older read erase a just-saved material or the older established row', async () => {
     const old = deferred()
     const f = fixture((request, p) => {
@@ -136,19 +173,24 @@ describe('aggregate material library read ownership', () => {
   })
 
   it('does not resurrect deleted old rows or re-add an item uploaded and deleted during the same read', async () => {
+    const first = deferred()
     const old = deferred()
     let aReads = 0
-    let bReads = 0
+    let aUploads = 0
     const f = fixture((request, p) => {
-      if (p === materials('a') && request.method === 'GET') return ++aReads === 1 ? list('a', documents.a) : old.promise
-      if (p === materials('b') && request.method === 'GET') return ++bReads === 1 ? json({}, 503) : list('b', documents.b)
-      if (p === materials('a') && request.method === 'POST') return json(documents.created, 201)
+      if (p === materials('a') && request.method === 'GET') return ++aReads === 1 ? first.promise : old.promise
+      if (p === materials('b') && request.method === 'GET') return list('b', documents.b)
+      if (p === materials('a') && request.method === 'POST') return json(++aUploads === 1 ? documents.a : documents.created, 201)
       if (p.startsWith(materials('a') + '/') && request.method === 'DELETE') return new Response(null, { status: 204 })
       throw new Error('Unexpected fixture path ' + p)
     })
     vi.stubGlobal('confirm', () => true)
     go(path + '?tab=files')
+    await materialVisible(documents.b.filename)
+    // A write acknowledged during A's initial read survives an A read error.
+    upload(documents.a.filename)
     await materialVisible(documents.a.filename)
+    await act(async () => { first.resolve(json({}, 503)) })
     fireEvent.click(within(await screen.findByRole('alert')).getByRole('button', { name: '重试' }))
     await waitFor(() => expect(aReads).toBe(2))
     upload()
@@ -157,13 +199,14 @@ describe('aggregate material library read ownership', () => {
       fireEvent.click(screen.getByRole('button', { name: '删除文件 ' + document.filename }))
       await waitFor(() => expect(materialLink(document.filename)).toBeNull())
     }
-    // Older snapshot includes the now-deleted original; it cannot undo either write.
-    await act(async () => { old.resolve(list('a', documents.a)) })
-    expect(await materialVisible(documents.b.filename)).toBeVisible()
+    // The second read captured both files before their deletes; neither may return.
+    await act(async () => { old.resolve(list('a', documents.a, documents.created)) })
+    expect(materialLink(documents.b.filename)).toBeVisible()
     expect(materialLink(documents.a.filename)).toBeNull()
     expect(materialLink(documents.created.filename)).toBeNull()
     expect(f.writes()).toEqual([
-      ['POST', materials('a')], ['DELETE', materials('a') + '/id-a'], ['DELETE', materials('a') + '/created'],
+      ['POST', materials('a')], ['POST', materials('a')],
+      ['DELETE', materials('a') + '/id-a'], ['DELETE', materials('a') + '/created'],
     ])
   })
 
