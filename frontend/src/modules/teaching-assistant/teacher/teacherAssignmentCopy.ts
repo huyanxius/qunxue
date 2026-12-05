@@ -25,6 +25,7 @@ type TeacherAssignmentCopy = {
   start: string
   retry: string
   requirements: string
+  courseRubric: { reading: string; failed: (detail: string) => string; retry: string; custom: string }
   saveCriteria: string
   savedCriteria: string
   readingTabs: string
@@ -71,6 +72,12 @@ export const teacherAssignmentCopy = {
     start: '开始生成',
     retry: '重试生成',
     requirements: '本次作业要求',
+    courseRubric: {
+      reading: '正在读取课程评价标准，可以先填写作业要求。',
+      failed: (detail) => `课程评价标准未能读取：${detail}`,
+      retry: '重新读取课程评价标准',
+      custom: '自定义本次评价标准',
+    },
     saveCriteria: '保存本次评价标准',
     savedCriteria: '本次评价标准已保存。',
     readingTabs: '作业阅读切换',
@@ -115,6 +122,12 @@ export const teacherAssignmentCopy = {
     start: 'Start generation',
     retry: 'Retry generation',
     requirements: 'Assignment requirements',
+    courseRubric: {
+      reading: 'Loading the course criteria. You can enter the assignment requirements now.',
+      failed: (detail) => `Could not load the course criteria: ${detail}`,
+      retry: 'Retry course criteria',
+      custom: 'Use custom criteria',
+    },
     saveCriteria: 'Save criteria',
     savedCriteria: 'Assignment criteria saved.',
     readingTabs: 'Assignment views',
