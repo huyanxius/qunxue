@@ -55,3 +55,10 @@
 .qx-notice-surface.qx-notice-surface--danger-tint {
   background: var(--qx-color-danger-soft);
 }
+
+/* Neutral panel paint; each product view owns its layout and local status treatments. */
+.qx-workspace-panel-surface {
+  border: 1px solid var(--qx-color-rule);
+  border-radius: var(--qx-radius-control);
+  background: var(--qx-color-surface);
+}
