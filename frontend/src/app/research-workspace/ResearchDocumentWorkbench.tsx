@@ -274,7 +274,7 @@ export function ResearchDocumentWorkbench({
   onWorkspaceContextChange,
 }: ResearchDocumentWorkbenchProps) {
   const { locale } = useAppLocale()
-  const { toolbar: toolbarCopy, history: historyCopy, theoryConfirmation: theoryConfirmationCopy } = getResearchDocumentWorkbenchCopy(locale)
+  const { toolbar: toolbarCopy, history: historyCopy, theoryConfirmation: theoryConfirmationCopy, proposals: proposalCopy } = getResearchDocumentWorkbenchCopy(locale)
   const { task_id: taskId, stage: stageParam } = useParams<{ task_id: string; stage?: string }>()
   const location = useLocation()
   const navigate = useNavigate()
@@ -1260,14 +1260,14 @@ export function ResearchDocumentWorkbench({
           </div>
         ) : null}
         {proposals.some((proposal) => proposal.status === 'pending') ? (
-          <section className="document-proposals" aria-label="Agent 修订建议">
-            <header><span>Agent 修订建议</span><small>修改只会在你确认后写入正文</small></header>
+          <section className="document-proposals" aria-label={proposalCopy.title}>
+            <header><span>{proposalCopy.title}</span><small>{proposalCopy.confirmBeforeWrite}</small></header>
             {proposals.filter((proposal) => proposal.status === 'pending').map((proposal) => (
               <article className="proposal-card" key={proposal.proposal_id}>
                 <header>
-                  <strong>建议基线 v{proposal.base_document_version ?? '新建'}</strong>
+                  <strong>{proposalCopy.base(proposal.base_document_version ?? null)}</strong>
                   {proposal.kind !== 'create' && proposal.base_document_version !== document?.version
-                    ? <span className="proposal-card__conflict">当前文稿已是 v{document?.version}，建议基线发生冲突。</span>
+                    ? <span className="proposal-card__conflict">{proposalCopy.conflict(document?.version)}</span>
                     : null}
                 </header>
                 <p>{proposal.rationale}</p>
@@ -1276,7 +1276,7 @@ export function ResearchDocumentWorkbench({
                     ? document
                     : versions.find((version) => version.version === proposal.base_document_version) ?? document
                   const baseSection = baseVersion?.sections.find((section) => section.section_id === proposedSection.section_id)
-                  return <div className="proposal-card__diff" key={proposedSection.section_id} aria-label={`${proposedSection.title}局部差异`}>
+                  return <div className="proposal-card__diff" key={proposedSection.section_id} aria-label={proposalCopy.diffLabel(proposedSection.title)}>
                     {createDocumentDiff(baseSection?.content ?? '', proposedSection.content).map((part, index) => part.kind === 'deleted'
                       ? <del key={index}>{part.text}</del>
                       : part.kind === 'inserted'
@@ -1285,10 +1285,10 @@ export function ResearchDocumentWorkbench({
                   </div>
                 })}
                 <div>
-                  <button className="qx-tool-control" type="button" disabled={cannotUseSavedActions || (proposal.kind !== 'create' && proposal.base_document_version !== document?.version)} onClick={() => void acceptProposal(proposal)}>接受局部修改</button>
-                  <button className="qx-tool-control" type="button" onClick={() => void rejectProposal(proposal)}>拒绝建议</button>
+                  <button className="qx-tool-control" type="button" disabled={cannotUseSavedActions || (proposal.kind !== 'create' && proposal.base_document_version !== document?.version)} onClick={() => void acceptProposal(proposal)}>{proposalCopy.accept}</button>
+                  <button className="qx-tool-control" type="button" onClick={() => void rejectProposal(proposal)}>{proposalCopy.reject}</button>
                   {proposal.kind !== 'create' && proposal.base_document_version !== document?.version
-                    ? <button className="qx-tool-control" type="button" onClick={() => setRebasedProposalIds((current) => new Set(current).add(proposal.proposal_id))}>按当前版本重新比较</button>
+                    ? <button className="qx-tool-control" type="button" onClick={() => setRebasedProposalIds((current) => new Set(current).add(proposal.proposal_id))}>{proposalCopy.compareCurrent}</button>
                     : null}
                 </div>
               </article>
