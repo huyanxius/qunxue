@@ -30,6 +30,7 @@ import { ResearchHubToolbar } from './ResearchHubToolbar'
 import { ResearchMemoryPanel } from './ResearchMemoryPanel'
 import { useResearchLibraryMaterialReads } from './useResearchLibraryMaterialReads'
 import './research-materials-page.css'
+import './research-materials-workbench.css'
 
 const ProjectMaterialDelete = lazy(() => import('./ProjectMaterialDelete'))
 
