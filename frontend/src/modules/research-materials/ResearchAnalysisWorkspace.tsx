@@ -1,8 +1,9 @@
 import { BrandLoading } from '../../ui/BrandLoading'
 import { useMemo, useState } from 'react'
 
-import { useAppLocale } from '../../i18n/appLocale'
+import { useAppLocale, type AppLocale } from '../../i18n/appLocale'
 import { getAnalysisCandidateReviewCopy } from './analysisCandidateReviewCopy'
+import { getManualAnalysisCopy, getManualAnalysisFailure } from './manualAnalysisCopy'
 
 import type {
   AnalysisMemoKind,
@@ -28,11 +29,11 @@ import {
   ResearchCaseComparison,
   type CaseComparisonDecision,
 } from './ResearchCaseComparison'
-import { formatMaterialLocator } from './researchMaterialsModel'
 
 type ResearchAnalysisWorkspaceProps = {
   readonly snapshot: ResearchAnalysisSnapshot
   readonly selectedMaterialId: string | null
+  readonly manualLocale?: AppLocale
   readonly materialNames?: Readonly<Record<string, string>>
   readonly onCreateCode: (body: CreateAnalysisCodeInput) => void | Promise<void>
   readonly onCreateMemo: (body: CreateAnalysisMemoInput) => void | Promise<void>
@@ -57,6 +58,7 @@ const unchangedComposerCopy = getAnalysisCandidateReviewCopy('zh-CN')
 export function ResearchAnalysisWorkspace({
   snapshot,
   selectedMaterialId,
+  manualLocale,
   materialNames,
   onCreateCode,
   onCreateMemo,
@@ -75,7 +77,10 @@ export function ResearchAnalysisWorkspace({
   onSaveMatrixCell,
   onSetMethod,
 }: ResearchAnalysisWorkspaceProps) {
-  const reviewCopy = getAnalysisCandidateReviewCopy(useAppLocale().locale)
+  const { locale } = useAppLocale()
+  const reviewCopy = getAnalysisCandidateReviewCopy(locale)
+  const copy = getManualAnalysisCopy(manualLocale ?? locale)
+  const composerMemoKinds = manualLocale ? getAnalysisCandidateReviewCopy(manualLocale).memoKinds : reviewCopy.memoKinds
   const [scope, setScope] = useState<'material' | 'task'>(selectedMaterialId ? 'material' : 'task')
   const [composer, setComposer] = useState<'code' | 'memo' | null>(null)
   const [selectedAnnotationIds, setSelectedAnnotationIds] = useState<string[]>([])
@@ -87,7 +92,8 @@ export function ResearchAnalysisWorkspace({
   const [memoContent, setMemoContent] = useState('')
   const [memoKind, setMemoKind] = useState<AnalysisMemoKind>('analytic')
   const [pending, setPending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ cause: unknown } | null>(null)
+  const visibleError = error && composer ? getManualAnalysisFailure(error.cause, copy[composer].failed) : null
 
   const visibleAnnotations = useMemo(() => (
     scope === 'material' && selectedMaterialId
@@ -132,7 +138,7 @@ export function ResearchAnalysisWorkspace({
       })
       resetComposer()
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : '编码未保存。')
+      setError({ cause })
     } finally {
       setPending(false)
     }
@@ -152,48 +158,40 @@ export function ResearchAnalysisWorkspace({
       })
       resetComposer()
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : '分析备忘未保存。')
+      setError({ cause })
     } finally {
       setPending(false)
     }
   }
 
   return (
-    <section className="research-analysis" role="region" aria-label="质性分析">
+    <section className="research-analysis" role="region" aria-label={copy.workspace.region}>
       <header className="research-analysis__header">
         <div>
-          <strong>分析记录</strong>
-          <span>{snapshot.annotations.length} 处标记 · {confirmedCodes.length} 个编码 · {confirmedMemos.length} 则备忘 · {snapshot.comparisons.filter((item) => item.status === 'confirmed').length} 组比较</span>
+          <strong>{copy.workspace.records}</strong>
+          <span>{copy.workspace.counts(snapshot.annotations.length, confirmedCodes.length, confirmedMemos.length, snapshot.comparisons.filter((item) => item.status === 'confirmed').length)}</span>
         </div>
-        <div className="research-analysis__scope" aria-label="分析范围">
-          {selectedMaterialId ? <button type="button" aria-pressed={scope === 'material'} onClick={() => setScope('material')}>当前材料</button> : null}
-          <button type="button" aria-pressed={scope === 'task'} onClick={() => setScope('task')}>全部研究</button>
+        <div className="research-analysis__scope" aria-label={copy.workspace.scope}>
+          {selectedMaterialId ? <button type="button" aria-pressed={scope === 'material'} onClick={() => setScope('material')}>{copy.workspace.thisMaterial}</button> : null}
+          <button type="button" aria-pressed={scope === 'task'} onClick={() => setScope('task')}>{copy.workspace.wholeProject}</button>
         </div>
       </header>
 
-      <div className="research-analysis__actions" aria-label="分析动作">
-        <button className="qx-button qx-button--primary" type="button" onClick={() => { resetComposer(); setComposer('code') }}>建立编码</button>
-        <button className="qx-button" type="button" onClick={() => { resetComposer(); setComposer('memo') }}>写分析备忘</button>
+      <div className="research-analysis__actions" aria-label={copy.workspace.actions}>
+        <button className="qx-button qx-button--primary" type="button" onClick={() => { resetComposer(); setComposer('code') }}>{copy.code.open}</button>
+        <button className="qx-button" type="button" onClick={() => { resetComposer(); setComposer('memo') }}>{copy.memo.open}</button>
       </div>
 
-      <div className="research-analysis__annotations" aria-label="原文标记">
+      <div className="research-analysis__annotations" aria-label={copy.workspace.evidence}>
         {visibleAnnotations.map((annotation) => (
           <article key={annotation.annotation_id}>
             <blockquote>{annotation.quote}</blockquote>
             <p>{annotation.note}</p>
-            {annotation.reflection ? <p className="is-reflection"><span>研究者反思</span>{annotation.reflection}</p> : null}
-            <small>{[annotation.case_label, annotation.observed_at, formatMaterialLocator({
-              page: annotation.locator.page,
-              headingPath: annotation.locator.section_path,
-              paragraph: annotation.locator.paragraph,
-              lineStart: annotation.locator.line_start,
-              lineEnd: annotation.locator.line_end,
-              charStart: annotation.locator.char_start,
-              charEnd: annotation.locator.char_end,
-            })].filter(Boolean).join(' · ')}</small>
+            {annotation.reflection ? <p className="is-reflection"><span>{copy.workspace.reflection}</span>{annotation.reflection}</p> : null}
+            <small>{[annotation.case_label, annotation.observed_at, copy.workspace.locator(annotation.locator)].filter(Boolean).join(' · ')}</small>
           </article>
         ))}
-        {!visibleAnnotations.length ? <p className="research-analysis__empty">先在材料原文中拖选关键片段。原文证据会在这里逐步形成编码、分析备忘、主题与案例比较。</p> : null}
+        {!visibleAnnotations.length ? <p className="research-analysis__empty">{copy.workspace.emptyEvidence}</p> : null}
       </div>
 
       {candidateCodes.length || candidateMemos.length || candidatePlans.length ? (
@@ -277,13 +275,13 @@ export function ResearchAnalysisWorkspace({
         ) : null}
 
       {composer ? (
-        <form className="research-analysis__composer" aria-label={composer === 'code' ? '建立编码' : '写分析备忘'} onSubmit={(event) => {
+        <form className="research-analysis__composer" aria-label={copy[composer].open} onSubmit={(event) => {
           event.preventDefault()
           if (composer === 'code') void submitCode()
           else void submitMemo()
         }}>
           <fieldset>
-            <legend>关联原文标记{composer === 'code' ? '' : '（可选）'}</legend>
+            <legend>{copy[composer].evidence}</legend>
             {visibleAnnotations.map((annotation) => (
               <label key={annotation.annotation_id}>
                 <input type="checkbox" checked={selectedAnnotationIds.includes(annotation.annotation_id)} onChange={() => toggle(selectedAnnotationIds, annotation.annotation_id, setSelectedAnnotationIds)} />
@@ -293,22 +291,22 @@ export function ResearchAnalysisWorkspace({
           </fieldset>
           {composer === 'code' ? (
             <>
-              <label><span>编码名称</span><input aria-label="编码名称" value={codeLabel} onChange={(event) => setCodeLabel(event.target.value)} /></label>
-              <label><span>编码定义</span><textarea aria-label="编码定义" value={codeDefinition} onChange={(event) => setCodeDefinition(event.target.value)} rows={2} /></label>
-              <label><span>建立依据</span><textarea aria-label="建立依据" value={codeRationale} onChange={(event) => setCodeRationale(event.target.value)} rows={2} /></label>
+              <label><span>{copy.code.name}</span><input aria-label={copy.code.name} value={codeLabel} onChange={(event) => setCodeLabel(event.target.value)} /></label>
+              <label><span>{copy.code.definition}</span><textarea aria-label={copy.code.definition} value={codeDefinition} onChange={(event) => setCodeDefinition(event.target.value)} rows={2} /></label>
+              <label><span>{copy.code.rationale}</span><textarea aria-label={copy.code.rationale} value={codeRationale} onChange={(event) => setCodeRationale(event.target.value)} rows={2} /></label>
             </>
           ) : (
             <>
-              <label><span>备忘标题</span><input aria-label="备忘标题" value={memoTitle} onChange={(event) => setMemoTitle(event.target.value)} /></label>
-              <label><span>备忘类型</span><select aria-label="备忘类型" value={memoKind} onChange={(event) => setMemoKind(event.target.value as AnalysisMemoKind)}>{Object.entries(unchangedComposerCopy.memoKinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-              <label><span>备忘内容</span><textarea aria-label="备忘内容" value={memoContent} onChange={(event) => setMemoContent(event.target.value)} rows={4} /></label>
-              {confirmedCodes.length ? <fieldset><legend>关联编码（可选）</legend>{confirmedCodes.map((code) => <label key={code.code_id}><input type="checkbox" checked={selectedCodeIds.includes(code.code_id)} onChange={() => toggle(selectedCodeIds, code.code_id, setSelectedCodeIds)} /><span>{code.label}</span></label>)}</fieldset> : null}
+              <label><span>{copy.memo.title}</span><input aria-label={copy.memo.title} value={memoTitle} onChange={(event) => setMemoTitle(event.target.value)} /></label>
+              <label><span>{copy.memo.kind}</span><select aria-label={copy.memo.kind} value={memoKind} onChange={(event) => setMemoKind(event.target.value as AnalysisMemoKind)}>{Object.entries(composerMemoKinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+              <label><span>{copy.memo.content}</span><textarea aria-label={copy.memo.content} value={memoContent} onChange={(event) => setMemoContent(event.target.value)} rows={4} /></label>
+              {confirmedCodes.length ? <fieldset><legend>{copy.memo.codes}</legend>{confirmedCodes.map((code) => <label key={code.code_id}><input type="checkbox" checked={selectedCodeIds.includes(code.code_id)} onChange={() => toggle(selectedCodeIds, code.code_id, setSelectedCodeIds)} /><span>{code.label}</span></label>)}</fieldset> : null}
             </>
           )}
-          {error ? <p role="alert">{error}</p> : null}
+          {visibleError ? <p role="alert">{visibleError}</p> : null}
           <footer>
-            <button className="qx-button" type="button" onClick={resetComposer}>取消</button>
-            <button className="qx-button qx-button--primary" type="submit" disabled={pending || (composer === 'code' ? !selectedAnnotationIds.length || !codeLabel.trim() || !codeDefinition.trim() || !codeRationale.trim() : !memoTitle.trim() || !memoContent.trim())}>{pending ? '正在保存' : composer === 'code' ? '保存编码' : '保存备忘'}</button>
+            <button className="qx-button" type="button" onClick={resetComposer}>{copy.cancel}</button>
+            <button className="qx-button qx-button--primary" type="submit" disabled={pending || (composer === 'code' ? !selectedAnnotationIds.length || !codeLabel.trim() || !codeDefinition.trim() || !codeRationale.trim() : !memoTitle.trim() || !memoContent.trim())}>{pending ? copy.saving : copy[composer].save}</button>
           </footer>
         </form>
       ) : null}

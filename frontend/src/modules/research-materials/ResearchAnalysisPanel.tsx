@@ -13,6 +13,7 @@ import {
   type CodingPlanReceiptAction,
 } from './analysisCodingPlanReceipt'
 import { getAnalysisPanelReviewFeedback, type AnalysisReviewOutcome } from './analysisPanelReviewFeedback'
+import { getManualAnalysisCopy, getManualAnalysisFailure } from './manualAnalysisCopy'
 import {
   attachAnalysisMemo,
   configureCodebookEntry,
@@ -61,7 +62,9 @@ type ResearchAnalysisPanelProps = {
   readonly refreshKey?: number
 }
 
-type ScopedOutcome = AnalysisReviewOutcome | { kind: 'codingPlan'; receipt: CodingPlanReceipt }
+type ScopedOutcome = AnalysisReviewOutcome
+  | { kind: 'codingPlan'; receipt: CodingPlanReceipt }
+  | { kind: 'manualSave'; record: 'code' | 'memo' }
 
 type ScopedNotice = {
   readonly taskId: string
@@ -77,12 +80,16 @@ type ScopedNotice = {
  */
 export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false, onChanged }: ResearchAnalysisPanelProps) {
   const { locale } = useAppLocale()
+  // The embedded coding workspace is a separate entry and keeps its own manual copy.
+  const manualLocale = embedded ? 'zh-CN' : locale
+  const copy = getManualAnalysisCopy(manualLocale)
   const [snapshot, setSnapshot] = useState<ResearchAnalysisSnapshot | null>(null)
   const [cycle, setCycle] = useState<ResearchCycleSnapshot | null>(null)
   const [materials, setMaterials] = useState<readonly ResearchMaterial[]>([])
   const [loading, setLoading] = useState(true)
   const [cycleLoading, setCycleLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ cause: unknown } | null>(null)
+  const visibleError = error ? getManualAnalysisFailure(error.cause, copy.panel.unavailable) : null
   const [cycleError, setCycleError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | ScopedNotice | null>(null)
   const loadGeneration = useRef(0)
@@ -91,6 +98,7 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
   const scopedOutcome = typeof notice !== 'string' && notice?.taskId === taskId ? notice.outcome : null
   const visibleNotice = typeof notice === 'string' ? notice
     : scopedOutcome?.kind === 'codingPlan' ? getCodingPlanReceiptCopy(locale, scopedOutcome.receipt)
+    : scopedOutcome?.kind === 'manualSave' ? copy[scopedOutcome.record].saved
     : scopedOutcome ? getAnalysisPanelReviewFeedback(locale, scopedOutcome)
     : null
 
@@ -111,7 +119,7 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
         (cause as { name?: string } | null)?.name !== 'AbortError'
         && !signal?.aborted
         && generation === loadGeneration.current
-      ) setError(cause instanceof Error ? cause.message : '质性分析记录暂时无法加载。')
+      ) setError({ cause })
     } finally {
       if (!signal?.aborted && generation === loadGeneration.current) setLoading(false)
     }
@@ -198,7 +206,7 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
     setSnapshot((current) => current
       ? { ...current, codes: [...current.codes, created] }
       : { task_id: taskId, annotations: [], codes: [created], memos: [], comparisons: [] })
-    setNotice('编码已保存。')
+    setNotice(embedded ? copy.code.saved : { taskId, outcome: { kind: 'manualSave', record: 'code' } })
     onChanged?.()
   }
 
@@ -207,7 +215,7 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
     setSnapshot((current) => current
       ? { ...current, memos: [...current.memos, created] }
       : { task_id: taskId, annotations: [], codes: [], memos: [created], comparisons: [] })
-    setNotice('分析备忘已保存。')
+    setNotice(embedded ? copy.memo.saved : { taskId, outcome: { kind: 'manualSave', record: 'memo' } })
     onChanged?.()
   }
 
@@ -300,29 +308,30 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
   }
 
   return (
-    <section className={`qx-analysis${embedded ? ' is-embedded' : ''}`} role="region" aria-label="分析">
+    <section className={`qx-analysis${embedded ? ' is-embedded' : ''}`} role="region" aria-label={copy.panel.region}>
       {!embedded ? <header className="qx-analysis__head">
-        <span className="qx-eyebrow">质性分析工作台</span>
-        <h2>从原文证据到社会学解释</h2>
+        <span className="qx-eyebrow">{copy.panel.eyebrow}</span>
+        <h2>{copy.panel.heading}</h2>
         <p className="qx-analysis__summary">
           {snapshot
-            ? `${snapshot.annotations.length} 条片段标记 · ${snapshot.codes.length} 个编码 · ${snapshot.memos.length} 条备忘`
-            : '在材料里标出的片段会收拢到这里，做成编码、主题和案例比较。'}
+            ? copy.panel.summary(snapshot.annotations.length, snapshot.codes.length, snapshot.memos.length)
+            : copy.panel.emptySummary}
         </p>
       </header> : null}
 
       {visibleNotice ? <p className="qx-message is-success" role="status">{visibleNotice}</p> : null}
-      {error ? <p className="qx-message is-error" role="alert"><WarningCircleIcon size={15} aria-hidden="true" />{error}</p> : null}
+      {visibleError ? <p className="qx-message is-error" role="alert"><WarningCircleIcon size={15} aria-hidden="true" />{visibleError}</p> : null}
       {cycleError ? <p className="qx-message is-error" role="alert"><WarningCircleIcon size={15} aria-hidden="true" />{cycleError}</p> : null}
       {cycleLoading && !cycle ? <BrandLoading compact message="正在整理证据缺口" /> : null}
 
       {loading && !snapshot ? (
-        <BrandLoading compact message="正在加载分析记录" />
+        <BrandLoading compact message={copy.panel.loading} />
       ) : snapshot ? (
         <>
           {cycle?.gaps.length ? embedded ? <details className="coding-workspace__gaps"><summary>研究检查 · {cycle.gaps.length} 项待完善</summary><ResearchCyclePanel snapshot={cycle} /></details> : <ResearchCyclePanel snapshot={cycle} /> : null}
           <ResearchAnalysisWorkspace
             snapshot={snapshot}
+            manualLocale={manualLocale}
             // 分析页是项目级的，没有「当前材料」这回事；传第一份材料只会凭空多出一个
             // 意义不明的筛选按钮。要按单份材料看，入口在材料阅读台那边。
             selectedMaterialId={null}
@@ -346,7 +355,7 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
           />
         </>
       ) : (
-        <p className="research-analysis__empty">质性分析记录暂时无法加载。</p>
+        <p className="research-analysis__empty">{copy.panel.unavailable}</p>
       )}
     </section>
   )
