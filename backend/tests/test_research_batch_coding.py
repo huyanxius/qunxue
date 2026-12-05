@@ -10,6 +10,7 @@ from qunxue_api.modules.research_materials import (
     MaterialBlock,
     MaterialKind,
     MaterialLocator,
+    MaterialParseVersion,
     MaterialStatus,
     ResearchMaterial,
 )
@@ -35,8 +36,22 @@ class Materials:
             else None
         )
 
-    def current_segments(self, *, user_id, task_id, material_id, parse_id=None):
-        return self.blocks
+    def get_parse(self, material_id, parse_id, *, user_id, task_id):
+        material = self.get(material_id, user_id=user_id, task_id=task_id)
+        if material is None or material.current_parse_id != parse_id:
+            return None
+        return MaterialParseVersion.create(
+            material_id=material_id,
+            parse_id=parse_id,
+            version=1,
+            parser_name="test",
+            parser_version="1",
+            schema_version="1",
+            full_text="\n".join(block.text for block in self.blocks),
+            structured_document=None,
+            blocks=self.blocks,
+            now=datetime.now(UTC),
+        )
 
     def get_segment(self, material_id, parse_id, segment_id, *, user_id, task_id):
         return next(
@@ -47,6 +62,43 @@ class Materials:
             ),
             None,
         )
+
+
+class InMemoryBatches:
+    def __init__(self):
+        self._values = {}
+
+    def add(self, value):
+        self._values[value.run_id] = value
+        return value
+
+    save = add
+
+    def get(self, run_id, *, user_id, task_id):
+        row = self._values.get(run_id)
+        return row if row and (row.user_id, row.task_id) == (user_id, task_id) else None
+
+    def get_by_idempotency(self, *, user_id, task_id, material_id, idempotency_key):
+        key = user_id, task_id, material_id, idempotency_key
+        return next(
+            (
+                row
+                for row in self._values.values()
+                if (row.user_id, row.task_id, row.material_id, row.idempotency_key) == key
+            ),
+            None,
+        )
+
+
+def _application(user_id, task_id, material, blocks):
+    analysis = ResearchAnalysisService.in_memory()
+    app = ResearchBatchCodingApplication(
+        analysis=analysis,
+        materials=Materials(material, blocks),
+        research_tasks=Tasks(user_id, task_id),
+        batches=InMemoryBatches(),
+    )
+    return app, analysis
 
 
 def context():
@@ -91,11 +143,7 @@ def context():
 
 def test_batch_coding_walks_every_segment_and_stays_candidate():
     user_id, task_id, material, blocks = context()
-    app = ResearchBatchCodingApplication(
-        analysis=ResearchAnalysisService.in_memory(),
-        materials=Materials(material, blocks),
-        research_tasks=Tasks(user_id, task_id),
-    )
+    app, analysis = _application(user_id, task_id, material, blocks)
 
     run = app.start(
         user_id=user_id,
@@ -109,18 +157,14 @@ def test_batch_coding_walks_every_segment_and_stays_candidate():
     assert run.processed_segments == 3
     assert len(run.annotation_ids) == 3
     assert len(run.code_ids) == 3
-    snapshot = app.analysis_snapshot(user_id=user_id, task_id=task_id)
+    snapshot = analysis.snapshot(user_id=user_id, task_id=task_id)
     assert len(snapshot["annotations"]) == 3
     assert all(code.status.value == "candidate" for code in snapshot["codes"])
 
 
 def test_batch_start_is_idempotent_for_same_material_version():
     user_id, task_id, material, blocks = context()
-    app = ResearchBatchCodingApplication(
-        analysis=ResearchAnalysisService.in_memory(),
-        materials=Materials(material, blocks),
-        research_tasks=Tasks(user_id, task_id),
-    )
+    app, _ = _application(user_id, task_id, material, blocks)
 
     first = app.start(
         user_id=user_id, task_id=task_id, material_id=material.material_id, idempotency_key="same"
@@ -136,11 +180,7 @@ def test_batch_start_is_idempotent_for_same_material_version():
 def test_batch_rejects_material_without_current_parse():
     user_id, task_id, material, _ = context()
     material = replace(material, current_parse_id=None)
-    app = ResearchBatchCodingApplication(
-        analysis=ResearchAnalysisService.in_memory(),
-        materials=Materials(material, ()),
-        research_tasks=Tasks(user_id, task_id),
-    )
+    app, _ = _application(user_id, task_id, material, ())
 
     with pytest.raises(ValueError, match="parse"):
         app.start(
