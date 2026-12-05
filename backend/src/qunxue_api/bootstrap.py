@@ -164,6 +164,7 @@ from qunxue_api.api.routes.teaching import router as teaching_router
 from qunxue_api.api.routes.transcription import router as transcription_router
 from qunxue_api.app_resources import (
     AppResources,
+    ResearchBatchCodingResources,
     ResearchIntakeResources,
     bind_theory_model_context,
     build_research_document_wiring,
@@ -859,12 +860,12 @@ def create_app(
     @contextmanager
     def research_batch_coding_application_scope() -> Iterator[ResearchBatchCodingApplication]:
         with resolved_database.session() as session:
-            materials = SqliteResearchMaterialRepository(session)
+            resources = ResearchBatchCodingResources(session)
             yield ResearchBatchCodingApplication(
-                analysis=ResearchAnalysisService(SqliteResearchAnalysisRepository(session)),
-                materials=materials,
-                research_tasks=SqliteResearchTaskRepository(session),
-                batches=SqliteResearchAnalysisRepository(session),
+                analysis=resources.analysis,
+                materials=resources.materials,
+                research_tasks=resources.research_tasks,
+                batches=resources.batches,
             )
 
     app.state.research_batch_coding_application_scope = research_batch_coding_application_scope
