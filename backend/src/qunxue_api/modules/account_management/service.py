@@ -575,13 +575,15 @@ class AccountManagementService:
     ) -> bool:
         normalized = email.strip().casefold()
         prefix = scope + ":" if scope else ""
+        submission = scope == "registration-submit"
         # Apply gates before account lookup, equally for registered and unknown addresses.
         # Global/client gates also bound storage growth from random email addresses.
         return self._repository.reserve_password_reset_requests(
             scopes=(
                 (prefix + "global", 0, 120),
-                (prefix + "client:" + self._digest(client_key), 2, 20),
-                (prefix + "email:" + self._digest(normalized), 60, 5),
+                (prefix + "client:" + self._digest(client_key), 0 if submission else 2, 20),
+                (prefix + "email:" + self._digest(normalized),
+                 0 if submission else 60, 10 if submission else 5),
             ),
             now=self._clock(), window_seconds=3600,
         )
