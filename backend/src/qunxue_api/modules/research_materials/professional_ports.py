@@ -10,6 +10,7 @@ from qunxue_api.modules.research_materials.professional import (
     MaterialBatch,
     MaterialCollection,
     MaterialRelation,
+    ProfessionalArchiveBasis,
     ProfessionalMaterialArchive,
     ResearchCase,
 )
@@ -18,6 +19,10 @@ from qunxue_api.modules.research_materials.professional import (
 @runtime_checkable
 class DoiMetadataResolver(Protocol):
     def resolve(self, doi: str) -> DoiMetadataCandidate: ...
+
+
+class ProfessionalArchiveBasisReader(Protocol):
+    def snapshot_basis(self, *, user_id: UUID, task_id: UUID) -> ProfessionalArchiveBasis: ...
 
 
 @runtime_checkable
