@@ -10,16 +10,6 @@ const zh = {
       completedAria: '已完成',
       completedLabel: '完成',
     },
-    empty: {
-      title: '还没有活动',
-      body: '当 Agent 需要检索或整理证据时，过程会显示在这里。',
-    },
-  },
-  sources: {
-    empty: {
-      title: '回答完成后，来源会出现在这里',
-      body: '当本次回答绑定知识库来源时，来源会和回答保持对应。',
-    },
   },
   panel: {
     title: '研究面板',
@@ -51,12 +41,6 @@ const zh = {
       empty: '这次回答还没有引用你选择的文件。',
     },
   },
-  tabs: {
-    region: '研究上下文栏',
-    close: '关闭上下文栏',
-    agentLabel: '群学 Agent',
-    agentText: '自然语言是入口。需要证据时，我会把本次会话的检索过程和来源放在这里。',
-  },
   elapsed: {
     seconds: (seconds: number) => `用时 ${seconds} 秒`,
     minutes: (minutes: number, rest: number) => `用时 ${minutes} 分 ${rest} 秒`,
@@ -74,16 +58,6 @@ const copyByLocale = {
         failed: 'Failed',
         completedAria: 'Completed',
         completedLabel: 'Completed',
-      },
-      empty: {
-        title: 'No activity yet',
-        body: 'When the Agent retrieves or organizes evidence, the process will appear here.',
-      },
-    },
-    sources: {
-      empty: {
-        title: 'Sources will appear here when the answer is complete',
-        body: 'Knowledge sources stay linked to the answer that used them.',
       },
     },
     panel: {
@@ -115,12 +89,6 @@ const copyByLocale = {
         title: 'Your files',
         empty: 'This answer has not cited your selected files yet.',
       },
-    },
-    tabs: {
-      region: 'Research context panel',
-      close: 'Close context panel',
-      agentLabel: 'Qunxue Agent',
-      agentText: 'Natural language is the starting point. When evidence is needed, retrieval activity and sources for this conversation appear here.',
     },
     elapsed: {
       seconds: (seconds: number) => `${seconds}s`,

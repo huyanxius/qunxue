@@ -22,18 +22,11 @@
   border-bottom: 1px solid var(--rail-border);
 }
 
-.research-context-rail__header div { display: grid; gap: 3px; }
-.research-context-rail__header span { color: var(--rail-muted); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; }
 .research-context-rail__header strong { font-size: 14px; font-weight: 650; }
 .research-context-rail__header button { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px; color: var(--rail-muted); background: transparent; cursor: pointer; }
 .research-context-rail__header button:hover { color: var(--rail-ink); background: color-mix(in srgb, var(--rail-border) 55%, transparent); }
 
-.research-context-rail__tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 8px 10px 0; border-bottom: 1px solid var(--rail-border); }
-.research-context-rail__tabs button { position: relative; min-height: 38px; border: 0; border-bottom: 2px solid transparent; color: var(--rail-muted); background: transparent; cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; }
-.research-context-rail__tabs button:hover { color: var(--rail-ink); }
-.research-context-rail__tabs button.is-active { border-bottom-color: var(--rail-ink); color: var(--rail-ink); }
-.research-context-rail__tabs button:focus-visible, .research-context-rail__header button:focus-visible, .research-context-rail__panel button:focus-visible { outline: 2px solid var(--app-accent, light-dark(#5e5a4f, #a3a099)); outline-offset: 2px; }
-.research-context-rail__tab-dot { position: absolute; top: 7px; right: 14%; width: 5px; height: 5px; border-radius: 50%; background: light-dark(#a85b3c, #b38370); }
+.research-context-rail__header button:focus-visible, .research-context-rail__panel button:focus-visible { outline: 2px solid var(--app-accent, light-dark(#5e5a4f, #a3a099)); outline-offset: 2px; }
 
 .research-context-rail__body { min-height: 0; overflow: auto; }
 .research-context-rail__panel { min-height: 100%; padding: 18px; outline: none; }
@@ -41,10 +34,6 @@
 .research-context-rail__empty svg { color: var(--rail-ink); }
 .research-context-rail__empty strong { color: var(--rail-ink); font-size: 13px; font-weight: 650; }
 .research-context-rail__empty p { max-width: 230px; margin: 0; font-size: 12px; line-height: 1.65; }
-.research-context-rail__agent-note { display: grid; gap: 12px; padding: 18px; border: 1px solid var(--rail-border); border-radius: 12px; background: color-mix(in srgb, light-dark(white, #212121) 48%, transparent); }
-.research-context-rail__agent-mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: light-dark(white, #212121); background: var(--rail-ink); font-size: 12px; font-weight: 700; }
-.research-context-rail__agent-note strong { font-size: 14px; }
-.research-context-rail__agent-note p { margin: 0; color: var(--rail-muted); font-size: 12px; line-height: 1.65; }
 
 .research-context-rail__activity-list, .research-context-rail__source-list { display: grid; gap: 10px; }
 .research-context-rail__activity { padding: 12px 0 14px; border-bottom: 1px solid var(--rail-border); }
@@ -95,7 +84,7 @@
   .research-context-rail { position: absolute; inset: 0 0 0 auto; z-index: 4; width: min(100%, 360px); box-shadow: -12px 0 30px rgba(25, 23, 19, .12); }
 }
 
-/* sections 变体：知识库 / 网页 / 工作流程同屏堆叠，用于独立 Agent 页右侧那一列。
+/* 研究面板按知识库、网页、用户文件和工作流程分组，供独立与嵌入式 Agent 共用。
    分组只靠横线和留白，不再往条目上套圆角块；颜色留给知识库维度和工具状态。 */
 .research-context-rail--sections .research-context-rail__sections {
   display: grid;
