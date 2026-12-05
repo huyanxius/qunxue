@@ -1,10 +1,20 @@
+:where(.app-frame) .knowledge-surface {
+  --qx-knowledge-canvas: var(--qx-color-canvas);
+  --qx-knowledge-ink: var(--qx-color-ink);
+  --qx-knowledge-ink-soft: var(--qx-color-ink-soft);
+  --qx-knowledge-muted: var(--qx-color-muted);
+  --qx-knowledge-rule: var(--qx-color-rule);
+  --qx-knowledge-rule-strong: var(--qx-color-rule-strong);
+  --qx-knowledge-surface-strong: var(--qx-color-surface-strong);
+}
+
 .knowledge-surface {
   --taxonomy-ink: light-dark(#43639a, #95a5c0);
   --taxonomy-soft: light-dark(#eaf0f8, #171a1e);
   --taxonomy-border: light-dark(#cbd8eb, #2d3c52);
   min-height: 100dvh;
-  color: var(--app-ink-soft, var(--ink));
-  background: var(--app-canvas, light-dark(#fff, #212121));
+  color: var(--qx-knowledge-ink-soft, var(--app-ink-soft, var(--ink)));
+  background: var(--qx-knowledge-canvas, var(--app-canvas, light-dark(#fff, #212121)));
   font-family: var(--sans);
 }
 
@@ -105,7 +115,7 @@
   align-items: center;
   justify-content: center;
   flex-direction: column;
-  color: var(--app-muted, var(--quiet));
+  color: var(--qx-knowledge-muted, var(--app-muted, var(--quiet)));
   font-size: 12px;
   text-align: center;
 }
@@ -114,14 +124,14 @@
   width: 18px;
   height: 18px;
   margin-bottom: 12px;
-  border: 1px solid var(--app-border-strong, var(--rule-strong));
-  border-top-color: var(--app-ink, var(--ink));
+  border: 1px solid var(--qx-knowledge-rule-strong, var(--app-border-strong, var(--rule-strong)));
+  border-top-color: var(--qx-knowledge-ink, var(--app-ink, var(--ink)));
   border-radius: 50%;
   animation: knowledge-spin 800ms linear infinite;
 }
 
 .knowledge-ui__state strong {
-  color: var(--app-ink, var(--ink));
+  color: var(--qx-knowledge-ink, var(--app-ink, var(--ink)));
   font-size: 14px;
   font-weight: 500;
 }
@@ -136,9 +146,9 @@
   min-height: 32px;
   margin-top: 14px;
   padding: 0 11px;
-  border: 1px solid var(--app-border-strong, var(--rule-strong));
+  border: 1px solid var(--qx-knowledge-rule-strong, var(--app-border-strong, var(--rule-strong)));
   border-radius: 999px;
-  color: var(--app-ink, var(--ink));
+  color: var(--qx-knowledge-ink, var(--app-ink, var(--ink)));
   background: transparent;
   cursor: pointer;
 }
