@@ -443,7 +443,18 @@ class ResearchDocumentService:
         document_id: UUID,
         pending_proposal_count: int = 0,
     ) -> ResearchDocumentCompletionGate:
-        current = self.get(document_id)
+        return self.evaluate_completion_gate(
+            current=self.get(document_id),
+            pending_proposal_count=pending_proposal_count,
+        )
+
+    @staticmethod
+    def evaluate_completion_gate(
+        *,
+        current: ResearchDocumentSnapshot,
+        pending_proposal_count: int = 0,
+    ) -> ResearchDocumentCompletionGate:
+        """Evaluate the caller's selected revision without reading a newer one."""
         section_by_key = {section.key: section for section in current.sections}
         missing = sorted(REQUIRED_FRAMEWORK_SECTION_KEYS - section_by_key.keys())
         unresolved = tuple(
@@ -585,8 +596,8 @@ class ResearchDocumentService:
         self._assert_current_version(current, expected_version)
         if current.status is ResearchDocumentStatus.CONFIRMED:
             raise ValueError("confirmed document is already final")
-        gate = self.completion_gate(
-            document_id=document_id,
+        gate = self.evaluate_completion_gate(
+            current=current,
             pending_proposal_count=pending_proposal_count,
         )
         if not gate.ready:
