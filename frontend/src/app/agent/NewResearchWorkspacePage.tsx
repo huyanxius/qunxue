@@ -40,7 +40,7 @@ import { legacyResearchWorkspaceDestination, researchWorkspaceDestination } from
 import { PageContent, PageShell } from '../ui/PageShell'
 import { ResearchAgentConversationPage } from './ResearchAgentConversationPage'
 import { useNewResearchInitialMaterials } from './useNewResearchInitialMaterials'
-import './new-research-workspace.css'
+import './new-research-intake.css'
 
 const AGENT_PANEL_WIDTH_STORAGE_KEY = 'qunxue.research.agent-panel-width'
 const DEFAULT_AGENT_PANEL_WIDTH = 430
