@@ -56,6 +56,7 @@ from qunxue_api.modules.research_materials.professional import (
     MaterialRelation,
     MaterialRelationType,
     ModelProcessingScope,
+    ProfessionalArchiveBasis,
     ProfessionalMaterialArchive,
     ProfessionalMaterialArchiveView,
     ResearchCase,
@@ -66,6 +67,7 @@ from qunxue_api.modules.research_materials.professional import (
 )
 from qunxue_api.modules.research_materials.professional_ports import (
     DoiMetadataResolver,
+    ProfessionalArchiveBasisReader,
     ProfessionalMaterialRepository,
 )
 from qunxue_api.modules.research_materials.service import ResearchMaterialService
@@ -118,6 +120,8 @@ __all__ = [
     "MaterialRelation",
     "MaterialRelationType",
     "ModelProcessingScope",
+    "ProfessionalArchiveBasis",
+    "ProfessionalArchiveBasisReader",
     "ProfessionalMaterialArchive",
     "ProfessionalMaterialArchiveView",
     "ProfessionalMaterialRepository",

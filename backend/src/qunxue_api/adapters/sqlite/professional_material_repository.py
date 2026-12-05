@@ -25,6 +25,7 @@ from qunxue_api.modules.research_materials import (
     MaterialRelation,
     MaterialRelationType,
     ModelProcessingScope,
+    ProfessionalArchiveBasis,
     ProfessionalMaterialArchive,
     ResearchCase,
     ResearchRole,
@@ -86,7 +87,7 @@ class SqliteProfessionalMaterialRepository:
             )
             .execution_options(populate_existing=True)
         )
-        return self._profile(row)
+        return self._profile(row) if row is not None else None
 
     def save_batch(self, batch: MaterialBatch) -> MaterialBatch:
         self._session.add(
@@ -176,20 +177,38 @@ class SqliteProfessionalMaterialRepository:
 
     def snapshot(self, *, user_id: UUID, task_id: UUID) -> ProfessionalMaterialArchive:
         owner = (str(user_id), str(task_id))
-        profiles = self._owned_rows(MaterialArchiveProfileRow, owner)
-        batches = self._owned_rows(MaterialBatchRow, owner)
+        profiles = self._owned_profiles(owner)
+        batches = self._owned_batches(owner)
         collections = self._owned_rows(MaterialCollectionRow, owner)
         literature = self._owned_rows(LiteratureEntryRow, owner)
-        cases = self._owned_rows(ResearchCaseRow, owner)
+        cases = self._owned_cases(owner)
         relations = self._owned_rows(MaterialRelationRow, owner)
         return ProfessionalMaterialArchive(
-            profiles=tuple(self._profile(row) for row in profiles),
-            batches=tuple(self._batch(row) for row in batches),
+            profiles=profiles,
+            batches=batches,
             collections=tuple(self._collection(row) for row in collections),
             literature=tuple(self._literature(row) for row in literature),
-            cases=tuple(self._case(row) for row in cases),
+            cases=cases,
             relations=tuple(self._relation(row) for row in relations),
         )
+
+    def snapshot_basis(self, *, user_id: UUID, task_id: UUID) -> ProfessionalArchiveBasis:
+        owner = (str(user_id), str(task_id))
+        return ProfessionalArchiveBasis(
+            profiles=self._owned_profiles(owner),
+            batches=self._owned_batches(owner),
+            cases=self._owned_cases(owner),
+        )
+
+    def _owned_profiles(self, owner: tuple[str, str]) -> tuple[MaterialArchiveProfile, ...]:
+        rows = self._owned_rows(MaterialArchiveProfileRow, owner)
+        return tuple(self._profile(row) for row in rows)
+
+    def _owned_batches(self, owner: tuple[str, str]) -> tuple[MaterialBatch, ...]:
+        return tuple(self._batch(row) for row in self._owned_rows(MaterialBatchRow, owner))
+
+    def _owned_cases(self, owner: tuple[str, str]) -> tuple[ResearchCase, ...]:
+        return tuple(self._case(row) for row in self._owned_rows(ResearchCaseRow, owner))
 
     def _owned_rows(self, model, owner: tuple[str, str]):
         return self._session.scalars(
@@ -199,9 +218,7 @@ class SqliteProfessionalMaterialRepository:
         ).all()
 
     @staticmethod
-    def _profile(row: MaterialArchiveProfileRow | None) -> MaterialArchiveProfile | None:
-        if row is None:
-            return None
+    def _profile(row: MaterialArchiveProfileRow) -> MaterialArchiveProfile:
         return MaterialArchiveProfile(
             material_id=UUID(row.material_id),
             user_id=UUID(row.user_id),
