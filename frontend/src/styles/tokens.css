@@ -115,6 +115,12 @@
   --qx-text-locator: 0.6875rem;
   --qx-text-locator--line-height: 1.45;
 
+  /* 现有工作台工具类使用较紧凑的两档，不与正文或普通定位符混用。 */
+  --qx-text-workbench-body: 0.875rem;
+  --qx-text-workbench-body--line-height: 1.6;
+  --qx-text-dense-locator: 0.625rem;
+  --qx-text-dense-locator--line-height: 1.45;
+
   --qx-space-1: 4px;
   --qx-space-2: 8px;
   --qx-space-3: 12px;
