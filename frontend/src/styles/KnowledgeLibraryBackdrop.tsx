@@ -1,29 +1,10 @@
 import { useColorScheme } from './useColorScheme'
 import { Warp } from '@paper-design/shaders-react'
-import { useEffect, useState } from 'react'
-
-function usePrefersReducedMotion() {
-  const [reducedMotion, setReducedMotion] = useState(() => (
-    typeof window !== 'undefined'
-      && typeof window.matchMedia === 'function'
-      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  ))
-
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return
-
-    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const updateMotionPreference = () => setReducedMotion(motionQuery.matches)
-    motionQuery.addEventListener('change', updateMotionPreference)
-    return () => motionQuery.removeEventListener('change', updateMotionPreference)
-  }, [])
-
-  return reducedMotion
-}
+import { useReducedMotion } from './useReducedMotion'
 
 export function KnowledgeLibraryBackdrop() {
   const dark = useColorScheme()
-  const reducedMotion = usePrefersReducedMotion()
+  const reducedMotion = useReducedMotion()
   const supportsWebGl2 = typeof window !== 'undefined' && 'WebGL2RenderingContext' in window
 
   return (
