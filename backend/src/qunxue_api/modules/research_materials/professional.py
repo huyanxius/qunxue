@@ -407,6 +407,15 @@ class MaterialRelation:
 
 
 @dataclass(frozen=True, slots=True)
+class ProfessionalArchiveBasis:
+    """Archive records used by the research cycle, without the archive UI projection."""
+
+    profiles: tuple[MaterialArchiveProfile, ...] = ()
+    batches: tuple[MaterialBatch, ...] = ()
+    cases: tuple[ResearchCase, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class ProfessionalMaterialArchive:
     profiles: tuple[MaterialArchiveProfile, ...] = ()
     batches: tuple[MaterialBatch, ...] = ()

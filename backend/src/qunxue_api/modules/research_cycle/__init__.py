@@ -1,6 +1,8 @@
 """Confirmed-analysis projection for the theory and method research loop."""
 
 from qunxue_api.modules.research_cycle.domain import (
+    CycleArchiveBasis,
+    CycleArchiveProfile,
     CycleEvidence,
     CycleEvidenceKind,
     EvidenceGapSuggestion,
@@ -14,6 +16,8 @@ from qunxue_api.modules.research_cycle.domain import (
 from qunxue_api.modules.research_cycle.ports import ResearchCycleRepository
 
 __all__ = [
+    "CycleArchiveBasis",
+    "CycleArchiveProfile",
     "CycleEvidence",
     "CycleEvidenceKind",
     "EvidenceGapSuggestion",

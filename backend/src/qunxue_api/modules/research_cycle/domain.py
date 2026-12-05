@@ -19,11 +19,7 @@ from qunxue_api.modules.research_analysis import (
     ComparisonFindingKind,
     ResearchAnalysisHandoff,
 )
-from qunxue_api.modules.research_materials import (
-    MaterialKind,
-    ProfessionalMaterialArchiveView,
-    ResearchMaterial,
-)
+from qunxue_api.modules.research_materials import MaterialKind, ResearchMaterial
 from qunxue_api.modules.theory_matching import ConfirmedTheoryPlanSnapshot
 
 
@@ -81,6 +77,22 @@ class EvidenceGapSuggestion:
 
 
 @dataclass(frozen=True, slots=True)
+class CycleArchiveProfile:
+    consent_scope: str
+    sensitivity_level: str
+    pending_deidentification: bool
+
+
+@dataclass(frozen=True, slots=True)
+class CycleArchiveBasis:
+    """Only archive facts needed by the cycle projection."""
+
+    profiles: tuple[CycleArchiveProfile, ...] = ()
+    case_material_coverage: tuple[tuple[str, int], ...] = ()
+    sampling_batches: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class ProjectResearchFacts:
     material_count: int
     material_kinds: tuple[tuple[str, int], ...]
@@ -131,11 +143,11 @@ class ResearchCycleService:
         analysis: ResearchAnalysisHandoff,
         theory_plan: ConfirmedTheoryPlanSnapshot | None,
         materials: tuple[ResearchMaterial, ...],
-        archive: ProfessionalMaterialArchiveView,
+        archive_basis: CycleArchiveBasis,
     ) -> ResearchCycleSnapshot:
         evidence = self.analysis_evidence(analysis)
         gaps = _gap_suggestions(analysis=analysis, theory_plan=theory_plan)
-        facts = _project_facts(analysis=analysis, materials=materials, archive=archive)
+        facts = _project_facts(analysis=analysis, materials=materials, archive_basis=archive_basis)
         hints = _reporting_hints(facts=facts, materials=materials)
         map_patch = _research_map_patch(gaps)
         payload = {
@@ -341,22 +353,23 @@ def _gap(
     )
 
 
-def _project_facts(*, analysis, materials, archive) -> ProjectResearchFacts:
+def _project_facts(
+    *,
+    analysis: ResearchAnalysisHandoff,
+    materials: tuple[ResearchMaterial, ...],
+    archive_basis: CycleArchiveBasis,
+) -> ProjectResearchFacts:
     material_counts = _counts(item.material_kind.value for item in materials)
-    profiles = archive.archive.profiles
+    profiles = archive_basis.profiles
     return ProjectResearchFacts(
         material_count=len(materials),
         material_kinds=material_counts,
-        case_count=len(archive.archive.cases),
-        case_material_coverage=tuple(
-            (item.name, len(item.material_ids)) for item in archive.archive.cases
-        ),
-        consent_scopes=_counts(item.consent_scope.value for item in profiles),
-        sensitivity_levels=_counts(item.sensitivity.value for item in profiles),
-        pending_deidentification_count=sum(
-            item.deidentification_status.value == "pending" for item in profiles
-        ),
-        sampling_batches=tuple(item.name for item in archive.archive.batches),
+        case_count=len(archive_basis.case_material_coverage),
+        case_material_coverage=archive_basis.case_material_coverage,
+        consent_scopes=_counts(item.consent_scope for item in profiles),
+        sensitivity_levels=_counts(item.sensitivity_level for item in profiles),
+        pending_deidentification_count=sum(item.pending_deidentification for item in profiles),
+        sampling_batches=archive_basis.sampling_batches,
         analysis_counts=(
             ("codes", len(analysis.codes)),
             ("memos", len(analysis.memos)),
