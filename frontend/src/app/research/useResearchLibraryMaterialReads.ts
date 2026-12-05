@@ -34,10 +34,8 @@ export function useResearchLibraryMaterialReads(
     (item) => !selectedTaskId || item.taskId === selectedTaskId,
   ), [loadingStudies, research, selectedTaskId])
 
-  const startRead = useCallback((taskId: string, replace = false) => {
-    const prior = active.current.get(taskId)
-    if (prior && !replace) return
-    prior?.controller.abort()
+  const startRead = useCallback((taskId: string) => {
+    if (active.current.has(taskId)) return
     const ticket: ReadTicket = { controller: new AbortController(), afterRead: new Map() }
     active.current.set(taskId, ticket)
     const isCurrent = () => active.current.get(taskId) === ticket && !ticket.controller.signal.aborted
@@ -100,7 +98,11 @@ export function useResearchLibraryMaterialReads(
   return {
     libraryMaterials, materialLoadStates,
     libraryLoading: loadingStudies || targets.some(({ taskId }) => (slots[taskId]?.status ?? 'loading') === 'loading'),
-    retryCurrentScope: () => { for (const { taskId } of targets) startRead(taskId, true) },
+    retryCurrentScope: () => {
+      for (const { taskId } of targets) {
+        if (slots[taskId]?.status === 'error') startRead(taskId)
+      }
+    },
     rememberWrite,
   }
 }
