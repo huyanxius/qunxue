@@ -74,7 +74,6 @@ from qunxue_api.adapters.retrieval import (
 )
 from qunxue_api.adapters.security import Argon2PasswordHasher
 from qunxue_api.adapters.sqlite.account_management_repository import SqliteAccountRepository
-from qunxue_api.adapters.sqlite.agent_conversation_repository import SqliteConversationRepository
 from qunxue_api.adapters.sqlite.agent_memory_repository import SqliteMemoryRepository
 from qunxue_api.adapters.sqlite.billing_repository import SqliteCreditRepository
 from qunxue_api.adapters.sqlite.database import Database
@@ -84,7 +83,6 @@ from qunxue_api.adapters.sqlite.identity_repository import SqliteIdentityReposit
 from qunxue_api.adapters.sqlite.knowledge_catalog import SqliteKnowledgeCatalog
 from qunxue_api.adapters.sqlite.material_vector_cache import SqliteMaterialVectorCache
 from qunxue_api.adapters.sqlite.memory_learning_repository import SqliteMemoryLearningRepository
-from qunxue_api.adapters.sqlite.phenomenon_repository import SqlitePhenomenonRepository
 from qunxue_api.adapters.sqlite.professional_material_repository import (
     SqliteProfessionalMaterialRepository,
 )
@@ -110,9 +108,6 @@ from qunxue_api.adapters.sqlite.research_material_search import (
 from qunxue_api.adapters.sqlite.research_method_repository import SqliteMethodPlanRepository
 from qunxue_api.adapters.sqlite.research_project_audit import (
     SqliteResearchProjectAuditRepository,
-)
-from qunxue_api.adapters.sqlite.research_start_proposal import (
-    SqliteResearchStartProposalRepository,
 )
 from qunxue_api.adapters.sqlite.research_task_repository import (
     SqliteResearchTaskRepository,
@@ -169,6 +164,7 @@ from qunxue_api.api.routes.teaching import router as teaching_router
 from qunxue_api.api.routes.transcription import router as transcription_router
 from qunxue_api.app_resources import (
     AppResources,
+    ResearchIntakeResources,
     bind_theory_model_context,
     build_research_document_wiring,
     build_theory_evidence_source,
@@ -544,22 +540,19 @@ def create_app(
     @contextmanager
     def research_task_service_scope() -> Iterator[ResearchTaskService]:
         with resolved_database.session() as session:
-            yield ResearchTaskService(SqliteResearchTaskRepository(session))
+            yield ResearchIntakeResources(session).tasks
 
     @contextmanager
     def phenomenon_service_scope() -> Iterator[PhenomenonService]:
         with resolved_database.session() as session:
-            yield PhenomenonService(
-                SqlitePhenomenonRepository(session),
-                SqliteResearchTaskRepository(session),
-            )
+            yield ResearchIntakeResources(session).phenomena
 
     @contextmanager
-    def phenomenon_extraction_scope(*, user_id, run_id, payload):
+    def phenomenon_extraction_scope(
+        *, user_id: UUID, run_id: UUID, payload: object
+    ) -> Iterator[PhenomenonService]:
         with resolved_database.session() as session:
-            service = PhenomenonService(
-                SqlitePhenomenonRepository(session), SqliteResearchTaskRepository(session),
-            )
+            service = ResearchIntakeResources(session).phenomena
             if billing_runtime is None:
                 yield service
                 return
@@ -968,18 +961,22 @@ def create_app(
 
     app.state.research_navigation_match_reader_scope = research_navigation_match_reader_scope
 
+    def build_research_start_application(
+        intake: ResearchIntakeResources,
+    ) -> ResearchStartApplication:
+        return ResearchStartApplication(
+            proposals=intake.proposals,
+            bindings=intake.conversations,
+            tasks=intake.tasks,
+            phenomena=intake.phenomena,
+        )
+
     @contextmanager
     def research_start_application_scope() -> Iterator[ResearchStartApplication]:
         # Keep the in-process read/create/link sequence contiguous; database
         # uniqueness remains the cross-process duplicate-task backstop.
         with app.state.research_start_lock, resolved_database.session() as session:
-            task_repository = SqliteResearchTaskRepository(session)
-            yield ResearchStartApplication(
-                proposals=SqliteResearchStartProposalRepository(session),
-                bindings=SqliteConversationRepository(session),
-                tasks=ResearchTaskService(task_repository),
-                phenomena=PhenomenonService(SqlitePhenomenonRepository(session), task_repository),
-            )
+            yield build_research_start_application(ResearchIntakeResources(session))
 
     app.state.research_start_application_scope = research_start_application_scope
 
@@ -1073,13 +1070,12 @@ def create_app(
         from qunxue_api.application.agent_research_workflow import _plan_display, _plan_hash
 
         with resolved_database.session() as session:
-            conversation_repository = SqliteConversationRepository(session)
+            intake = ResearchIntakeResources(session)
+            conversation_repository = intake.conversations
             conversations = ConversationService(conversation_repository)
-            task_repository = SqliteResearchTaskRepository(session)
-            task_service = ResearchTaskService(task_repository)
-            phenomenon_service = PhenomenonService(
-                SqlitePhenomenonRepository(session), task_repository
-            )
+            task_repository = intake.task_repository
+            task_service = intake.tasks
+            phenomenon_service = intake.phenomena
             document_service = ResearchDocumentService(
                 repository=SqliteResearchDocumentRepository(session)
             )
@@ -1108,12 +1104,7 @@ def create_app(
                 billing=None,
                 commit=None,
             )
-            research_start_application = ResearchStartApplication(
-                proposals=SqliteResearchStartProposalRepository(session),
-                bindings=conversation_repository,
-                tasks=task_service,
-                phenomena=phenomenon_service,
-            )
+            research_start_application = build_research_start_application(intake)
             agent_research_workflow = AgentResearchWorkflow(
                 bindings=conversation_repository,
                 tasks=task_service,

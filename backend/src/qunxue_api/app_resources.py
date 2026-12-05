@@ -3,14 +3,20 @@
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Protocol, TypedDict
 from uuid import UUID
 
+from sqlalchemy.orm import Session
+
 from qunxue_api.adapters.model import ModelGateway
+from qunxue_api.adapters.sqlite.agent_conversation_repository import SqliteConversationRepository
+from qunxue_api.adapters.sqlite.phenomenon_repository import SqlitePhenomenonRepository
 from qunxue_api.adapters.sqlite.research_document_proposal import (
     SqliteResearchDocumentProposalRepository,
 )
 from qunxue_api.adapters.sqlite.research_method_repository import SqliteMethodPlanRepository
+from qunxue_api.adapters.sqlite.research_start_proposal import SqliteResearchStartProposalRepository
 from qunxue_api.adapters.sqlite.research_task_repository import SqliteResearchTaskRepository
 from qunxue_api.adapters.sqlite.theory_matching import (
     SqliteMatchingRequestRepository,
@@ -25,6 +31,7 @@ from qunxue_api.modules.knowledge_catalog import KnowledgeCatalog
 from qunxue_api.modules.research_analysis import ResearchAnalysisHandoff
 from qunxue_api.modules.research_cycle import CycleEvidence
 from qunxue_api.modules.research_framework import ResearchDocumentProposalSnapshot
+from qunxue_api.modules.research_intake import PhenomenonService, ResearchTaskService
 from qunxue_api.modules.research_method import MethodPlanService, MethodPlanSnapshot
 from qunxue_api.modules.theory_matching import (
     ConfirmedTheoryPlanSnapshot,
@@ -173,3 +180,30 @@ def build_theory_matching_wiring(
         model_material_access_scope=material_access_scope,
         invalidate_method_plan=invalidate_method_plan,
     )
+
+
+class ResearchIntakeResources:
+    """Lazily bind all intake collaborators to one caller-owned database session."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    @cached_property
+    def task_repository(self) -> SqliteResearchTaskRepository:
+        return SqliteResearchTaskRepository(self._session)
+
+    @cached_property
+    def tasks(self) -> ResearchTaskService:
+        return ResearchTaskService(self.task_repository)
+
+    @cached_property
+    def phenomena(self) -> PhenomenonService:
+        return PhenomenonService(SqlitePhenomenonRepository(self._session), self.task_repository)
+
+    @cached_property
+    def conversations(self) -> SqliteConversationRepository:
+        return SqliteConversationRepository(self._session)
+
+    @cached_property
+    def proposals(self) -> SqliteResearchStartProposalRepository:
+        return SqliteResearchStartProposalRepository(self._session)
