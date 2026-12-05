@@ -3,7 +3,7 @@
 import { globSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { generate, parse as parseCSS } from 'css-tree'
+import { generate, ident, parse as parseCSS, walk } from 'css-tree'
 import { parse, type Declaration, type Rule } from 'postcss'
 import { expect, it } from 'vitest'
 
@@ -133,4 +133,38 @@ it('keeps the root legacy ink alias pointing through the semantic role to the br
     expect(aliases.map((alias) => alias.file), 'default root owner of ' + name).toEqual([compatibility])
     expect(valueParts(aliases[0].node.value), name).toEqual(['var(' + source + ')'])
   }
+})
+
+it('never lets root semantic tokens depend on their legacy aliases', () => {
+  const tokenSheet = sheets.find((sheet) => sheet.file === compatibility)
+  if (!tokenSheet) throw new Error('Missing root token owner ' + compatibility)
+  const rootDeclarations: Declaration[] = []
+  tokenSheet.css.walkDecls((node) => {
+    const rule = node.parent
+    // Check the mapping owned by tokens.css, not unrelated scoped overrides.
+    if (rule?.type === 'rule' && rule.parent?.type === 'root' && selectors(rule.selector).includes(':root')) {
+      rootDeclarations.push(node)
+    }
+  })
+  const isSemantic = (name: string) => name.startsWith('--qx-')
+  const nameOf = (node: Declaration) => ident.decode(node.prop)
+  const legacyAliases = new Set(rootDeclarations.map(nameOf).filter((name) => name.startsWith('--') && !isSemantic(name)))
+  expect(legacyAliases.size).toBeGreaterThan(0)
+
+  const reverseEdges = new Set<string>()
+  for (const declaration of rootDeclarations.filter((node) => isSemantic(nameOf(node)))) {
+    const value = parseCSS(declaration.value, { context: 'value', parseCustomProperty: true })
+    walk(value, {
+      visit: 'Function',
+      enter(node) {
+        if (ident.decode(node.name).toLowerCase() !== 'var') return
+        const target = node.children.first
+        if (target?.type !== 'Identifier') return
+        const dependency = ident.decode(target.name)
+        if (legacyAliases.has(dependency)) reverseEdges.add(nameOf(declaration) + ' → ' + dependency)
+      },
+    })
+  }
+
+  expect([...reverseEdges], 'semantic token → legacy alias creates a reverse dependency').toEqual([])
 })
