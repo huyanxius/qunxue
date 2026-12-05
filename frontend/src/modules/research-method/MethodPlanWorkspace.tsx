@@ -161,7 +161,7 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
           <h1>{copy.title}</h1>
           <p>{copy.intro}</p>
         </header>
-        <div className="research-method__create-card">
+        <div className={'research-method__create-card ' + workspaceControls.panelSurface}>
           <label>
             {copy.newSelect}
             <select className={workspaceControls.strongNativeField} value={kind} disabled={busy} onChange={(event) => setKind(event.target.value as MethodKind)}>
@@ -204,7 +204,7 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
 
       <div className="research-method__layout">
         <main className="research-method__main">
-          <section className="research-method__card" aria-labelledby="research-method-choice">
+          <section className={'research-method__card ' + workspaceControls.panelSurface} aria-labelledby="research-method-choice">
             <div className="research-method__card-heading">
               <div><p className="research-method__eyebrow">{copy.choice.eyebrow}</p><h2 id="research-method-choice">{copy.choice.title}</h2></div>
               <span className="research-method__source-chip">{decisionSourceLabel}</span>
@@ -222,7 +222,7 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
             </label>
           </section>
 
-          <section className="research-method__card" aria-labelledby="research-method-sections">
+          <section className={'research-method__card ' + workspaceControls.panelSurface} aria-labelledby="research-method-sections">
             <div className="research-method__card-heading">
               <div><p className="research-method__eyebrow">{copy.sections.eyebrow}</p><h2 id="research-method-sections">{copy.sections.title}</h2></div>
               <span className="research-method__progress">{copy.sections.progress(userDecisionCount, sections.length)}</span>
@@ -255,7 +255,7 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
             </div>
           </section>
 
-          <section className="research-method__card" aria-labelledby="research-method-context">
+          <section className={'research-method__card ' + workspaceControls.panelSurface} aria-labelledby="research-method-context">
             <div className="research-method__card-heading"><div><p className="research-method__eyebrow">{copy.context.eyebrow}</p><h2 id="research-method-context">{copy.context.title}</h2></div></div>
             <dl className="research-method__context">
               <div><dt>{copy.context.theorySummary}</dt><dd>{plan.theory_summary}</dd></div>
@@ -283,7 +283,7 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
         </main>
 
         <aside className="research-method__aside">
-          <section className="research-method__card research-method__readiness" aria-labelledby="research-method-readiness">
+          <section className={'research-method__card research-method__readiness ' + workspaceControls.panelSurface} aria-labelledby="research-method-readiness">
             <p className="research-method__eyebrow">{copy.readiness.eyebrow}</p>
             <h2 id="research-method-readiness">{copy.readiness.title}</h2>
             <ul>
@@ -293,7 +293,7 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
             </ul>
           </section>
 
-          <section className="research-method__card" aria-labelledby="research-method-reviews">
+          <section className={'research-method__card ' + workspaceControls.panelSurface} aria-labelledby="research-method-reviews">
             <div className="research-method__card-heading"><div><p className="research-method__eyebrow">{copy.reviews.eyebrow}</p><h2 id="research-method-reviews">{copy.reviews.title}</h2></div></div>
             <label>
               {copy.reviews.note}
@@ -329,7 +329,7 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
             ))}
           </section>
 
-          <section className="research-method__card" aria-labelledby="research-method-history">
+          <section className={'research-method__card ' + workspaceControls.panelSurface} aria-labelledby="research-method-history">
             <div className="research-method__card-heading"><div><p className="research-method__eyebrow">{copy.history.eyebrow}</p><h2 id="research-method-history">{copy.history.title}</h2></div></div>
             <ol className="research-method__history">
               {versions.map((item) => (

@@ -36,9 +36,6 @@
   gap: 10px var(--qx-space-3);
   align-items: start;
   padding: 17px;
-  border: 1px solid var(--qx-color-rule);
-  border-radius: var(--qx-radius-control);
-  background: var(--qx-color-surface);
 }
 
 .research-exchange__actions article > svg { color: var(--qx-color-muted); }

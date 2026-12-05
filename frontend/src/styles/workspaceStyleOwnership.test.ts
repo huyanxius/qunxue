@@ -273,3 +273,20 @@ it('owns native field paint once while retaining native disabled and focus behav
   expect(onlyValue(ownRule(method, '.research-method select:disabled'), 'color')).toBe('var(--qx-color-muted)')
   expect(valueParts(onlyValue(ownRule(materials, '.qx-field textarea:focus-visible'), 'outline'))).toContain('var(--qx-color-accent)')
 })
+
+it('keeps the archive and method panels on the same neutral surface while layout stays local', () => {
+  const surface = ownRule(controls, '.qx-workspace-panel-surface')
+  expect(surface.nodes.map((node) => node.type === 'decl' ? node.prop : node.type)).toEqual([
+    'border', 'border-radius', 'background',
+  ])
+  expect(onlyValue(surface, 'border')).toBe('1px solid var(--qx-color-rule)')
+  expect(onlyValue(surface, 'border-radius')).toBe('var(--qx-radius-control)')
+  expect(onlyValue(surface, 'background')).toBe('var(--qx-color-surface)')
+  const paint = /^(border(?:-.+)?|background(?:-color)?)$/
+  rejectLocalPaint(method, (selector) => /^\.research-method__(card|create-card)$/.test(selector), paint)
+  rejectLocalPaint(archive, (selector) => /^\.research-exchange__actions article$/.test(selector), paint)
+  const methodHost = readFileSync(join(source, 'modules/research-method/MethodPlanWorkspace.tsx'), 'utf8')
+  const archiveHost = readFileSync(join(source, 'modules/research-exchange/ResearchArchivePanel.tsx'), 'utf8')
+  expect(methodHost.match(/workspaceControls\.panelSurface/g)).toHaveLength(7)
+  expect(archiveHost.match(/workspaceControls\.panelSurface/g)).toHaveLength(2)
+})
