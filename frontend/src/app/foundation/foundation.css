@@ -3040,26 +3040,6 @@
   content: none;
 }
 
-/* One continuous animated canvas sits behind the full promotional narrative. */
-.foundation-page-backdrop {
-  position: fixed;
-  z-index: 0;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-  background: light-dark(#151515, #e3e3e3);
-}
-
-.foundation-page-backdrop {
-  display: block;
-}
-
-.foundation-page-backdrop .foundation-agent__background-shader {
-  width: 100%;
-  height: 100%;
-  opacity: 0.9;
-}
-
 .public-site > main,
 .public-site > footer {
   position: relative;
@@ -3129,27 +3109,6 @@
 }
 
 /* The opening frame is a white editorial page; the Agent begins as a dock. */
-.foundation-page-backdrop {
-  display: none;
-}
-
-.public-site.is-agent-expanded .foundation-page-backdrop,
-.public-site.is-dark-backdrop-active .foundation-page-backdrop {
-  position: fixed;
-  z-index: 0;
-  inset: 0;
-  display: block;
-  overflow: hidden;
-  pointer-events: none;
-  background: light-dark(#151515, #e3e3e3);
-}
-
-.public-site.is-agent-expanded .foundation-page-backdrop .foundation-agent__background-shader {
-  width: 100%;
-  height: 100%;
-  opacity: 0.84;
-}
-
 .public-site.is-agent-expanded .foundation-agent,
 .public-site.is-dark-backdrop-active .foundation-agent {
   background: light-dark(#151515, #e3e3e3);
@@ -3252,12 +3211,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .foundation-page-backdrop .foundation-agent__background-shader {
-    opacity: 0.82;
-  }
-}
-
 /* Opening sequence: a quiet white editorial frame, then one dock that grows into
    the research field. Keep this block last so it is the single source of truth
    after the earlier visual experiments in this stylesheet. */
@@ -3274,10 +3227,6 @@
 .public-header .public-wordmark small,
 .public-header .public-navigation {
   color: light-dark(#7c8991, #a7acaf);
-}
-
-.foundation-page-backdrop {
-  display: none;
 }
 
 .foundation-hero {
@@ -3469,10 +3418,6 @@
 
 /* The opened field is a transition moment; the rest of the narrative returns
    to the light editorial surface so the research story stays easy to read. */
-.public-site.is-agent-expanded .foundation-page-backdrop {
-  display: none;
-}
-
 .public-site.is-agent-expanded > main > .foundation-method,
 .public-site.is-agent-expanded > main > .foundation-knowledge,
 .public-site.is-agent-expanded > main > .foundation-graph,
@@ -3590,49 +3535,8 @@
   }
 }
 
-/* Cross-fade the field instead of swapping layers at a scroll threshold. */
-.foundation-page-backdrop {
-  position: fixed;
-  z-index: 0;
-  inset: 0;
-  display: block;
-  visibility: hidden;
-  opacity: 0;
-  pointer-events: none;
-  background: light-dark(#151515, #e3e3e3);
-  transition: opacity 700ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 700ms;
-}
-
-.foundation-page-backdrop .foundation-agent__background-shader {
-  width: 100%;
-  height: 100%;
-  opacity: 0.84;
-}
-
-.public-site.is-agent-scrolling .foundation-page-backdrop {
-  visibility: visible;
-  opacity: 0.72;
-  transition-delay: 0s;
-}
-
-.public-site.is-agent-expanded .foundation-page-backdrop {
-  visibility: visible;
-  display: block;
-  opacity: 0.84;
-  transition: none;
-}
-
 /* Do not tint the page during the partial Dock travel. The color change is
    reserved for the moment the field has actually reached the viewport edges. */
-.public-site.is-agent-scrolling:not(.is-agent-expanded) .foundation-page-backdrop {
-  visibility: hidden;
-  opacity: 0;
-}
-
-.public-site:not(.is-agent-expanded) .foundation-page-backdrop {
-  transition: opacity 700ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 700ms;
-}
-
 .public-site.is-agent-expanded > main > .foundation-method,
 .public-site.is-agent-expanded > main > .foundation-knowledge,
 .public-site.is-agent-expanded > main > .foundation-graph,
@@ -3644,12 +3548,6 @@
 
 /* The field ends before the editorial narrative begins. A light paper surface
    takes over the whole viewport; no gray shader leaks into the later sections. */
-.public-site.is-agent-expanded .foundation-page-backdrop {
-  visibility: visible;
-  opacity: 1;
-  transition: none;
-}
-
 .public-site.is-agent-expanded > main > .foundation-method,
 .public-site.is-agent-expanded > main > .foundation-knowledge,
 .public-site.is-agent-expanded > main > .foundation-graph,
@@ -3967,34 +3865,6 @@
   inset: 0 calc(50% - 50vw);
   background: light-dark(#f6f7f7, #1a1b1b);
   content: '';
-}
-
-/* One fixed field carries the Agent into the method chapter without a visual
-   seam. The local Agent canvas hands off only after it reaches full screen. */
-.foundation-page-backdrop {
-  position: fixed;
-  z-index: 0;
-  inset: 0;
-  display: block;
-  visibility: hidden;
-  overflow: hidden;
-  pointer-events: none;
-  opacity: 0;
-  background: light-dark(#151515, #e3e3e3);
-  transition: opacity 320ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 320ms;
-}
-
-.foundation-page-backdrop .foundation-agent__background-shader {
-  width: 100%;
-  height: 100%;
-  opacity: 0.94;
-}
-
-.public-site.is-agent-expanded .foundation-page-backdrop {
-  display: block;
-  visibility: visible;
-  opacity: 1;
-  transition: opacity 320ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .foundation-agent__field {
