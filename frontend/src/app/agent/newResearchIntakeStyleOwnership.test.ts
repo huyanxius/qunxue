@@ -20,7 +20,10 @@ function selectors(source: string) {
 }
 
 const route = selectors(read('./new-research-intake.css'))
-const agent = selectors(read('./new-research-workspace.css'))
+const agent = new Set([
+  ...selectors(read('./new-research-workspace.css')),
+  ...selectors(read('./agent-conversation-history.css')),
+])
 
 it('keeps route layout and intake styles outside the shared conversation stylesheet', () => {
   const page = read('./NewResearchWorkspacePage.tsx')
@@ -28,6 +31,7 @@ it('keeps route layout and intake styles outside the shared conversation stylesh
   expect(page).toContain("import './new-research-intake.css'")
   expect(page).not.toContain("import './new-research-workspace.css'")
   expect(conversation).toContain("import './new-research-workspace.css'")
+  expect(conversation).toContain("import './agent-conversation-history.css'")
   expect(conversation).not.toContain("import './new-research-intake.css'")
   for (const name of [
     'new-research__workspace', 'new-research__map-column', 'new-research__entry-actions',
