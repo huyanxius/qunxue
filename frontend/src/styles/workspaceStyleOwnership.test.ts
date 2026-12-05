@@ -14,6 +14,9 @@ const sheets = globSync('**/*.css', { cwd: source }).map((path) => {
 })
 const base = 'styles/base.css'
 const theme = 'styles/theme.css'
+const controls = 'ui/workspace-controls.css'
+const method = 'modules/research-method/research-method.css'
+const materials = 'modules/research-materials/research-materials.css'
 const compatibility = 'styles/tokens.css'
 const archive = 'modules/research-exchange/research-exchange.css'
 const home = 'app/home/app-home.css'
@@ -97,11 +100,11 @@ it('owns the workbench and recent-research focus color once, with the legacy fal
 })
 
 it('keeps the shared workspace button and its states out of leaf stylesheets and CSS layers', () => {
-  const common = ownRule(theme, '.qx-button')
-  const hover = ownRule(theme, '.qx-button:hover:not(:disabled)')
-  ownRule(theme, '.qx-button:disabled')
-  const primary = ownRule(theme, '.qx-button--primary')
-  const primaryHover = ownRule(theme, '.qx-button--primary:hover:not(:disabled)')
+  const common = ownRule(controls, '.qx-button')
+  const hover = ownRule(controls, '.qx-button:hover:not(:disabled)')
+  ownRule(controls, '.qx-button:disabled')
+  const primary = ownRule(controls, '.qx-button--primary')
+  const primaryHover = ownRule(controls, '.qx-button--primary:hover:not(:disabled)')
 
   // Only equal-specificity pairs need this ordering. Scoped consumers (such as
   // the archive label and method history controls) can still add local rules.
@@ -218,4 +221,55 @@ it('keeps every Qunxue default motion role in its semantic owner, outside the ut
       { file: compatibility, source: ':root' },
     ])
   }
+})
+
+it('loads the native workspace controls exactly once from the existing theme entry', () => {
+  const imports: string[] = []
+  for (const { file, css } of sheets) {
+    css.walkAtRules('import', (rule) => {
+      if (rule.params.includes('workspace-controls.css')) imports.push(file)
+    })
+  }
+  expect(imports).toEqual([theme])
+  ownRule(controls, '.qx-notice-surface')
+})
+
+function rejectLocalPaint(file: string, matches: (selector: string) => boolean, properties: RegExp) {
+  const css = sheets.find((sheet) => sheet.file === file)?.css
+  if (!css) throw new Error('Missing workspace stylesheet: ' + file)
+  const declarations: string[] = []
+  css.walkRules((rule) => {
+    if (!selectors(rule.selector).some(matches)) return
+    rule.walkDecls(properties, (declaration) => {
+      declarations.push(rule.selector + ' | ' + declaration.prop)
+    })
+  })
+  expect(declarations).toEqual([])
+}
+
+it('owns method and archive danger paint once without owning local notice layout', () => {
+  const danger = ownRule(controls, '.qx-notice-surface.qx-notice-surface--danger')
+  expect(onlyValue(danger, 'color')).toBe('var(--qx-color-danger)')
+  const tint = ownRule(controls, '.qx-notice-surface.qx-notice-surface--danger-tint')
+  expect(onlyValue(tint, 'background')).toBe('var(--qx-color-danger-soft)')
+  const paint = /^(color|background(?:-color)?)$/
+  rejectLocalPaint(archive, (selector) =>
+    selector.includes('.research-exchange__notice') && /\.is-error|--danger/.test(selector), paint)
+  rejectLocalPaint(method, (selector) => selector.includes('.research-method__error'), paint)
+})
+
+it('owns native field paint once while retaining native disabled and focus behavior', () => {
+  const field = ownRule(controls, '.qx-native-field:is(input, select, textarea)')
+  const strong = ownRule(controls, '.qx-native-field--strong:is(input, select, textarea)')
+  expect(field.root().index(field)).toBeLessThan(strong.root().index(strong))
+  expect(valueParts(onlyValue(field, 'border'))).toContain('var(--qx-color-rule)')
+  expect(onlyValue(field, 'border-radius')).toBe('var(--qx-radius-control)')
+  expect(onlyValue(field, 'color')).toBe('var(--qx-color-ink)')
+  expect(onlyValue(field, 'background')).toBe('var(--qx-color-surface)')
+  expect(onlyValue(strong, 'border-color')).toBe('var(--qx-color-rule-strong)')
+  const paint = /^(border(?:-.+)?|color|background(?:-color)?)$/
+  rejectLocalPaint(method, (selector) => /^\.research-method (select|textarea)$/.test(selector), paint)
+  rejectLocalPaint(materials, (selector) => /^\.(qx-field (input|textarea)|qx-annotation__context input)$/.test(selector), paint)
+  expect(onlyValue(ownRule(method, '.research-method select:disabled'), 'color')).toBe('var(--qx-color-muted)')
+  expect(valueParts(onlyValue(ownRule(materials, '.qx-field textarea:focus-visible'), 'outline'))).toContain('var(--qx-color-accent)')
 })
