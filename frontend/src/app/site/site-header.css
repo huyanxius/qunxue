@@ -1,6 +1,50 @@
 @import "./public-site-focus.css";
 @import "./public-site-ink.css";
 
+.public-header {
+  position: absolute;
+  z-index: 20;
+  top: 0;
+  right: 0;
+  left: 0;
+}
+
+.public-header {
+  position: fixed;
+  z-index: 50;
+  top: 0;
+  right: 0;
+  left: 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.public-site.is-agent-scrolling .public-header {
+  background: transparent;
+}
+
+.public-site.is-agent-scrolling:not(.is-agent-header-inverted) .public-header {
+  border-bottom: 1px solid light-dark(rgb(21 21 21 / 8%), rgb(158 158 158 / 0.08));
+  background: light-dark(rgb(246 247 247 / 96%), rgb(26 27 27 / 0.96));
+  box-shadow: 0 8px 24px rgb(32 48 56 / 5%);
+}
+
+.public-header,
+.public-site.is-agent-scrolling:not(.is-agent-header-inverted) .public-header {
+  border-bottom: 0;
+  background: light-dark(rgb(246 247 247 / 28%), rgb(26 27 27 / 0.28));
+  box-shadow: none;
+  -webkit-backdrop-filter: blur(18px) saturate(0.82);
+  backdrop-filter: blur(18px) saturate(0.82);
+}
+
+.public-site.is-agent-header-inverted .public-header {
+  border-bottom: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
 .site-header {
   --site-ink: var(--qx-public-site-ink);
   --site-muted: var(--qx-public-site-muted);

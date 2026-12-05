@@ -7,24 +7,6 @@
   background: light-dark(#f6f7f7, #1a1b1b);
 }
 
-.public-header {
-  position: absolute;
-  z-index: 20;
-  top: 0;
-  right: 0;
-  left: 0;
-}
-
-.public-header__inner {
-  display: flex;
-  width: min(var(--public-width), calc(100% - 2 * var(--public-gutter)));
-  min-height: 92px;
-  align-items: center;
-  justify-content: space-between;
-  margin: 0 auto;
-  animation: public-header-in 520ms var(--ease) both;
-}
-
 .public-wordmark {
   display: inline-flex;
   gap: 12px;
@@ -54,41 +36,6 @@
   font-size: 0.48rem;
   font-weight: 680;
   letter-spacing: 0.2em;
-}
-
-.public-navigation {
-  display: flex;
-  gap: clamp(18px, 3vw, 42px);
-  align-items: center;
-  font-size: 0.76rem;
-}
-
-.public-navigation a {
-  min-height: 44px;
-  display: inline-flex;
-  align-items: center;
-  color: light-dark(#52636e, #a3adb3);
-  text-decoration: none;
-}
-
-.public-navigation a:hover {
-  color: light-dark(#204f74, #b4c9da);
-}
-
-.public-navigation__account {
-  position: relative;
-  padding-left: 22px;
-}
-
-.public-navigation__account::before {
-  position: absolute;
-  left: 0;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: light-dark(#3e7cb1, #6f94b4);
-  box-shadow: 0 0 0 5px rgb(62 124 177 / 10%);
-  content: '';
 }
 
 .foundation-hero {
@@ -1166,12 +1113,7 @@
   background: light-dark(#fff, #212121);
 }
 
-.public-header__inner {
-  min-height: 76px;
-}
-
-.public-wordmark,
-.public-navigation a {
+.public-wordmark {
   color: var(--foundation-ink);
 }
 
@@ -1187,29 +1129,8 @@
   letter-spacing: 0.08em;
 }
 
-.public-wordmark small,
-.public-navigation {
+.public-wordmark small {
   color: var(--foundation-muted);
-}
-
-.public-navigation {
-  font-size: 0.7rem;
-}
-
-.public-navigation a:hover {
-  color: var(--foundation-amber);
-}
-
-.public-navigation__account {
-  min-height: 36px;
-  padding: 0 17px;
-  border-radius: 999px;
-  color: light-dark(#fff, #212121) !important;
-  background: var(--foundation-ink);
-}
-
-.public-navigation__account::before {
-  content: none;
 }
 
 .foundation-hero {
@@ -2198,11 +2119,6 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes public-header-in {
-  from { opacity: 0; transform: translateY(-12px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
 @keyframes foundation-section-in {
   from { opacity: 0.2; transform: translateY(54px); }
   to { opacity: 1; transform: translateY(0); }
@@ -2423,23 +2339,13 @@
     --public-gutter: 20px;
   }
 
-  .public-header__inner {
-    min-height: 72px;
-  }
-
   .public-wordmark img {
     width: 32px;
     height: 32px;
   }
 
-  .public-wordmark small,
-  .public-navigation > a:first-child,
-  .public-navigation > a:nth-child(2) {
+  .public-wordmark small {
     display: none;
-  }
-
-  .public-navigation__account {
-    padding-left: 18px;
   }
 
   .foundation-hero {
@@ -2699,7 +2605,6 @@
     transform: translate3d(-18%, 0, 0);
   }
 
-  .public-header__inner,
   .foundation-hero__copy,
   .foundation-hero__demo {
     animation: none;
@@ -3098,16 +3003,6 @@
   color: light-dark(rgb(245 245 240 / 82%), rgb(27 27 26 / 0.82));
 }
 
-.public-header .public-wordmark,
-.public-header .public-navigation a {
-  color: light-dark(#f5f5f0, #1b1b1a);
-}
-
-.public-header .public-wordmark small,
-.public-header .public-navigation {
-  color: light-dark(rgb(245 245 240 / 62%), rgb(27 27 26 / 0.62));
-}
-
 /* The opening frame is a white editorial page; the Agent begins as a dock. */
 .public-site.is-agent-expanded .foundation-agent,
 .public-site.is-dark-backdrop-active .foundation-agent {
@@ -3217,16 +3112,6 @@
 .public-site {
   overflow-x: clip;
   background: light-dark(#f6f7f7, #1a1b1b);
-}
-
-.public-header .public-wordmark,
-.public-header .public-navigation a {
-  color: light-dark(#24343e, #bdc9d1);
-}
-
-.public-header .public-wordmark small,
-.public-header .public-navigation {
-  color: light-dark(#7c8991, #a7acaf);
 }
 
 .foundation-hero {
@@ -3473,45 +3358,6 @@
 .public-site.is-agent-expanded .foundation-closing h2,
 .public-site.is-agent-expanded .foundation-closing__signature-word {
   color: var(--foundation-ink);
-}
-
-/* The navigation is a persistent layer, not part of the scrolling story. */
-.public-header {
-  position: fixed;
-  z-index: 50;
-  top: 0;
-  right: 0;
-  left: 0;
-  background: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
-.public-header__inner {
-  min-height: 84px;
-}
-
-.public-site.is-agent-scrolling .public-header {
-  background: transparent;
-}
-
-.public-site.is-agent-header-inverted .public-header .public-wordmark,
-.public-site.is-agent-header-inverted .public-header .public-navigation a:not(.public-navigation__account) {
-  color: light-dark(#f5f5f0, #1b1b1a);
-}
-
-.public-site.is-agent-header-inverted .public-header .public-wordmark small,
-.public-site.is-agent-header-inverted .public-header .public-navigation {
-  color: light-dark(rgb(245 245 240 / 66%), rgb(27 27 26 / 0.66));
-}
-
-.public-site.is-agent-header-inverted .public-header .public-wordmark img {
-  filter: brightness(0) invert(1);
-}
-
-.public-site.is-agent-header-inverted .public-header .public-navigation__account {
-  color: light-dark(#151515, #e3e3e3) !important;
-  background: light-dark(rgb(245 245 240 / 94%), rgb(27 27 26 / 0.94));
 }
 
 /* Keep the original scroll narrative alive after the visual reframe. */
@@ -3761,12 +3607,6 @@
   .foundation-agent__dialog {
     width: calc(100% - 32px);
   }
-}
-
-.public-site.is-agent-scrolling:not(.is-agent-header-inverted) .public-header {
-  border-bottom: 1px solid light-dark(rgb(21 21 21 / 8%), rgb(158 158 158 / 0.08));
-  background: light-dark(rgb(246 247 247 / 96%), rgb(26 27 27 / 0.96));
-  box-shadow: 0 8px 24px rgb(32 48 56 / 5%);
 }
 
 /* The dark research field continues through the complete method chapter.
@@ -4193,35 +4033,6 @@
   background: var(--foundation-amber);
 }
 
-/* Keep the navigation as a full-width top rail, with the original glass
-   treatment revealing the field underneath. */
-.public-header,
-.public-site.is-agent-scrolling:not(.is-agent-header-inverted) .public-header {
-  border-bottom: 0;
-  background: light-dark(rgb(246 247 247 / 28%), rgb(26 27 27 / 0.28));
-  box-shadow: none;
-  -webkit-backdrop-filter: blur(18px) saturate(0.82);
-  backdrop-filter: blur(18px) saturate(0.82);
-}
-
-.public-header__inner {
-  min-height: 84px;
-  margin-top: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
-.public-site.is-agent-header-inverted .public-header {
-  border-bottom: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .foundation-knowledge__paper-flow {
     display: none;
@@ -4230,11 +4041,6 @@
 
 /* The Agent and method chapter use a dark field in both appearances. Keep
    their content readable when a preview overrides the system color scheme. */
-@media (prefers-color-scheme: dark) {
-  .public-header .public-wordmark img {
-    filter: brightness(0) invert(.9);
-  }
-}
 
 .foundation-agent__dialog {
   border-color: light-dark(rgb(255 255 255 / 18%), rgb(239 232 219 / 20%));
