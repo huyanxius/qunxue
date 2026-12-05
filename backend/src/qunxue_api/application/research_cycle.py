@@ -5,12 +5,16 @@ from uuid import UUID
 
 from qunxue_api.application.research_analysis import ResearchAnalysisApplication
 from qunxue_api.modules.research_cycle import (
+    CycleArchiveBasis,
+    CycleArchiveProfile,
     ResearchCycleRepository,
     ResearchCycleService,
     ResearchCycleSnapshot,
 )
 from qunxue_api.modules.research_intake import ResearchTaskNotFound, ResearchTaskRepository
 from qunxue_api.modules.research_materials import (
+    DeidentificationStatus,
+    ProfessionalArchiveBasis,
     ProfessionalArchiveBasisReader,
     ResearchMaterialRepository,
 )
@@ -57,7 +61,7 @@ class ResearchCycleApplication:
                 analysis=analysis,
                 theory_plan=self._get_theory_plan_for_task(task_id),
                 materials=materials,
-                archive_basis=archive_basis,
+                archive_basis=_cycle_archive_basis(archive_basis),
             )
         )
         self._commit()
@@ -66,3 +70,20 @@ class ResearchCycleApplication:
     def versions(self, *, user_id: UUID, task_id: UUID) -> tuple[ResearchCycleSnapshot, ...]:
         self._analysis.formal_handoff(user_id=user_id, task_id=task_id)
         return self._snapshots.list_versions(task_id)
+
+
+def _cycle_archive_basis(archive: ProfessionalArchiveBasis) -> CycleArchiveBasis:
+    return CycleArchiveBasis(
+        profiles=tuple(
+            CycleArchiveProfile(
+                consent_scope=profile.consent_scope.value,
+                sensitivity_level=profile.sensitivity.value,
+                pending_deidentification=(
+                    profile.deidentification_status is DeidentificationStatus.PENDING
+                ),
+            )
+            for profile in archive.profiles
+        ),
+        case_material_coverage=tuple((case.name, len(case.material_ids)) for case in archive.cases),
+        sampling_batches=tuple(batch.name for batch in archive.batches),
+    )

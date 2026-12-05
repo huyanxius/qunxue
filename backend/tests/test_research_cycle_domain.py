@@ -20,6 +20,8 @@ from qunxue_api.modules.research_analysis import (
     ResearchAnalysisHandoff,
 )
 from qunxue_api.modules.research_cycle import (
+    CycleArchiveBasis,
+    CycleArchiveProfile,
     CycleEvidenceKind,
     GapDestination,
     ReportingCoverageStatus,
@@ -27,19 +29,10 @@ from qunxue_api.modules.research_cycle import (
 )
 from qunxue_api.modules.research_intake import ConfirmedPhenomenonSnapshot
 from qunxue_api.modules.research_materials import (
-    ConsentScope,
-    DeidentificationStatus,
-    MaterialArchiveProfile,
     MaterialKind,
     MaterialLocator,
     MaterialStatus,
-    ModelProcessingScope,
-    ProfessionalArchiveBasis,
-    ResearchCase,
     ResearchMaterial,
-    ResearchRole,
-    ResearchStage,
-    SensitivityLevel,
 )
 from qunxue_api.modules.theory_matching import (
     CandidateContentStatus,
@@ -251,30 +244,11 @@ def _material() -> ResearchMaterial:
     )
 
 
-def _archive_basis() -> ProfessionalArchiveBasis:
-    material_id = UUID("20000000-0000-0000-0000-000000000188")
-    profile = MaterialArchiveProfile.create(
-        material_id=material_id,
-        user_id=_USER,
-        task_id=_TASK,
-        research_role=ResearchRole.EMPIRICAL_MATERIAL,
-        specific_type="半结构访谈",
-        stage=ResearchStage.ANALYSIS,
-        sensitivity=SensitivityLevel.SENSITIVE,
-        consent_scope=ConsentScope.PROJECT_ONLY,
-        deidentification_status=DeidentificationStatus.PENDING,
-        model_processing_scope=ModelProcessingScope.MANUAL_ONLY,
-        now=_NOW,
+def _archive_basis() -> CycleArchiveBasis:
+    return CycleArchiveBasis(
+        profiles=(CycleArchiveProfile("project_only", "sensitive", True),),
+        case_material_coverage=(("家庭甲", 1),),
     )
-    case = ResearchCase.create(
-        user_id=_USER,
-        task_id=_TASK,
-        name="家庭甲",
-        attributes={"社区": "甲区"},
-        material_ids=(material_id,),
-        now=_NOW,
-    )
-    return ProfessionalArchiveBasis(profiles=(profile,), cases=(case,))
 
 
 def _theory_plan() -> ConfirmedTheoryPlanSnapshot:
