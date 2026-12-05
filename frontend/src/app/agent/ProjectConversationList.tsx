@@ -4,7 +4,6 @@ import { Link } from 'react-router'
 import { groupProjectConversations } from '../../modules/research-projects'
 import type { AgentConversationSummary } from '../../modules/research-agent'
 import { useAppLocale } from '../../i18n/appLocale'
-import './project-conversation-list.css'
 import { ProjectActionsMenu } from './ProjectActionsMenu'
 import { agentProjectShellCopy } from './projectShellCopy'
 
