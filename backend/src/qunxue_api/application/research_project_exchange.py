@@ -11,6 +11,11 @@ from enum import Enum
 from typing import Protocol
 from uuid import UUID
 
+from qunxue_api.application.analysis_annotation_sources import (
+    annotation_anchor,
+    archive_anchor_sources,
+    project_annotation_source,
+)
 from qunxue_api.modules.research_analysis import (
     AnalysisAnnotation,
     AnalysisCode,
@@ -46,7 +51,6 @@ from qunxue_api.modules.research_intake import (
 )
 from qunxue_api.modules.research_materials import (
     MaterialParseVersion,
-    MaterialStatus,
     ProfessionalMaterialArchive,
     ResearchMaterial,
 )
@@ -424,12 +428,6 @@ class ResearchProjectExchangeApplication:
             )
             is not None
         }
-        # The exported view must not advertise a confirmed deletion as a live source.
-        deleted_material_ids = {
-            material.material_id
-            for material in materials
-            if material.status is MaterialStatus.DELETED
-        }
         # Both JSON locations use the same owner-visible latest snapshots.
         documents = self._list_documents_for_task(user_id=user_id, task=task)
         document_payloads = [_domain_payload(document) for document in documents]
@@ -437,23 +435,28 @@ class ResearchProjectExchangeApplication:
             _domain_payload(snapshot)
             for snapshot in self._cycles.list_versions(task.task_id)
         ]
+        archive = self._professional_archive.snapshot(
+            user_id=task.user_id, task_id=task.task_id
+        )
+        annotations = self._analysis.list_annotations(user_id=task.user_id, task_id=task.task_id)
+        sources = archive_anchor_sources(
+            user_id=task.user_id,
+            task_id=task.task_id,
+            annotations=annotations,
+            materials=materials,
+            parses=parses,
+        )
         return (
             self._project_mapper(
                 task=task,
                 materials=materials,
                 parses=parses,
-                archive=self._professional_archive.snapshot(
-                    user_id=task.user_id,
-                    task_id=task.task_id,
-                ),
+                archive=archive,
                 annotations=tuple(
-                    annotation.source_tombstone(reason="source_deleted")
-                    if annotation.material_id in deleted_material_ids
-                    else annotation
-                    for annotation in self._analysis.list_annotations(
-                        user_id=task.user_id,
-                        task_id=task.task_id,
+                    project_annotation_source(
+                        annotation, sources.get(annotation_anchor(annotation))
                     )
+                    for annotation in annotations
                 ),
                 codes=self._analysis.list_codes(user_id=task.user_id, task_id=task.task_id),
                 memos=self._analysis.list_memos(user_id=task.user_id, task_id=task.task_id),
