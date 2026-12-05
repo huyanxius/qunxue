@@ -34,8 +34,7 @@ from qunxue_api.modules.research_materials import (
     MaterialLocator,
     MaterialStatus,
     ModelProcessingScope,
-    ProfessionalMaterialArchive,
-    ProfessionalMaterialArchiveView,
+    ProfessionalArchiveBasis,
     ResearchCase,
     ResearchMaterial,
     ResearchRole,
@@ -118,7 +117,7 @@ def test_cycle_projects_only_confirmed_analysis_and_traceable_theory_gaps() -> N
         analysis=handoff,
         theory_plan=_theory_plan(),
         materials=(_material(),),
-        archive=_archive(),
+        archive_basis=_archive_basis(),
     )
 
     assert snapshot.analysis_content_hash == handoff.content_hash
@@ -158,7 +157,7 @@ def test_cycle_auto_projects_project_facts_and_non_blocking_reporting_hints() ->
         ),
         theory_plan=None,
         materials=(_material(),),
-        archive=_archive(),
+        archive_basis=_archive_basis(),
     )
 
     assert snapshot.project_facts.material_count == 1
@@ -200,7 +199,7 @@ def test_research_cycle_contract_serializes_versions_hints_and_map_patch() -> No
         ),
         theory_plan=None,
         materials=(_material(),),
-        archive=_archive(),
+        archive_basis=_archive_basis(),
     )
 
     payload = ResearchCycleResponse.from_domain(snapshot).model_dump(mode="json")
@@ -252,7 +251,7 @@ def _material() -> ResearchMaterial:
     )
 
 
-def _archive() -> ProfessionalMaterialArchiveView:
+def _archive_basis() -> ProfessionalArchiveBasis:
     material_id = UUID("20000000-0000-0000-0000-000000000188")
     profile = MaterialArchiveProfile.create(
         material_id=material_id,
@@ -275,10 +274,7 @@ def _archive() -> ProfessionalMaterialArchiveView:
         material_ids=(material_id,),
         now=_NOW,
     )
-    return ProfessionalMaterialArchiveView(
-        archive=ProfessionalMaterialArchive(profiles=(profile,), cases=(case,)),
-        inventory=None,  # type: ignore[arg-type]
-    )
+    return ProfessionalArchiveBasis(profiles=(profile,), cases=(case,))
 
 
 def _theory_plan() -> ConfirmedTheoryPlanSnapshot:

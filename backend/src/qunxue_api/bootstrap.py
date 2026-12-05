@@ -907,11 +907,8 @@ def create_app(
                 session, task_repository=task_repository
             ),
             materials=material_repository,
-            professional_materials=ProfessionalMaterialsApplication(
-                archive=SqliteProfessionalMaterialRepository(session),
-                materials=material_repository,
-                research_tasks=task_repository,
-            ),
+            archive_basis=SqliteProfessionalMaterialRepository(session),
+            research_tasks=task_repository,
             get_theory_plan_for_task=matches.get_confirmed_plan_for_task,
             snapshots=SqliteResearchCycleRepository(session),
         )

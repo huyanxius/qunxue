@@ -3,14 +3,17 @@
 from collections.abc import Callable
 from uuid import UUID
 
-from qunxue_api.application.professional_materials import ProfessionalMaterialsApplication
 from qunxue_api.application.research_analysis import ResearchAnalysisApplication
 from qunxue_api.modules.research_cycle import (
     ResearchCycleRepository,
     ResearchCycleService,
     ResearchCycleSnapshot,
 )
-from qunxue_api.modules.research_materials import ResearchMaterialRepository
+from qunxue_api.modules.research_intake import ResearchTaskNotFound, ResearchTaskRepository
+from qunxue_api.modules.research_materials import (
+    ProfessionalArchiveBasisReader,
+    ResearchMaterialRepository,
+)
 from qunxue_api.modules.theory_matching import ConfirmedTheoryPlanSnapshot
 
 
@@ -20,14 +23,16 @@ class ResearchCycleApplication:
         *,
         analysis: ResearchAnalysisApplication,
         materials: ResearchMaterialRepository,
-        professional_materials: ProfessionalMaterialsApplication,
+        archive_basis: ProfessionalArchiveBasisReader,
+        research_tasks: ResearchTaskRepository,
         get_theory_plan_for_task: Callable[[UUID], ConfirmedTheoryPlanSnapshot | None],
         snapshots: ResearchCycleRepository,
         commit: Callable[[], None] | None = None,
     ) -> None:
         self._analysis = analysis
         self._materials = materials
-        self._professional_materials = professional_materials
+        self._archive_basis = archive_basis
+        self._research_tasks = research_tasks
         self._get_theory_plan_for_task = get_theory_plan_for_task
         self._snapshots = snapshots
         self._commit = commit or (lambda: None)
@@ -41,7 +46,9 @@ class ResearchCycleApplication:
             limit=500,
             offset=0,
         )
-        archive = self._professional_materials.get_archive(
+        if self._research_tasks.get(task_id, user_id) is None:
+            raise ResearchTaskNotFound(str(task_id))
+        archive_basis = self._archive_basis.snapshot_basis(
             user_id=user_id,
             task_id=task_id,
         )
@@ -50,7 +57,7 @@ class ResearchCycleApplication:
                 analysis=analysis,
                 theory_plan=self._get_theory_plan_for_task(task_id),
                 materials=materials,
-                archive=archive,
+                archive_basis=archive_basis,
             )
         )
         self._commit()

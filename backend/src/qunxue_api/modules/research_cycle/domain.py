@@ -21,7 +21,7 @@ from qunxue_api.modules.research_analysis import (
 )
 from qunxue_api.modules.research_materials import (
     MaterialKind,
-    ProfessionalMaterialArchiveView,
+    ProfessionalArchiveBasis,
     ResearchMaterial,
 )
 from qunxue_api.modules.theory_matching import ConfirmedTheoryPlanSnapshot
@@ -131,11 +131,11 @@ class ResearchCycleService:
         analysis: ResearchAnalysisHandoff,
         theory_plan: ConfirmedTheoryPlanSnapshot | None,
         materials: tuple[ResearchMaterial, ...],
-        archive: ProfessionalMaterialArchiveView,
+        archive_basis: ProfessionalArchiveBasis,
     ) -> ResearchCycleSnapshot:
         evidence = self.analysis_evidence(analysis)
         gaps = _gap_suggestions(analysis=analysis, theory_plan=theory_plan)
-        facts = _project_facts(analysis=analysis, materials=materials, archive=archive)
+        facts = _project_facts(analysis=analysis, materials=materials, archive_basis=archive_basis)
         hints = _reporting_hints(facts=facts, materials=materials)
         map_patch = _research_map_patch(gaps)
         payload = {
@@ -341,22 +341,27 @@ def _gap(
     )
 
 
-def _project_facts(*, analysis, materials, archive) -> ProjectResearchFacts:
+def _project_facts(
+    *,
+    analysis: ResearchAnalysisHandoff,
+    materials: tuple[ResearchMaterial, ...],
+    archive_basis: ProfessionalArchiveBasis,
+) -> ProjectResearchFacts:
     material_counts = _counts(item.material_kind.value for item in materials)
-    profiles = archive.archive.profiles
+    profiles = archive_basis.profiles
     return ProjectResearchFacts(
         material_count=len(materials),
         material_kinds=material_counts,
-        case_count=len(archive.archive.cases),
+        case_count=len(archive_basis.cases),
         case_material_coverage=tuple(
-            (item.name, len(item.material_ids)) for item in archive.archive.cases
+            (item.name, len(item.material_ids)) for item in archive_basis.cases
         ),
         consent_scopes=_counts(item.consent_scope.value for item in profiles),
         sensitivity_levels=_counts(item.sensitivity.value for item in profiles),
         pending_deidentification_count=sum(
             item.deidentification_status.value == "pending" for item in profiles
         ),
-        sampling_batches=tuple(item.name for item in archive.archive.batches),
+        sampling_batches=tuple(item.name for item in archive_basis.batches),
         analysis_counts=(
             ("codes", len(analysis.codes)),
             ("memos", len(analysis.memos)),
