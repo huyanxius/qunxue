@@ -168,3 +168,54 @@ it('never lets root semantic tokens depend on their legacy aliases', () => {
 
   expect([...reverseEdges], 'semantic token → legacy alias creates a reverse dependency').toEqual([])
 })
+
+const textRoleBridge = {
+  body: 'workbench-body',
+  locator: 'dense-locator',
+  meta: 'meta',
+  reading: 'reading',
+  title: 'title',
+  section: 'section',
+  heading: 'heading',
+  eyebrow: 'eyebrow',
+}
+
+function defaultDeclarations(name: string) {
+  const defaults: { file: string; source: string; value: string }[] = []
+  for (const { file, css } of sheets) {
+    css.walkDecls(name, (decl) => {
+      const owner = decl.parent
+      if (owner?.parent?.type !== 'root') return
+      if (owner.type === 'rule' && owner.selector.includes(':root') && selectors(owner.selector).includes(':root')) {
+        defaults.push({ file, source: ':root', value: decl.value })
+      }
+      if (owner.type === 'atrule' && owner.name === 'theme') {
+        defaults.push({ file, source: '@theme ' + owner.params, value: decl.value })
+      }
+    })
+  }
+  return defaults
+}
+
+it('uses one semantic owner for both sizes and line heights exposed through Tailwind', () => {
+  for (const [utility, semantic] of Object.entries(textRoleBridge)) {
+    for (const suffix of ['', '--line-height']) {
+      const variable = '--text-' + utility + suffix
+      const token = '--qx-text-' + semantic + suffix
+      expect(defaultDeclarations(variable), variable).toEqual([
+        { file: theme, source: '@theme static', value: 'var(' + token + ')' },
+      ])
+      expect(defaultDeclarations(token).map(({ file, source }) => ({ file, source })), token).toEqual([
+        { file: compatibility, source: ':root' },
+      ])
+    }
+  }
+})
+
+it('keeps every Qunxue default motion role in its semantic owner, outside the utility sheet', () => {
+  for (const name of ['--qx-motion-fast', '--qx-motion-base', '--qx-motion-slow', '--qx-ease', '--qx-ease-standard']) {
+    expect(defaultDeclarations(name).map(({ file, source }) => ({ file, source })), name).toEqual([
+      { file: compatibility, source: ':root' },
+    ])
+  }
+})
