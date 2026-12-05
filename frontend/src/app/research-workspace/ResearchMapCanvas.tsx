@@ -22,6 +22,7 @@ import {
   Position,
   ReactFlow,
   type Edge,
+  type FitViewOptions,
   type Node,
   type NodeProps,
   type ReactFlowInstance,
@@ -68,6 +69,10 @@ type ArgumentNodeData = {
 
 type ArgumentFlowNode = Node<ArgumentNodeData, 'argument'>
 type FocusDepth = 1 | 2 | 'all'
+
+function fitCanvasView(flow: ReactFlowInstance<ArgumentFlowNode, Edge> | null, options: FitViewOptions<ArgumentFlowNode>) {
+  void flow?.fitView(prefersReducedMotion() ? { ...options, duration: 0 } : options)
+}
 
 const EMPTY_EXPANDED_NODE_CONTENT: Readonly<Record<string, ReactNode>> = {}
 const ExpandedNodeContentContext = createContext<Readonly<Record<string, ReactNode>>>(EMPTY_EXPANDED_NODE_CONTENT)
@@ -206,7 +211,7 @@ export function ResearchMapCanvas({
     positionsRef.current = arrangeResearchCanvas(projection.nodes, positionsRef.current)
     if (!hasFitted.current && projection.nodes.length) {
       hasFitted.current = true
-      requestAnimationFrame(() => { void flowRef.current?.fitView({ padding: 0.15, maxZoom: 0.9, duration: 300 }) })
+      requestAnimationFrame(() => fitCanvasView(flowRef.current, { padding: 0.15, maxZoom: 0.9, duration: 300 }))
     }
   }, [projection.nodes, layoutRevision])
 
@@ -368,7 +373,7 @@ export function ResearchMapCanvas({
                     <section key={kind}>
                       <h3>{kindLabels[kind]}<span>{counts[kind]}</span></h3>
                       {projection.nodes.filter((node) => node.kind === kind).map((node) => (
-                        <button type="button" key={node.id} className={node.id === selectedNodeId ? 'is-selected' : ''} onClick={() => { selectNode(node); setListOpen(false); void flowRef.current?.fitView({ nodes: [{ id: node.id }], padding: .4, maxZoom: .95, duration: prefersReducedMotion() ? 0 : 250 }) }}><i className={`is-${kind}`} /><span>{node.title}</span></button>
+                        <button type="button" key={node.id} className={node.id === selectedNodeId ? 'is-selected' : ''} onClick={() => { selectNode(node); setListOpen(false); fitCanvasView(flowRef.current, { nodes: [{ id: node.id }], padding: .4, maxZoom: .95, duration: 250 }) }}><i className={`is-${kind}`} /><span>{node.title}</span></button>
                       ))}
                     </section>
                   ) : null)}

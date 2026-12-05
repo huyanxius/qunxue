@@ -180,3 +180,40 @@ it('uses the current reduced-motion setting only when locating the same director
   }
 })
 
+
+it('reads motion preference when the initial or manually queued fit runs', () => {
+  let reducedMotion = true
+  const motion = new EventTarget()
+  Object.defineProperty(motion, 'matches', { get: () => reducedMotion })
+  vi.stubGlobal('matchMedia', (query: string) => query === '(prefers-reduced-motion: reduce)'
+    ? motion : Object.assign(new EventTarget(), { matches: false }))
+
+  const queuedFrames: FrameRequestCallback[] = []
+  vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => queuedFrames.push(frame))
+  render(<ResearchMapCanvas projection={projection} />)
+  const reset = screen.getByRole('button', { name: '重新整理画布' })
+  const bounds = { padding: 0.15, maxZoom: 0.9 }
+
+  function flushFit(duration: number, count: number) {
+    expect(queuedFrames).toHaveLength(1)
+    queuedFrames.shift()!(0)
+    expect(fitView).toHaveBeenCalledTimes(count)
+    expect(fitView).toHaveBeenLastCalledWith({ ...bounds, duration })
+  }
+
+  flushFit(0, 1)
+
+  reducedMotion = false
+  motion.dispatchEvent(new Event('change'))
+  expect(queuedFrames).toHaveLength(0)
+  fireEvent.click(reset)
+  flushFit(300, 2)
+
+  fireEvent.click(reset)
+  reducedMotion = true
+  motion.dispatchEvent(new Event('change'))
+  flushFit(0, 3)
+
+  fireEvent.click(reset)
+  flushFit(0, 4)
+})
