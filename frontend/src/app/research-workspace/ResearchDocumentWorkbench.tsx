@@ -244,6 +244,36 @@ function RecoverableResearchEditor({ editor, scope }: { editor: ResearchEditor; 
   </RecoveryBoundary>
 }
 
+
+function DocumentOpeningRetry({ english, regionLabel, collapseLabel, onRetry, onCollapse }: {
+  english: boolean
+  regionLabel: string
+  collapseLabel: string
+  onRetry: () => void
+  onCollapse: () => void
+}) {
+  return (
+    <section className="qx-surface research-document-node" aria-label={regionLabel}>
+      <header className="research-document-node__topbar">
+        <div className="research-document-node__actions">
+          <button type="button" className="qx-tool-control research-document-node__collapse" onClick={(event) => { event.stopPropagation(); onCollapse() }}>{collapseLabel}</button>
+        </div>
+      </header>
+      <div className="research-document-node__body">
+        <ErrorState
+          title={english ? 'Could not open the document' : '文稿暂时无法打开'}
+          detail={english
+            ? 'Retry to read the document again without refreshing the page or saving edits.'
+            : '重试只会重新读取文稿，不会刷新页面或保存编辑。'}
+          retryLabel={english ? 'Retry opening the document' : '重试打开文稿'}
+          onRetry={onRetry}
+          focusRetry
+        />
+      </div>
+    </section>
+  )
+}
+
 function isSavedDraftAdvance(previous: ResearchDocumentResponse, saved: ResearchDocumentResponse) {
   return saved.status === 'draft' && saved.version === previous.version + 1 && Boolean(saved.revision_id)
     && saved.document_id === previous.document_id && saved.task_id === previous.task_id
@@ -314,12 +344,17 @@ export function ResearchDocumentWorkbench({
     custom_css: null,
   })
   const [activeSectionId, setActiveSectionId] = useState<SectionKey>(mode === 'match' ? M4_SECTIONS[0][0] : M5_SECTIONS[0][0])
+  const [openingAttempt, setOpeningAttempt] = useState(0)
   // A ready document from an earlier location must not canonicalize the new location before its own load.
   const [settledDocumentLoad, setSettledDocumentLoad] = useState<{
     request: typeof routeDocumentRequest
+    attempt: number
     status: 'ready' | 'error'
+    retryable?: boolean
   } | null>(null)
-  const loadState = settledDocumentLoad?.request === routeDocumentRequest ? settledDocumentLoad.status : 'loading'
+  const loadState = settledDocumentLoad?.request === routeDocumentRequest && settledDocumentLoad.attempt === openingAttempt
+    ? settledDocumentLoad.status
+    : 'loading'
   const [error, setError] = useState<string | null>(null)
   const [matchRun, setMatchRun] = useState<MatchRunResponse | null>(null)
   const [matchingActionState, setMatchingActionState] = useState<'idle' | 'loading' | 'error'>('idle')
@@ -524,7 +559,7 @@ export function ResearchDocumentWorkbench({
   useEffect(() => {
     const { taskId, mode, documentId } = routeDocumentRequest
     if (!taskId) {
-      setSettledDocumentLoad({ request: routeDocumentRequest, status: 'error' })
+      setSettledDocumentLoad({ request: routeDocumentRequest, attempt: openingAttempt, status: 'error' })
       setError('研究任务地址无效。')
       return
     }
@@ -533,6 +568,10 @@ export function ResearchDocumentWorkbench({
       const reads = researchDocumentOpeningReads(taskId, mode, signal)
       const [nav, docs, analysis, cycle] = await reads.readWorkspace()
       if (!isCurrent()) return
+      if (embedded && nav.data && !docs.data) {
+        setSettledDocumentLoad({ request: routeDocumentRequest, attempt: openingAttempt, status: 'error', retryable: true })
+        return
+      }
       if (!nav.data || !docs.data) throw new Error('研究工作区暂时无法加载。')
       setNavigation(nav.data)
       setAnalysisSnapshot(analysis)
@@ -554,19 +593,21 @@ export function ResearchDocumentWorkbench({
       }
       const current = selectCurrentDocument(docs.data.items, nav.data, mode, documentId)
       setDocument(current)
-      setSettledDocumentLoad({ request: routeDocumentRequest, status: 'ready' })
-      const taskProposals = await reads.readProposals()
+      setSettledDocumentLoad({ request: routeDocumentRequest, attempt: openingAttempt, status: 'ready' })
+      // In the workspace, a failed optional suggestion read must not hide an open document.
+      const proposalRead = reads.readProposals()
+      const taskProposals = await (embedded ? proposalRead.catch(() => null) : proposalRead)
       if (!isCurrent()) return
-      if (taskProposals.data) setProposalSnapshot({ visit: proposalVisit, items: taskProposals.data.items })
+      if (taskProposals?.data) setProposalSnapshot({ visit: proposalVisit, items: taskProposals.data.items })
     })
     void opening.result.catch(() => {
       if (!opening.isRetired() && activeRouteDocumentRequest.current === routeDocumentRequest) {
-        setSettledDocumentLoad({ request: routeDocumentRequest, status: 'error' })
+        setSettledDocumentLoad({ request: routeDocumentRequest, attempt: openingAttempt, status: 'error' })
         setError('当前 Agent 运行环境未连接；不会把静态示例当作真实研究结果。')
       }
     })
     return opening.cancel
-  }, [proposalVisit, readOwner, routeDocumentRequest])
+  }, [embedded, openingAttempt, proposalVisit, readOwner, routeDocumentRequest])
 
   const availableAgentPanelWidth = useCallback(() => {
     const workspaceWidth = workspaceRef.current?.getBoundingClientRect().width || window.innerWidth
@@ -1162,7 +1203,20 @@ export function ResearchDocumentWorkbench({
     setSelectedPassage({ title: selectedSection?.title ?? document?.title ?? '研究方案文稿', content, sectionId: selectedSection?.section_id ?? null })
   }
 
-  const documentNodeContent = (
+  function retryOpening() {
+    if (activeRouteDocumentRequest.current !== routeDocumentRequest) return
+    setOpeningAttempt((current) => current === openingAttempt ? current + 1 : current)
+  }
+
+  const documentNodeContent = loadState === 'error' && settledDocumentLoad?.retryable ? (
+    <DocumentOpeningRetry
+      english={locale === 'en-US'}
+      regionLabel={toolbarCopy.documentRegion}
+      collapseLabel={toolbarCopy.collapse}
+      onRetry={retryOpening}
+      onCollapse={() => setSelectedMapNodeId(null)}
+    />
+  ) : (
     <section className="qx-surface research-document-node" aria-label={toolbarCopy.documentRegion}>
       <header>
         {exportState.exportFailure ? <p className="document-boundary" role="alert">
