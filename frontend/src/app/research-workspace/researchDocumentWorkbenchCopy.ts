@@ -39,6 +39,18 @@ const zh = {
     restoreConflict: '未恢复：文稿已更新。请查看最新版本后再试。',
     restoreFailed: '未能恢复该版本。请检查访问权限或稍后再试。',
   },
+  proposals: {
+    title: 'Agent 修订建议',
+    confirmBeforeWrite: '修改只会在你确认后写入正文',
+    base: (version: number | null) => version === null ? '建议基线 v新建' : `建议基线 v${version}`,
+    conflict: (currentVersion?: number) => currentVersion === undefined
+      ? '暂无法读取当前文稿版本，不能核对建议基线。'
+      : `当前文稿已是 v${currentVersion}，建议基线发生冲突。`,
+    diffLabel: (title: string) => `${title}局部差异`,
+    accept: '接受局部修改',
+    reject: '拒绝建议',
+    compareCurrent: '按当前版本重新比较',
+  },
   theoryConfirmation: {
     confirmEmbedded: '确认理论方案',
     confirmStandalone: '确认理论方案，进入 M5',
@@ -86,6 +98,18 @@ const copyByLocale = {
       restore: 'Restore',
       restoreConflict: 'Version not restored: the document has been updated. Review the latest version before retrying.',
       restoreFailed: 'Could not restore this version. Check your access or try again later.',
+    },
+    proposals: {
+      title: 'Agent revision suggestions',
+      confirmBeforeWrite: 'Changes are applied only after you confirm.',
+      base: (version: number | null) => version === null ? 'New draft' : `Based on v${version}`,
+      conflict: (currentVersion?: number) => currentVersion === undefined
+        ? 'The current document version is unavailable.'
+        : `The document is now v${currentVersion}, which differs from the suggestion’s base.`,
+      diffLabel: (title: string) => `Changes to ${title}`,
+      accept: 'Accept changes',
+      reject: 'Reject suggestion',
+      compareCurrent: 'Compare again',
     },
     theoryConfirmation: {
       confirmEmbedded: 'Confirm theory plan',
