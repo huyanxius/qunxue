@@ -70,10 +70,6 @@
   width: 100%;
   min-width: 0;
   padding: var(--qx-space-2) var(--qx-space-3);
-  border: 1px solid var(--qx-color-rule);
-  border-radius: var(--qx-radius-control);
-  color: var(--qx-color-ink);
-  background: var(--qx-color-surface);
   font: inherit;
   font-size: var(--qx-text-body); line-height: var(--qx-text-body--line-height);
   resize: vertical;
@@ -651,7 +647,7 @@
 .qx-annotation__context label { display: grid; gap: var(--qx-space-1); }
 .qx-annotation__context span { color: var(--qx-color-muted); font-size: var(--qx-text-meta); line-height: var(--qx-text-meta--line-height); }
 .qx-annotation__context label { min-width: 0; }
-.qx-annotation__context input { width: 100%; min-width: 0; padding: var(--qx-space-2); border: 1px solid var(--qx-color-rule); border-radius: var(--qx-radius-control); font: inherit; font-size: var(--qx-text-body); line-height: var(--qx-text-body--line-height); }
+.qx-annotation__context input { width: 100%; min-width: 0; padding: var(--qx-space-2); font: inherit; font-size: var(--qx-text-body); line-height: var(--qx-text-body--line-height); }
 .qx-annotation__foot { display: flex; gap: var(--qx-space-2); justify-content: flex-end; padding: var(--qx-space-4); border-top: 1px solid var(--qx-color-rule); }
 
 /* 抽屉自己已经有页头，里面那些面板的顶部外边距会在页头下面留出一条空带。 */

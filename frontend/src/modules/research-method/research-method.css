@@ -110,10 +110,6 @@
 .research-method textarea {
   width: 100%;
   max-width: 100%;
-  border: 1px solid var(--qx-color-rule-strong);
-  border-radius: var(--qx-radius-control);
-  color: var(--qx-color-ink);
-  background: var(--qx-color-surface);
   font: inherit;
 }
 
@@ -160,7 +156,7 @@
 .research-method__history li small { color: var(--qx-color-muted); }
 .research-method__history button { min-height: 2rem; padding: 0.35rem 0.55rem; font-size: 0.75rem; }
 
-.research-method__error { margin-top: 1rem; padding: 0.8rem 1rem; color: var(--qx-color-danger); background: var(--qx-color-danger-soft); line-height: 1.5; overflow-wrap: anywhere; }
+.research-method__error { margin-top: 1rem; padding: 0.8rem 1rem; line-height: 1.5; overflow-wrap: anywhere; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 @media (max-width: 760px) {
