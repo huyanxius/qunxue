@@ -1,6 +1,7 @@
 """Real HTTP and migrated SQLite checks for bounded project-list navigation."""
 
 from contextlib import closing
+from contextvars import ContextVar
 from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
@@ -98,14 +99,20 @@ def _seed(client, owner, count):
 def _get_with_sql(client, **params):
     reads = []
     engine = client.app.state.database.engine
+    # TestClient propagates this context to the HTTP request and its sync
+    # dependencies, but not to maintenance tasks started by the lifespan.
+    in_request = ContextVar("project_list_budget_request", default=False)
 
     def trace(_conn, _cursor, sql, *_args):
-        reads.append(" ".join(sql.split()))
+        if in_request.get():
+            reads.append(" ".join(sql.split()))
 
     event.listen(engine, "before_cursor_execute", trace)
+    token = in_request.set(True)
     try:
         result = client.get("/api/research-tasks", params=params)
     finally:
+        in_request.reset(token)
         event.remove(engine, "before_cursor_execute", trace)
     return result, reads
 
