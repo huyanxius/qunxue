@@ -14,6 +14,9 @@ const identity = { sessionId: 'prep-session', user: { userId: 'teacher-a' } }
 const objective = '保持教师写下的目标 · keep exactly'
 const title = '教师自己的教案题目'
 const manuscript = '这是应该原样保留的作者正文。'
+const difficulty = '教师观察：先区分观点与依据。'
+const excerpt = '不改动已发布的原文依据。'
+const evidence = { description: difficulty, evidence: [excerpt], activity_ids: ['supporting-assignment'] }
 const rubric = [{ id: 'original', title: '保存已有评价标准，不翻译', max_score: 20 }]
 const lesson = {
   id: 'ready-controlled', course_id: course.id, owner_user_id: identity.user.userId, kind: 'lesson_plan',
@@ -27,7 +30,7 @@ const list = coursePrefix + '/teaching-activities'
 const detail = '/api/teaching-activities/' + lesson.id
 const response = (body: unknown, status = 200) => Response.json(body, { status })
 
-function prepare(locale: AppLocale) {
+function prepare(locale: AppLocale, options = { withEvidence: false, settingsFail: false }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const requests: Array<{ method: string; path: string; body?: unknown }> = []
   vi.stubGlobal('fetch', async (request: Request) => {
@@ -35,8 +38,8 @@ function prepare(locale: AppLocale) {
     const method = request.method
     const body = method === 'POST' ? await request.json() : undefined
     requests.push({ method, path, ...(body ? { body } : {}) })
-    if (path === coursePrefix + '/teaching-settings') return response({ course_id: course.id, version: 1, objectives: objective, rubric })
-    if (path === coursePrefix + '/learning-summary') return response({ sample_count: 0, issues: [] })
+    if (path === coursePrefix + '/teaching-settings') return options.settingsFail ? response({ error: { message: 'Fixture connection lost' } }, 503) : response({ course_id: course.id, version: 1, objectives: objective, rubric })
+    if (path === coursePrefix + '/learning-summary') return response({ sample_count: options.withEvidence ? 1 : 0, issues: options.withEvidence ? [evidence] : [] })
     if (path === list && method === 'GET') return response({ items: [lesson] })
     if (path === list && method === 'POST') {
       return response({ ...lesson, id: 'new-draft', version: 1, state: 'draft', result: null, input: body.input }, 201)
@@ -58,7 +61,7 @@ function prepare(locale: AppLocale) {
   return { requests, rerender: (mode: AppLocale) => mounted.rerender(panel(mode)) }
 }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 it('lets the teacher save a lesson from English controls without translating the persisted inputs', async () => {
   const { requests } = prepare('en-US')
@@ -107,4 +110,40 @@ it('changes the labels on a mounted lesson editor without replacing its document
   expect(translated.getByRole('button', { name: 'Save and request a revision' })).toBeEnabled()
   expect(translated.getByText(/adds up to 20 minutes; the scheduled duration is 45 minutes/)).toBeVisible()
   expect(requests).toEqual(before)
+})
+
+it.each(['en-US', 'zh-CN'] as const)('keeps the preparation path and confirmed evidence connected in %s', async (locale) => {
+  const en = locale === 'en-US'
+  const { requests } = prepare(locale, { withEvidence: true, settingsFail: false })
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  expect(await screen.findByRole('heading', { name: en ? 'Learning objectives for this course' : '本课程的教学目标' })).toBeVisible()
+  const observations = within(screen.getByRole('region', { name: en ? 'Common difficulties' : '共性困难' }))
+  expect(observations.getByText(excerpt)).toBeVisible()
+  expect(observations.getByRole('button', { name: en ? 'Open supporting assignment' : '打开依据作业' })).toBeVisible()
+  fireEvent.click(observations.getByRole('button', { name: en ? 'Plan a lesson from this feedback' : '据此备课' }))
+  const rawContext = `${difficulty}\n依据：${excerpt}\n活动：${evidence.activity_ids[0]}`
+  expect(screen.getByRole('textbox', { name: en ? 'Basis for this revision' : '本次改进依据' })).toHaveValue(rawContext)
+  fireEvent.change(screen.getByRole('textbox', { name: en ? 'Topic' : '主题' }), { target: { value: title } })
+  fireEvent.click(screen.getByRole('button', { name: en ? 'Teaching overview' : '教学总览' }))
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(en ? 'You have unsaved changes. Leave anyway?' : '当前修改尚未保存，确定离开？')
+  expect(screen.getByRole('textbox', { name: en ? 'Topic' : '主题' })).toHaveValue(title)
+  expect(requests.filter(r => r.method !== 'GET')).toHaveLength(0)
+
+  fireEvent.click(screen.getByRole('button', { name: en ? 'Save draft' : '保存草稿' }))
+  expect(await screen.findByRole('heading', { name: `${title} · ${en ? 'Draft' : '草稿'}` })).toBeVisible()
+  expect(requests.filter(r => r.method !== 'GET')).toEqual([{
+    method: 'POST', path: list, body: {
+      kind: 'lesson_plan', source_activity_id: null, shared_with_teacher: false,
+      input: { title, objectives: objective, duration_minutes: 45, student_background: '', requirements: '',
+        material_ids: [], course_document_ids: [], rubric, improvement_context: rawContext, source_activity_ids: evidence.activity_ids },
+    },
+  }])
+})
+
+it('identifies a course requirements read error without replacing the original diagnostic', async () => {
+  const { requests } = prepare('en-US', { withEvidence: false, settingsFail: true })
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load course requirements: Fixture connection lost')
+  expect(screen.getByRole('heading', { name: 'Prepare for your next lesson' })).toBeVisible()
+  expect(requests.filter(r => r.path === coursePrefix + '/teaching-settings')).toHaveLength(1)
+  expect(requests.filter(r => r.method !== 'GET')).toHaveLength(0)
 })
