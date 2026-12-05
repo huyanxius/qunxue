@@ -1,5 +1,9 @@
 import { useMemo, useState } from 'react'
 
+import type { AppLocale } from '../../i18n/appLocale'
+import { getCodebookAnalysisCopy, type CodebookAnalysisCopy, type CodebookWrite } from './codebookAnalysisCopy'
+import { getManualAnalysisFailure } from './manualAnalysisCopy'
+
 import type {
   CodebookLifecycle,
   ConfigureCodebookEntryInput,
@@ -15,6 +19,7 @@ import type {
 
 type QualitativeWorkspacePanelProps = {
   readonly snapshot: ResearchAnalysisSnapshot
+  readonly codebookLocale?: AppLocale
   readonly onConfigureCodebook: (codeId: string, body: ConfigureCodebookEntryInput) => void | Promise<void>
   readonly onTransitionCodebook: (codeId: string, body: TransitionCodebookEntryInput) => void | Promise<void>
   readonly onCreateTheme: (body: CreateAnalysisThemeInput) => void | Promise<void>
@@ -27,9 +32,8 @@ type QualitativeWorkspacePanelProps = {
 
 type WorkspaceTab = 'codebook' | 'themes' | 'cases' | 'matrix'
 
-const lifecycleLabels: Record<CodebookLifecycle, string> = {
-  active: '使用中', merged: '已合并', split: '已拆分', retired: '已停用',
-}
+type WriteFallback = string | { readonly codebook: CodebookWrite }
+type WriteFailure = { readonly cause: unknown } & ({ readonly fallback: string } | { readonly codebook: CodebookWrite })
 
 const findingLabels: Record<string, string> = {
   support: '支持', counterexample: '反例', contradict: '矛盾', competing_explanation: '竞争解释', evidence_gap: '缺口',
@@ -45,6 +49,7 @@ function lines(value: string): string[] {
 
 export function QualitativeWorkspacePanel({
   snapshot,
+  codebookLocale = 'zh-CN',
   onConfigureCodebook,
   onTransitionCodebook,
   onCreateTheme,
@@ -54,27 +59,31 @@ export function QualitativeWorkspacePanel({
   onSaveMatrixCell,
   onSetMethod,
 }: QualitativeWorkspacePanelProps) {
+  const copy = getCodebookAnalysisCopy(codebookLocale)
   const workspace = snapshot.workspace
   const methodPresets = snapshot.method_presets ?? []
   const [tab, setTab] = useState<WorkspaceTab>('codebook')
   const [selectedMethod, setSelectedMethod] = useState(workspace?.method_preset.method ?? methodPresets[0]?.method)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<WriteFailure | null>(null)
+  const visibleError = error === null ? null
+    : 'codebook' in error ? getManualAnalysisFailure(error.cause, copy[error.codebook].failed)
+    : error.cause instanceof Error ? error.cause.message : error.fallback
 
   if (!workspace || !selectedMethod) return null
   const preset = methodPresets.find((item) => item.method === selectedMethod)
 
-  async function run(operation: () => void | Promise<void>, fallback: string): Promise<boolean> {
+  async function run(operation: () => void | Promise<void>, fallback: WriteFallback): Promise<boolean> {
     setError(null)
     try {
       await operation()
       return true
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : fallback)
+      setError(typeof fallback === 'string' ? { cause, fallback } : { cause, ...fallback })
       return false
     }
   }
 
-  async function report(operation: () => void | Promise<void>, fallback: string): Promise<void> {
+  async function report(operation: () => void | Promise<void>, fallback: WriteFallback): Promise<void> {
     await run(operation, fallback)
   }
 
@@ -102,7 +111,7 @@ export function QualitativeWorkspacePanel({
         </label>
         {preset ? <div><strong>{preset.matrix_axes.join(' × ')}</strong><p>{preset.prompts}</p><small>{preset.guardrails}</small></div> : null}
       </header>
-      {error ? <p role="alert" className="qual-workspace__error">{error}</p> : null}
+      {visibleError ? <p role="alert" className="qual-workspace__error">{visibleError}</p> : null}
 
       {workspace.candidate_themes.length ? (
         <section className="qual-workspace__theme-candidates" aria-label="待确认主题">
@@ -112,13 +121,13 @@ export function QualitativeWorkspacePanel({
       ) : null}
 
       <nav className="qual-workspace__tabs" aria-label="质性分析对象">
-        <button type="button" aria-pressed={tab === 'codebook'} onClick={() => setTab('codebook')}>代码本</button>
+        <button type="button" aria-pressed={tab === 'codebook'} onClick={() => setTab('codebook')}>{copy.title}</button>
         <button type="button" aria-pressed={tab === 'themes'} onClick={() => setTab('themes')}>主题与备忘</button>
         <button type="button" aria-pressed={tab === 'cases'} onClick={() => setTab('cases')}>个案档案</button>
         <button type="button" aria-pressed={tab === 'matrix'} onClick={() => setTab('matrix')}>个案 × 主题矩阵</button>
       </nav>
 
-      {tab === 'codebook' ? <CodebookPanel snapshot={snapshot} onConfigure={(codeId, body) => report(() => onConfigureCodebook(codeId, body), '代码本边界未保存。')} onTransition={(codeId, body) => report(() => onTransitionCodebook(codeId, body), '代码本状态未保存。')} /> : null}
+      {tab === 'codebook' ? <CodebookPanel snapshot={snapshot} copy={copy} onConfigure={(codeId, body) => report(() => onConfigureCodebook(codeId, body), { codebook: 'boundary' })} onTransition={(codeId, body) => report(() => onTransitionCodebook(codeId, body), { codebook: 'lifecycle' })} /> : null}
       {tab === 'themes' ? <ThemesAndMemosPanel snapshot={snapshot} onCreateTheme={(body) => report(() => onCreateTheme(body), '分析主题未保存。')} onAttachMemo={(body) => report(() => onAttachMemo(body), '备忘挂接未保存。')} /> : null}
       {tab === 'cases' ? <CaseProfilesPanel snapshot={snapshot} onSave={(body) => report(() => onSaveCaseProfile(body), '个案档案未保存。')} /> : null}
       {tab === 'matrix' ? <CaseThemeMatrixPanel snapshot={snapshot} onSave={(body) => report(() => onSaveMatrixCell(body), '比较矩阵单元未保存。')} /> : null}
@@ -141,8 +150,9 @@ function ThemeCandidate({ theme, onConfirm }: {
   )
 }
 
-function CodebookPanel({ snapshot, onConfigure, onTransition }: {
+function CodebookPanel({ snapshot, copy, onConfigure, onTransition }: {
   snapshot: ResearchAnalysisSnapshot
+  copy: CodebookAnalysisCopy
   onConfigure: QualitativeWorkspacePanelProps['onConfigureCodebook']
   onTransition: QualitativeWorkspacePanelProps['onTransitionCodebook']
 }) {
@@ -150,24 +160,25 @@ function CodebookPanel({ snapshot, onConfigure, onTransition }: {
   const entries = snapshot.workspace?.codebook_entries ?? []
   const confirmedCodes = snapshot.codes.filter((item) => item.status === 'confirmed')
   return (
-    <section className="qual-codebook" aria-label="代码本">
+    <section className="qual-codebook" aria-label={copy.title}>
       {confirmedCodes.map((code) => {
         const entry = entries.find((item) => item.code_id === code.code_id)
         return (
           <article key={code.code_id}>
-            <header><div><strong>{code.label}</strong><p>{code.definition}</p></div><span>{entry ? `v${entry.version} · ${lifecycleLabels[entry.lifecycle]}` : '边界待补全'}</span></header>
-            {entry ? <><dl><dt>纳入</dt><dd>{entry.inclusion_rules.join('；')}</dd><dt>排除</dt><dd>{entry.exclusion_rules.join('；')}</dd><dt>例证</dt><dd>{entry.positive_example_annotation_ids.length} 个正例 · {entry.negative_example_annotation_ids.length} 个反例</dd></dl><CodeLifecycleEditor codeId={code.code_id} entry={entry} codes={confirmedCodes} onTransition={onTransition} /></> : null}
-            <button type="button" aria-label={`${entry ? '修订' : '补全'}代码本：${code.label}`} onClick={() => setEditingCodeId(code.code_id)}>{entry ? '修订边界' : '补全代码本'}</button>
-            {editingCodeId === code.code_id ? <CodebookForm code={code} entry={entry} annotations={snapshot.annotations} codes={confirmedCodes} onCancel={() => setEditingCodeId(null)} onSave={onConfigure} /> : null}
+            <header><div><strong>{code.label}</strong><p>{code.definition}</p></div><span>{entry ? `v${entry.version} · ${copy.lifecycle.state[entry.lifecycle]}` : copy.incomplete}</span></header>
+            {entry ? <><dl><dt>{copy.inclusion}</dt><dd>{entry.inclusion_rules.join(copy.ruleSeparator)}</dd><dt>{copy.exclusion}</dt><dd>{entry.exclusion_rules.join(copy.ruleSeparator)}</dd><dt>{copy.examples}</dt><dd>{copy.exampleCount(entry.positive_example_annotation_ids.length, entry.negative_example_annotation_ids.length)}</dd></dl><CodeLifecycleEditor codeId={code.code_id} entry={entry} codes={confirmedCodes} copy={copy} onTransition={onTransition} /></> : null}
+            <button type="button" aria-label={copy.editLabel(Boolean(entry), code.label)} onClick={() => setEditingCodeId(code.code_id)}>{entry ? copy.revise : copy.complete}</button>
+            {editingCodeId === code.code_id ? <CodebookForm code={code} entry={entry} annotations={snapshot.annotations} codes={confirmedCodes} copy={copy} onCancel={() => setEditingCodeId(null)} onSave={onConfigure} /> : null}
           </article>
         )
       })}
-      {!confirmedCodes.length ? <p>确认编码后，代码本会在这里形成。</p> : null}
+      {!confirmedCodes.length ? <p>{copy.empty}</p> : null}
     </section>
   )
 }
 
-function CodebookForm({ code, entry, annotations, codes, onCancel, onSave }: {
+function CodebookForm({ code, entry, annotations, codes, copy, onCancel, onSave }: {
+  copy: CodebookAnalysisCopy
   code: ResearchAnalysisSnapshot['codes'][number]
   entry: NonNullable<ResearchAnalysisSnapshot['workspace']>['codebook_entries'][number] | undefined
   annotations: ResearchAnalysisSnapshot['annotations']
@@ -182,18 +193,19 @@ function CodebookForm({ code, entry, annotations, codes, onCancel, onSave }: {
   const [negative, setNegative] = useState(entry?.negative_example_annotation_ids ?? [])
   const canSave = lines(included).length && lines(excluded).length && positive.length && negative.length
   return (
-    <form aria-label={`编辑代码本：${code.label}`} onSubmit={(event) => { event.preventDefault(); if (!canSave) return; void onSave(code.code_id, { expected_version: entry?.version ?? null, inclusion_rules: lines(included), exclusion_rules: lines(excluded), parent_code_id: parent || null, positive_example_annotation_ids: positive, negative_example_annotation_ids: negative }) }}>
-      <label><span>纳入规则 <small>每行一条</small></span><textarea aria-label="纳入规则" value={included} onChange={(event) => setIncluded(event.target.value)} /></label>
-      <label><span>排除规则 <small>每行一条</small></span><textarea aria-label="排除规则" value={excluded} onChange={(event) => setExcluded(event.target.value)} /></label>
-      <label><span>上位代码</span><select aria-label="上位代码" value={parent} onChange={(event) => setParent(event.target.value)}><option value="">无</option>{codes.filter((item) => item.code_id !== code.code_id).map((item) => <option key={item.code_id} value={item.code_id}>{item.label}</option>)}</select></label>
-      <fieldset><legend>正例</legend>{annotations.map((item) => <label key={item.annotation_id}><input type="checkbox" aria-label={`正例：${item.quote}`} checked={positive.includes(item.annotation_id)} onChange={() => setPositive(toggle(positive, item.annotation_id))} /><span>{item.quote}</span></label>)}</fieldset>
-      <fieldset><legend>反例</legend>{annotations.map((item) => <label key={item.annotation_id}><input type="checkbox" aria-label={`反例：${item.quote}`} checked={negative.includes(item.annotation_id)} onChange={() => setNegative(toggle(negative, item.annotation_id))} /><span>{item.quote}</span></label>)}</fieldset>
-      <footer><button type="button" onClick={onCancel}>取消</button><button type="submit" disabled={!canSave}>保存代码本边界</button></footer>
+    <form aria-label={copy.formLabel(code.label)} onSubmit={(event) => { event.preventDefault(); if (!canSave) return; void onSave(code.code_id, { expected_version: entry?.version ?? null, inclusion_rules: lines(included), exclusion_rules: lines(excluded), parent_code_id: parent || null, positive_example_annotation_ids: positive, negative_example_annotation_ids: negative }) }}>
+      <label><span>{copy.inclusionRules} <small>{copy.onePerLine}</small></span><textarea aria-label={copy.inclusionRules} value={included} onChange={(event) => setIncluded(event.target.value)} /></label>
+      <label><span>{copy.exclusionRules} <small>{copy.onePerLine}</small></span><textarea aria-label={copy.exclusionRules} value={excluded} onChange={(event) => setExcluded(event.target.value)} /></label>
+      <label><span>{copy.parent}</span><select aria-label={copy.parent} value={parent} onChange={(event) => setParent(event.target.value)}><option value="">{copy.noParent}</option>{codes.filter((item) => item.code_id !== code.code_id).map((item) => <option key={item.code_id} value={item.code_id}>{item.label}</option>)}</select></label>
+      <fieldset><legend>{copy.positive}</legend>{annotations.map((item) => <label key={item.annotation_id}><input type="checkbox" aria-label={copy.positiveExample(item.quote)} checked={positive.includes(item.annotation_id)} onChange={() => setPositive(toggle(positive, item.annotation_id))} /><span>{item.quote}</span></label>)}</fieldset>
+      <fieldset><legend>{copy.negative}</legend>{annotations.map((item) => <label key={item.annotation_id}><input type="checkbox" aria-label={copy.negativeExample(item.quote)} checked={negative.includes(item.annotation_id)} onChange={() => setNegative(toggle(negative, item.annotation_id))} /><span>{item.quote}</span></label>)}</fieldset>
+      <footer><button type="button" onClick={onCancel}>{copy.cancel}</button><button type="submit" disabled={!canSave}>{copy.boundary.save}</button></footer>
     </form>
   )
 }
 
-function CodeLifecycleEditor({ codeId, entry, codes, onTransition }: {
+function CodeLifecycleEditor({ codeId, entry, codes, copy, onTransition }: {
+  copy: CodebookAnalysisCopy
   codeId: string
   entry: NonNullable<ResearchAnalysisSnapshot['workspace']>['codebook_entries'][number]
   codes: ResearchAnalysisSnapshot['codes']
@@ -203,7 +215,23 @@ function CodeLifecycleEditor({ codeId, entry, codes, onTransition }: {
   const [lifecycle, setLifecycle] = useState<CodebookLifecycle>('retired')
   const [related, setRelated] = useState<string[]>([])
   const [reason, setReason] = useState('')
-  return <div className="qual-codebook__lifecycle"><button type="button" onClick={() => setOpen(!open)}>合并、拆分或停用</button>{open ? <form aria-label="变更代码生命周期" onSubmit={(event) => { event.preventDefault(); void onTransition(codeId, { expected_version: entry.version, lifecycle, related_code_ids: related, reason: reason.trim() }) }}><select aria-label="代码状态" value={lifecycle} onChange={(event) => setLifecycle(event.target.value as CodebookLifecycle)}><option value="merged">合并</option><option value="split">拆分</option><option value="retired">停用</option></select>{lifecycle !== 'retired' ? <fieldset><legend>关联代码</legend>{codes.filter((item) => item.code_id !== codeId).map((item) => <label key={item.code_id}><input type="checkbox" checked={related.includes(item.code_id)} onChange={() => setRelated(toggle(related, item.code_id))} />{item.label}</label>)}</fieldset> : null}<input aria-label="变更依据" value={reason} onChange={(event) => setReason(event.target.value)} /><button type="submit" disabled={!reason.trim() || (lifecycle !== 'retired' && !related.length)}>保存状态</button></form> : null}</div>
+  return (
+    <div className="qual-codebook__lifecycle">
+      <button type="button" onClick={() => setOpen(!open)}>{copy.lifecycle.edit}</button>
+      {open ? (
+        <form aria-label={copy.lifecycle.form} onSubmit={(event) => { event.preventDefault(); void onTransition(codeId, { expected_version: entry.version, lifecycle, related_code_ids: related, reason: reason.trim() }) }}>
+          <select aria-label={copy.lifecycle.select} value={lifecycle} onChange={(event) => setLifecycle(event.target.value as CodebookLifecycle)}>
+            <option value="merged">{copy.lifecycle.action.merged}</option>
+            <option value="split">{copy.lifecycle.action.split}</option>
+            <option value="retired">{copy.lifecycle.action.retired}</option>
+          </select>
+          {lifecycle !== 'retired' ? <fieldset><legend>{copy.lifecycle.related}</legend>{codes.filter((item) => item.code_id !== codeId).map((item) => <label key={item.code_id}><input type="checkbox" checked={related.includes(item.code_id)} onChange={() => setRelated(toggle(related, item.code_id))} />{item.label}</label>)}</fieldset> : null}
+          <input aria-label={copy.lifecycle.reason} value={reason} onChange={(event) => setReason(event.target.value)} />
+          <button type="submit" disabled={!reason.trim() || (lifecycle !== 'retired' && !related.length)}>{copy.lifecycle.save}</button>
+        </form>
+      ) : null}
+    </div>
+  )
 }
 
 function ThemesAndMemosPanel({ snapshot, onCreateTheme, onAttachMemo }: {
