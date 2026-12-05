@@ -128,6 +128,7 @@ import {
   resultItemsFromOutput,
   type AgentPageStatus,
 } from './conversationPresentation'
+import './agent-conversation-history.css'
 import './research-agent-page.css'
 import './research-agent-conversation.css'
 import './new-research-workspace.css'
