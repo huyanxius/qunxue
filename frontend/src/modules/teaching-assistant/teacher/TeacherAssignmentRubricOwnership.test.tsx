@@ -81,7 +81,7 @@ function setup(readSettings: (request: Request, attempt: number) => Promise<Resp
   }
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
-const launch = () => fireEvent.click(screen.getByRole('button', { name: '批改作业' }))
+const launch = (locale: AppLocale = 'zh-CN') => fireEvent.click(screen.getByRole('button', { name: locale === 'en-US' ? 'Review an assignment' : '批改作业' }))
 const requirementInput = () => screen.getByLabelText('作业要求', { exact: true })
 const draft = () => screen.getByRole('button', { name: '保存草稿' })
 const criterion = () => screen.getByLabelText('维度 1', { exact: true })
@@ -120,13 +120,13 @@ it('blocks both inherited writes before a confirmed read, then persists the exac
 it('localizes a failed read and retries only that GET, preserving requirements and settled overview', async () => {
   const retry = pending()
   const state = setup((_request, attempt) => attempt === 1 ? denied() : retry.promise, 'en-US')
-  launch()
+  launch('en-US')
   typeRequirements()
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the course criteria: ' + settingError)
   expect(draft()).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: 'Retry course criteria' }))
   expect(screen.getByText('Loading the course criteria. You can enter the assignment requirements now.')).toBeVisible()
-  expect(screen.getByText(/当前样本 2 份/)).toBeVisible()
+  expect(screen.getByText(/Sample: 2 assignments/)).toBeVisible()
   await waitFor(() => expect(state.reads(settingsPath())).toHaveLength(2))
   expect(state.reads(listPath)).toHaveLength(1)
   expect(state.reads(summaryPath)).toHaveLength(1)
