@@ -19,6 +19,7 @@ import {
   saveAnalysisCaseProfile,
   saveCaseThemeMatrixCell,
   setQualitativeMethod,
+  transitionCodebookEntry,
 } from './researchAnalysisApi'
 
 afterEach(() => {
@@ -140,6 +141,39 @@ describe('research analysis generated-client boundary', () => {
     await expect(getAnalysisSnapshot('task-1')).rejects.toMatchObject({
       status: 503, message: '质性分析记录暂时无法加载。', usesFallback: true,
     })
+  })
+
+  it('keeps fallback provenance and original request bodies for both codebook writes', async () => {
+    const configure = {
+      expected_version: 1, inclusion_rules: ['保留 · Include'], exclusion_rules: ['不纳入 · Exclude'], parent_code_id: 'parent',
+      positive_example_annotation_ids: ['positive'], negative_example_annotation_ids: ['negative'],
+    }
+    const transition = {
+      expected_version: 2, lifecycle: 'split' as const, related_code_ids: ['child-1', 'child-2'], reason: '作者原始理由',
+    }
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(json({}, 503))
+      .mockResolvedValueOnce(json({ error: { message: '代码本边界未保存。' } }, 409))
+      .mockResolvedValueOnce(json({}, 503))
+      .mockResolvedValueOnce(json({ message: '原始详情，勿译 · Raw detail' }, 422))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(configureCodebookEntry('task-1', 'code-1', configure)).rejects.toMatchObject({
+      status: 503, usesFallback: true, message: '代码本边界未保存。',
+    })
+    await expect(configureCodebookEntry('task-1', 'code-1', configure)).rejects.toMatchObject({
+      status: 409, usesFallback: false, message: '代码本边界未保存。',
+    })
+    await expect(transitionCodebookEntry('task-1', 'code-1', transition)).rejects.toMatchObject({
+      status: 503, usesFallback: true, message: '代码本状态未保存。',
+    })
+    await expect(transitionCodebookEntry('task-1', 'code-1', transition)).rejects.toMatchObject({
+      status: 422, usesFallback: false, message: '原始详情，勿译 · Raw detail',
+    })
+    const requests = fetchMock.mock.calls.map((call) => requestOf(...call))
+    expect(requests.map((request) => request.method)).toEqual(['PUT', 'PUT', 'POST', 'POST'])
+    for (const request of requests) expect(request.headers.get('Idempotency-Key')).toMatch(/^research-analysis:/)
+    expect(await Promise.all(requests.map((request) => request.json()))).toEqual([configure, configure, transition, transition])
   })
 
   it('sends user candidate decisions with the visible CAS version and reason', async () => {

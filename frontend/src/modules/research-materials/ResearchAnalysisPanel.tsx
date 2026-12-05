@@ -13,6 +13,7 @@ import {
   type CodingPlanReceiptAction,
 } from './analysisCodingPlanReceipt'
 import { getAnalysisPanelReviewFeedback, type AnalysisReviewOutcome } from './analysisPanelReviewFeedback'
+import { getCodebookAnalysisCopy, type CodebookWrite } from './codebookAnalysisCopy'
 import { getManualAnalysisCopy, getManualAnalysisFailure } from './manualAnalysisCopy'
 import {
   attachAnalysisMemo,
@@ -62,7 +63,10 @@ type ResearchAnalysisPanelProps = {
   readonly refreshKey?: number
 }
 
+type CodebookSaveOutcome = { kind: 'codebookSave'; operation: CodebookWrite }
+
 type ScopedOutcome = AnalysisReviewOutcome
+  | CodebookSaveOutcome
   | { kind: 'codingPlan'; receipt: CodingPlanReceipt }
   | { kind: 'manualSave'; record: 'code' | 'memo' }
 
@@ -83,6 +87,7 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
   // The embedded coding workspace is a separate entry and keeps its own manual copy.
   const manualLocale = embedded ? 'zh-CN' : locale
   const copy = getManualAnalysisCopy(manualLocale)
+  const codebookCopy = getCodebookAnalysisCopy(manualLocale)
   const [snapshot, setSnapshot] = useState<ResearchAnalysisSnapshot | null>(null)
   const [cycle, setCycle] = useState<ResearchCycleSnapshot | null>(null)
   const [materials, setMaterials] = useState<readonly ResearchMaterial[]>([])
@@ -99,6 +104,7 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
   const visibleNotice = typeof notice === 'string' ? notice
     : scopedOutcome?.kind === 'codingPlan' ? getCodingPlanReceiptCopy(locale, scopedOutcome.receipt)
     : scopedOutcome?.kind === 'manualSave' ? copy[scopedOutcome.record].saved
+    : scopedOutcome?.kind === 'codebookSave' ? codebookCopy[scopedOutcome.operation].saved
     : scopedOutcome ? getAnalysisPanelReviewFeedback(locale, scopedOutcome)
     : null
 
@@ -185,7 +191,7 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
     })
   }
 
-  async function refreshAfter(operation: () => Promise<unknown>, done: string | AnalysisReviewOutcome) {
+  async function refreshAfter(operation: () => Promise<unknown>, done: string | AnalysisReviewOutcome | CodebookSaveOutcome) {
     setError(null)
     const refresh = async () => {
       await operation()
@@ -196,7 +202,10 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
       await refresh()
       setNotice(done)
     } else {
-      await withReviewNotice(done, refresh)
+      await withScopedNotice(async () => {
+        await refresh()
+        return done
+      })
     }
     onChanged?.()
   }
@@ -276,11 +285,13 @@ export function ResearchAnalysisPanel({ taskId, refreshKey = 0, embedded = false
   }
 
   async function configureCodebook(codeId: string, body: ConfigureCodebookEntryInput) {
-    await refreshAfter(() => configureCodebookEntry(taskId, codeId, body), '代码本边界已保存。')
+    await refreshAfter(() => configureCodebookEntry(taskId, codeId, body),
+      embedded ? codebookCopy.boundary.saved : { kind: 'codebookSave', operation: 'boundary' })
   }
 
   async function transitionCodebook(codeId: string, body: TransitionCodebookEntryInput) {
-    await refreshAfter(() => transitionCodebookEntry(taskId, codeId, body), '代码本状态已更新。')
+    await refreshAfter(() => transitionCodebookEntry(taskId, codeId, body),
+      embedded ? codebookCopy.lifecycle.saved : { kind: 'codebookSave', operation: 'lifecycle' })
   }
 
   async function saveTheme(body: CreateAnalysisThemeInput) {
