@@ -129,3 +129,33 @@ it('leaves manual recovery available after both detail attempts fail', async () 
   expect(history().getByText('可继续')).toBeVisible()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
+
+it('publishes a settled sibling without recycling an outstanding record lease or starting another round', async () => {
+  const second = { ...activity, id: 'lesson-b', kind: 'assignment_review', input: { title: '学习记录 B', objectives: '' } }
+  let finishA!: (response: Response) => void
+  const held = new Promise<Response>((done) => { finishA = done })
+  const detail = vi.fn<(request: Request) => Promise<Response>>(async (request) => request.url.endsWith('/lesson-a')
+    ? held
+    : Response.json({ ...second, state: 'published', version: 4 }))
+  let listReads = 0
+  const panel = mount(detail, () => ++listReads === 1 ? [activity, second] : [])
+  const row = (title: string) => history().getByRole('button', { name: new RegExp(title) })
+  await advance(1)
+  expect(history().getAllByText('生成中')).toHaveLength(2)
+  await advance(2500)
+  await advance(1)
+  expect(detail).toHaveBeenCalledTimes(2)
+  const a = detail.mock.calls.find(([req]) => req.url.endsWith('/lesson-a'))?.[0]
+  expect(a?.signal.aborted).toBe(false)
+  expect(row('学习记录 A')).toHaveTextContent('生成中')
+  expect(row('学习记录 B')).toHaveTextContent('已发布')
+  await advance(10_000)
+  expect(detail).toHaveBeenCalledTimes(2)
+  expect(a?.signal.aborted).toBe(false)
+  panel.switchOwner()
+  expect(a?.signal.aborted).toBe(true)
+  await act(async () => finishA(completed()))
+  await advance(1)
+  expect(history().queryByRole('button', { name: /学习记录 [AB]/ })).not.toBeInTheDocument()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
