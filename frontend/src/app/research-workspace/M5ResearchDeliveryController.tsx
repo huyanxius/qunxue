@@ -11,11 +11,13 @@ import {
   type M5InitialHistoryReader,
   type M5ResearchDocument,
 } from '../../api/m5ResearchDelivery'
+import { useAppLocale } from '../../i18n/appLocale'
 import { streamAgentTurn, type AgentEvent } from '../../modules/research-agent'
 import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { BrandLoading } from '../../ui/BrandLoading'
 import type { M5GenerationAttempt } from './M5GenerationState'
 import { M5ResearchDeliveryPanel } from './M5ResearchDeliveryPanel'
+import { getM5DeliveryReadCopy } from './m5DeliveryReadCopy'
 import { withDocumentConfirmationOwner } from './researchDocumentConfirmationOwner'
 import { useResearchDocumentReadOwner } from './researchDocumentReadOwner'
 import { useM5DeliveryReads, type M5DeliveryScope, type M5KnownHistory, type M5RevisionReceipt } from './useM5DeliveryReads'
@@ -59,6 +61,7 @@ export function M5ResearchDeliveryController({
   onChanged,
 }: Props) {
   const { taskId, theoryPlanId } = scope
+  const readCopy = getM5DeliveryReadCopy(useAppLocale().locale)
   const { state, verification, historyPending, failure, refresh, retry } = useM5DeliveryReads(scope, displayed, receipt, readInitialHistory, knownHistory)
   const documentId = state?.document?.documentId
   const revisionId = state?.document?.revisionId
@@ -188,13 +191,14 @@ export function M5ResearchDeliveryController({
   if (failure && verification === null) {
     return (
       <section className="m5-delivery-stack" role="alert">
-        <strong>研究交付状态暂时无法加载</strong>
+        <strong>{readCopy.unavailable}</strong>
+        <p>{readCopy.guidance}</p>
         <p>{failure}</p>
-        <button type="button" className="m5-secondary-button" onClick={retry}>重新加载</button>
+        <button type="button" className="m5-secondary-button" onClick={retry}>{readCopy.retry}</button>
       </section>
     )
   }
-  if (!state) return <BrandLoading message="正在恢复 M5 研究交付…" />
+  if (!state) return <BrandLoading message={readCopy.loading} />
 
   return (
     <M5ResearchDeliveryPanel
