@@ -50,7 +50,7 @@ function StudentWorkspace({ course, onDirtyChange, historyKey: initialHistoryKey
     refetchOnMount: 'always',
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
-    // A pending record must keep scheduling detail checks even if one check is unchanged.
+    // A fresh list owns its record objects. Publishing one poll keeps its sibling objects intact.
     structuralSharing: false,
   })
   const records = history.data ?? emptyRecords
@@ -167,60 +167,82 @@ function StudentWorkspace({ course, onDirtyChange, historyKey: initialHistoryKey
     failedDetailReads.current.clear()
     if (mounted.current && queryClient.getQueryState(historyKey)) void history.refetch()
   }
+  const syncProgress = useRef<(() => void) | null>(null)
   useEffect(() => {
-    const pending = records.filter((record) => record.state === 'running' || (record.kind === 'assignment_review' && record.state !== 'published'))
     if (busy) return
     const failures = failedDetailReads.current
-    for (const id of failures.keys()) {
-      if (!pending.some((record) => record.id === id)) failures.delete(id)
-    }
-    if (!failures.size) setPollingError('')
-    const canPoll = (record: StudentHistoryRecord) => (failures.get(record.id) ?? 0) < 2
-    if (!pending.some(canPoll)) return
+    const leases = new Map<StudentHistoryRecord, AbortController>()
+    const currentRows = () => queryClient.getQueryData<StudentHistoryRecord[]>(historyKey) ?? emptyRecords
+    const pendingRows = () => currentRows().filter((row) => row.state === 'running' || (row.kind === 'assignment_review' && row.state !== 'published'))
+    const canPoll = (row: StudentHistoryRecord) => (failures.get(row.id) ?? 0) < 2
+    let stopped = false
+    let polling = false
+    let timer: number | undefined
+    const isCurrent = () => !stopped && mounted.current && !lock.current
 
-    const controller = new AbortController()
-    const { signal } = controller
-    let timer: number
-    const isCurrent = () => !signal.aborted && mounted.current && !lock.current
-    const schedule = () => { timer = window.setTimeout(() => { void poll() }, 2500) }
+    function reconcile(recordsChanged = false) {
+      if (!isCurrent()) return
+      const pending = pendingRows()
+      for (const [row, lease] of leases) {
+        if (!pending.includes(row)) {
+          leases.delete(row)
+          lease.abort()
+        }
+      }
+      for (const id of failures.keys()) {
+        if (!pending.some((row) => row.id === id)) failures.delete(id)
+      }
+      if (!failures.size) setPollingError('')
+      if (polling) return // Publishing a sibling must not start or cancel another round.
+      if (!pending.some(canPoll) || recordsChanged) {
+        window.clearTimeout(timer)
+        timer = undefined
+      }
+      if (timer === undefined && pending.some(canPoll)) timer = window.setTimeout(() => { void poll() }, 2500)
+    }
+
+    async function pollRecord(row: StudentHistoryRecord) {
+      const lease = new AbortController()
+      leases.set(row, lease)
+      const ownsRow = () => isCurrent() && leases.get(row) === lease && currentRows().includes(row)
+      try {
+        const activity = await getTeachingActivity(row.id, lease.signal)
+        if (!ownsRow() || activity.id !== row.id) return
+        failures.delete(row.id)
+        if (!failures.size) setPollingError('')
+        const summary = toStudentHistoryRecord(activity)
+        if (summary) queryClient.setQueryData<StudentHistoryRecord[]>(historyKey, (current) => current?.map((entry) => entry === row ? summary : entry))
+        if (selectedId.current === row.id) setSelected(activity)
+      } catch (cause) {
+        if (!ownsRow()) return
+        failures.set(row.id, (failures.get(row.id) ?? 0) + 1)
+        setPollingError(cause instanceof Error ? cause.message : '教学记录暂时无法读取，请重试。')
+      } finally {
+        leases.delete(row)
+      }
+    }
 
     async function poll() {
+      timer = undefined
       if (!isCurrent()) return
-      // Each record can recover independently. A failed read must not hide
-      // successful sibling results or keep its own polling alive indefinitely.
-      const results = await Promise.all(pending.filter(canPoll).map(async (record) => {
-        try {
-          const activity = await getTeachingActivity(record.id, signal)
-          if (isCurrent()) failures.delete(record.id)
-          return activity
-        } catch (cause) {
-          if (isCurrent()) {
-            failures.set(record.id, (failures.get(record.id) ?? 0) + 1)
-            setPollingError(cause instanceof Error ? cause.message : '教学记录暂时无法读取，请重试。')
-          }
-          return null
-        }
-      }))
-      if (!isCurrent()) return
-      const updated = new Map(results.flatMap((activity) => activity ? [[activity.id, activity] as const] : []))
-      if (!failures.size) setPollingError('')
-      if (!updated.size) {
-        if (pending.some(canPoll)) schedule()
-        return
-      }
-      // Updating the private summary starts the next round only for records
-      // that are still pending and have not spent their one automatic retry.
-      queryClient.setQueryData<StudentHistoryRecord[]>(historyKey, (current) => current?.map((record) => {
-        const next = updated.get(record.id)
-        return (next && toStudentHistoryRecord(next)) || record
-      }))
-      const selected = selectedId.current ? updated.get(selectedId.current) : undefined
-      if (selected) setSelected(selected)
+      polling = true
+      // Preserve round cadence and no overlap; only scheduling waits for the slowest row.
+      await Promise.all(pendingRows().filter(canPoll).map(pollRecord))
+      polling = false
+      reconcile()
     }
 
-    schedule()
-    return () => { window.clearTimeout(timer); controller.abort() }
-  }, [records, busy, historyKey, queryClient])
+    syncProgress.current = () => reconcile(true)
+    reconcile()
+    return () => {
+      stopped = true
+      syncProgress.current = null
+      window.clearTimeout(timer)
+      for (const lease of leases.values()) lease.abort()
+      leases.clear()
+    }
+  }, [busy, historyKey, queryClient])
+  useEffect(() => { syncProgress.current?.() }, [records])
   function leave() { return !dirty || window.confirm('还有未保存的输入，离开会丢失。继续吗？') }
   function fresh(nextKind: typeof kind, source: Activity | null = null) {
     if (!leave()) return
