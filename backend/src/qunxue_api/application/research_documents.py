@@ -14,6 +14,7 @@ from qunxue_api.application.research_document_mutations import (
     mutation_request_hash,
 )
 from qunxue_api.modules.research_analysis import ResearchAnalysisHandoff
+from qunxue_api.modules.research_cycle import ResearchCycleService
 from qunxue_api.modules.research_framework import (
     ResearchDocumentCompletionCheck,
     ResearchDocumentCompletionGate,
@@ -432,21 +433,27 @@ class ResearchDocumentApplication:
                 document_id=document_id,
             )
             self._require_current_document(current, user_id=user_id)
-            has_pinned_handoff = current.analysis_handoff is not None
-            analysis_handoff = (
-                self._current_analysis_handoff(user_id=user_id, task_id=current.task_id)
-                if has_pinned_handoff
+            cycle_refs = _draft_cycle_plan_refs(current)
+            needs_live_analysis = current.analysis_handoff is not None or bool(cycle_refs)
+            live_analysis = (
+                self._read_analysis_handoff(user_id=user_id, task_id=current.task_id)
+                if needs_live_analysis
                 else None
+            )
+            analysis_handoff = _analysis_handoff_payload(
+                live_analysis, expected_task_id=current.task_id
             )
             gate = self._completion_gate_with_package(
                 user_id=user_id,
                 current=_with_analysis_availability(current, analysis_handoff),
+                cycle_refs=cycle_refs,
+                live_analysis=live_analysis,
                 confirming_framework=True,
             )
             if not gate.ready:
                 raise ValueError("completion gate blocked: " + " ".join(gate.blockers))
             theory_plan = self._required_theory_plan(current.theory_plan_id)
-            if not has_pinned_handoff:
+            if not needs_live_analysis:
                 analysis_handoff = self._current_analysis_handoff(
                     user_id=user_id, task_id=current.task_id
                 )
@@ -506,13 +513,18 @@ class ResearchDocumentApplication:
             if current.status is ResearchDocumentStatus.DRAFT
             else ()
         )
-        live = (
-            self._current_analysis_handoff(user_id=user_id, task_id=current.task_id)
-            if current.analysis_handoff is not None or personal_evidence
+        cycle_refs = _draft_cycle_plan_refs(current)
+        live_analysis = (
+            self._read_analysis_handoff(user_id=user_id, task_id=current.task_id)
+            if current.analysis_handoff is not None or personal_evidence or cycle_refs
             else None
         )
+        live = _analysis_handoff_payload(live_analysis, expected_task_id=current.task_id)
         gate = self._completion_gate_with_package(
-            user_id=user_id, current=_with_analysis_availability(current, live)
+            user_id=user_id,
+            current=_with_analysis_availability(current, live),
+            cycle_refs=cycle_refs,
+            live_analysis=live_analysis,
         )
         if not personal_evidence:
             return gate
@@ -521,24 +533,7 @@ class ResearchDocumentApplication:
             for evidence in personal_evidence:
                 validate(evidence)
         except ValueError:
-            # Expose the blocker, not a source identifier or the underlying locator.
-            blocker = "文稿有引用的材料当前不可用。请更换可用来源，或移除该引用。"
-            checks = []
-            for check in gate.checks:
-                if check.code == "critical_provenance":
-                    detail = blocker if check.passed else f"{check.detail} {blocker}"
-                    check = replace(check, passed=False, detail=detail)
-                elif check.code == "exportable":
-                    check = replace(
-                        check, passed=False, detail="解决以上阻断项后才能生成正式成果包。"
-                    )
-                checks.append(check)
-            return replace(
-                gate,
-                ready=False,
-                blockers=(*gate.blockers, blocker),
-                checks=tuple(checks),
-            )
+            return _with_unavailable_source_blocker(gate)
         return gate
 
     def _completion_gate_with_package(
@@ -546,6 +541,8 @@ class ResearchDocumentApplication:
         *,
         user_id: UUID,
         current: ResearchDocumentSnapshot,
+        cycle_refs: frozenset[tuple[str, str]],
+        live_analysis: ResearchAnalysisHandoff | None,
         confirming_framework: bool = False,
     ) -> ResearchDocumentCompletionGate:
         document_id = current.document_id
@@ -562,6 +559,8 @@ class ResearchDocumentApplication:
                 user_id=user_id,
                 theory_plan_id=current.theory_plan_id,
             )
+            if not _cycle_plan_evidence_available(cycle_refs, plan, live_analysis):
+                gate = _with_unavailable_source_blocker(gate)
             match_run = self._get_match_run(plan.match_run_id)
             if match_run is None:
                 raise LookupError(plan.match_run_id)
@@ -690,10 +689,15 @@ class ResearchDocumentApplication:
         user_id: UUID,
         task_id: UUID,
     ) -> dict[str, object] | None:
+        handoff = self._read_analysis_handoff(user_id=user_id, task_id=task_id)
+        return _analysis_handoff_payload(handoff, expected_task_id=task_id)
+
+    def _read_analysis_handoff(
+        self, *, user_id: UUID, task_id: UUID
+    ) -> ResearchAnalysisHandoff | None:
         if self._formal_analysis_handoff is None:
             return None
-        handoff = self._formal_analysis_handoff(user_id=user_id, task_id=task_id)
-        return _analysis_handoff_payload(handoff, expected_task_id=task_id)
+        return self._formal_analysis_handoff(user_id=user_id, task_id=task_id)
 
     def _method_plan_for_export(
         self,
@@ -848,6 +852,84 @@ class ResearchDocumentApplication:
                 validate_personal(evidence)
 
 
+
+_UNAVAILABLE_SOURCE_BLOCKER = "文稿有引用的材料当前不可用。请更换可用来源，或移除该引用。"
+
+
+def _with_unavailable_source_blocker(
+    gate: ResearchDocumentCompletionGate,
+) -> ResearchDocumentCompletionGate:
+    if _UNAVAILABLE_SOURCE_BLOCKER in gate.blockers:
+        return gate
+    checks = []
+    for check in gate.checks:
+        if check.code == "critical_provenance":
+            detail = (
+                _UNAVAILABLE_SOURCE_BLOCKER
+                if check.passed
+                else f"{check.detail} {_UNAVAILABLE_SOURCE_BLOCKER}"
+            )
+            check = replace(check, passed=False, detail=detail)
+        elif check.code == "exportable":
+            check = replace(check, passed=False, detail="解决以上阻断项后才能生成正式成果包。")
+        checks.append(check)
+    return replace(
+        gate,
+        ready=False,
+        blockers=(*gate.blockers, _UNAVAILABLE_SOURCE_BLOCKER),
+        checks=tuple(checks),
+    )
+
+
+def _draft_cycle_plan_refs(
+    draft: ResearchDocumentSnapshot,
+) -> frozenset[tuple[str, str]]:
+    if draft.status is not ResearchDocumentStatus.DRAFT:
+        return frozenset()
+    # The legacy three-field ref shape also carries server-projected Cycle citations.
+    return frozenset(
+        (ref.evidence_ref_id, ref.source_id)
+        for section in draft.sections
+        for ref in section.evidence_refs
+        if ref.source_kind is ResearchDocumentEvidenceSourceKind.PUBLIC_KNOWLEDGE
+        and ref.evidence_ref_id.startswith("cycle:")
+    )
+
+
+def _cycle_plan_evidence_available(
+    refs: frozenset[tuple[str, str]],
+    plan: ConfirmedTheoryPlanSnapshot,
+    live: ResearchAnalysisHandoff | None,
+) -> bool:
+    if not refs:
+        return True
+    # The client's public_knowledge label does not confer source authority. Resolve
+    # the exact pair in the pinned server plan before applying the Cycle rules.
+    required = {
+        (item.evidence_ref_id, source.source_id, item.excerpt, item.locator)
+        for item in plan.evidence_bundle.evidence_items
+        if (source := item.source) is not None
+        and source.source_type == "personal_research_material"
+        and (item.evidence_ref_id, source.source_id) in refs
+    }
+    if not required:
+        return True
+    if live is None:
+        return False
+    # The owner/task-scoped handoff already checks the pinned parse, segment hash,
+    # and quote against actual material, and contains only confirmed records.
+    available = {
+        (
+            item.evidence_ref_id,
+            f"research-material:{item.material_id}:{item.parse_id}:{item.segment_id}",
+            item.quote,
+            item.locator,
+        )
+        for item in ResearchCycleService().analysis_evidence(live)
+    }
+    return required <= available
+
+
 def _personal_evidence_validator(
     analysis_handoff: dict[str, object] | None,
 ) -> Callable[[ResearchDocumentEvidenceRef], None]:
@@ -893,10 +975,12 @@ def _personal_evidence_validator(
 
 
 def _analysis_handoff_payload(
-    handoff: ResearchAnalysisHandoff,
+    handoff: ResearchAnalysisHandoff | None,
     *,
     expected_task_id: UUID,
 ) -> dict[str, object] | None:
+    if handoff is None:
+        return None
     if handoff.task_id != expected_task_id:
         raise ValueError("research analysis handoff belongs to another task")
     payload = _json_safe(asdict(handoff))
