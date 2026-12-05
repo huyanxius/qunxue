@@ -17,7 +17,6 @@ import {
   listResearchDocuments,
   listResearchTaskDocumentProposals,
   listTheoryDecisions,
-  restoreResearchDocument,
   rejectResearchDocumentProposal,
   readResearchTaskNavigationViaApi,
   updateResearchDocument,
@@ -44,6 +43,7 @@ import {
 } from '../../modules/research-document'
 import { confirmSavedResearchDocument } from './confirmSavedResearchDocument'
 import { type DocumentDraftScope, draftPrincipal, sameDraftRevision } from './documentDraftRuntime'
+import { createDocumentEditorSession, type DocumentEditorSession, restoreResearchDocumentVersion } from './researchDocumentEditingSession'
 import { researchDocumentOpeningReads } from './researchDocumentOpeningReads'
 import { useResearchDocumentReadOwner } from './researchDocumentReadOwner'
 import { type ResearchSectionEditor as ResearchEditor, useResearchSectionEditor } from './useResearchSectionEditor'
@@ -207,12 +207,6 @@ type ConfirmationNotice = Omit<RestoreNotice, 'kind'> & {
   kind: 'evidence' | 'unavailable' | 'failed'
 }
 
-type DocumentEditorSession = {
-  saveBase: ResearchDocumentResponse | null
-  saveInFlight: Promise<ResearchDocumentResponse | null> | null
-  draftLineage: symbol
-}
-
 function ResearchEditorSurface({ editor, restoreFocus }: { editor: ResearchEditor; restoreFocus: RefObject<boolean> }) {
   useEffect(() => {
     if (!editor || !restoreFocus.current) return
@@ -272,12 +266,6 @@ function DocumentOpeningRetry({ english, regionLabel, collapseLabel, onRetry, on
       </div>
     </section>
   )
-}
-
-function isSavedDraftAdvance(previous: ResearchDocumentResponse, saved: ResearchDocumentResponse) {
-  return saved.status === 'draft' && saved.version === previous.version + 1 && Boolean(saved.revision_id)
-    && saved.document_id === previous.document_id && saved.task_id === previous.task_id
-    && saved.theory_plan_id === previous.theory_plan_id
 }
 
 // Revisions of the same document are monotonically increasing: restoring
@@ -392,11 +380,7 @@ export function ResearchDocumentWorkbench({
   const editorTaskId = document?.task_id ?? taskId ?? null
   const editorDocumentId = document?.document_id ?? null
   // Document writes and draft lineage survive a section change in this visit.
-  const editorSession = useMemo<DocumentEditorSession>(() => ({
-    saveBase: null,
-    saveInFlight: null,
-    draftLineage: Symbol(),
-  }), [account, editorDocumentId, editorTaskId])
+  const editorSession = useMemo(createDocumentEditorSession, [account, editorDocumentId, editorTaskId])
   // The canonical URL for the same selected document does not start a new visit.
   const m5DocumentId = initialDocumentId ?? editorDocumentId
   const m5TheoryId = mode === 'framework' && navigation?.task_id === taskId ? navigation?.current_theory_plan_id : null
@@ -515,7 +499,7 @@ export function ResearchDocumentWorkbench({
     if (activeEditorSession.current !== editorSession) return
     draft.cancelPending()
     if (draftScope && document && draftRuntime) {
-      const base = editorSession.saveBase && editorSession.saveBase.version > document.version ? editorSession.saveBase : document
+      const base = editorSession.saveBasis(document)
       draftRuntime.capture(draftScope, documentDraftRevision(base), markdown, editorSession.draftLineage)
     }
     setAutosavePaused(false)
@@ -793,63 +777,27 @@ export function ResearchDocumentWorkbench({
     }
     if (!stillActive() || mustResolveDraft) return Promise.resolve(null)
     if (autosavePaused && !explicit) return Promise.reject(new Error('请先决定如何处理未保存的草稿。'))
-    if (editorSession.saveInFlight) return editorSession.saveInFlight
     const deliveryOrigin = m5Authenticated ? m5Scope : null
-    const base = editorSession.saveBase && editorSession.saveBase.version > document.version
-      ? editorSession.saveBase : document
-    const content = editor.getMarkdown()
-    if (content === base.sections.find(section => section.section_id === activeSection.section_id)?.content) {
-      const local = draftScope && draftRuntime?.read(draftScope)
-      if (local?.content === content) draftRuntime?.discard(local)
-      setSaveState('saved')
-      setDocument(base)
-      return Promise.resolve(base)
-    }
-    setSaveState('saving')
-    let request: Promise<ResearchDocumentResponse | null>
-    request = (async () => {
-      try {
-        let latest = base
-        // 等待网络时仍可能继续输入；逐版保存，直到服务器版本包含当前编辑内容。
-        // 中途不回填旧正文，否则会覆盖请求发出后新输入的文字。
-        while (true) {
-          const pendingContent = editor.getMarkdown()
-          const local = draftScope && draftRuntime?.read(draftScope)
-          const sent = local?.content === pendingContent && sameDraftRevision(local.base, documentDraftRevision(latest)) ? local : null
-          const nextSections = latest.sections.map(section => section.section_id === activeSection.section_id
-            ? { ...section, content: pendingContent }
-            : section)
-          const result = await updateResearchDocument({
-            path: { document_id: latest.document_id },
-            headers: { 'Idempotency-Key': key() },
-            body: { expected_version: latest.version, sections: nextSections, change_summary: '用户直接编辑正文', source: 'user_edit' },
-          })
-          // A sent write may finish for its original document; it may neither
-          // read from a replacement editor nor publish into that session.
-          if (sent && result.data?.document_id === latest.document_id && result.data.task_id === latest.task_id) {
-            draftRuntime?.acknowledge(sent, documentDraftRevision(result.data), result.data.sections.find(section => section.section_id === activeSection.section_id)?.content)
-          }
-          if (!stillActive()) return null
-          if (!result.data) throw new Error('自动保存失败，请重试。')
-          const advanced = isSavedDraftAdvance(latest, result.data)
-          latest = result.data
-          if (advanced) rememberVersion(latest)
-          editorSession.saveBase = latest
-          if (editor.getMarkdown() !== pendingContent) continue
-          setDocument(latest)
-          setSaveState('saved')
-          if (advanced) publishDraftReceipt(deliveryOrigin, latest, autoVerify)
-          return latest
-        }
-      } catch (error) {
-        if (!stillActive()) return null
-        throw error
-      } finally {
-        if (editorSession.saveInFlight === request) editorSession.saveInFlight = null
-      }
-    })()
-    editorSession.saveInFlight = request
-    return request
+    return editorSession.saveSection({
+      document,
+      sectionId: activeSection.section_id,
+      readContent: () => editor.getMarkdown(),
+      isCurrent: stillActive,
+      idempotencyKey: key,
+      draftScope,
+      draftRuntime,
+      onSaving: () => setSaveState('saving'),
+      onUnchanged(base) {
+        setSaveState('saved')
+        setDocument(base)
+      },
+      onSaved(latest, advanced) {
+        setDocument(latest)
+        setSaveState('saved')
+        if (advanced) publishDraftReceipt(deliveryOrigin, latest, autoVerify)
+      },
+      onAdvanced: rememberVersion,
+    })
   }, [activeSection, autosavePaused, document, dormantRecovery, draftRuntime, draftScope, editor, editorSession, m5Authenticated, m5Scope, mustResolveDraft, publishDraftReceipt, rememberVersion, routeDocumentRequest])
 
   useEffect(() => {
@@ -978,7 +926,7 @@ export function ResearchDocumentWorkbench({
           return isCurrent() && confirmationAttempt.current === attempt && visible?.status === 'draft'
             && visible.document_id === saved.document_id && visible.task_id === saved.task_id
             && (visible.version === saved.version || (visible.version < saved.version
-              && editorSession.saveBase?.version === saved.version))
+              && editorSession.savedVersion() === saved.version))
         }
         if (!isCurrentRevision()) return
         const notice = {
@@ -1032,27 +980,19 @@ export function ResearchDocumentWorkbench({
       && ownsDocumentRoute(origin.route, activeRouteDocumentRequest.current, origin.documentId)
     if (!isCurrent()) return
     setRestoreNotice(null)
-    try {
-      const result = await restoreResearchDocument({
-        path: { document_id: document.document_id },
-        headers: { 'Idempotency-Key': key() },
-        body: { source_version: version, expected_version: document.version, reason: `恢复到第 ${version} 版` },
-      })
-      if (!isCurrent()) return
-      if (result.data) {
-        if (result.data.document_id !== origin.documentId || result.data.task_id !== document.task_id) return
-        setDocument(result.data)
-        rememberVersion(result.data)
-        if (isSavedDraftAdvance(document, result.data) && result.data.restored_from_version === version) {
-          publishDraftReceipt(deliveryOrigin, result.data, true)
-        }
+    await restoreResearchDocumentVersion({
+      document,
+      sourceVersion: version,
+      isCurrent,
+      idempotencyKey: key,
+      onRestored(restored, advanced) {
+        setDocument(restored)
+        rememberVersion(restored)
+        if (advanced) publishDraftReceipt(deliveryOrigin, restored, true)
         setRestoreNotice(null)
-      } else {
-        setRestoreNotice({ ...origin, kind: result.response?.status === 409 ? 'conflict' : 'failed' })
-      }
-    } catch {
-      if (isCurrent()) setRestoreNotice({ ...origin, kind: 'failed' })
-    }
+      },
+      onRejected: (kind) => setRestoreNotice({ ...origin, kind }),
+    })
   }
 
   async function applyFormatting() {
