@@ -549,8 +549,9 @@ class ResearchDocumentApplication:
         confirming_framework: bool = False,
     ) -> ResearchDocumentCompletionGate:
         document_id = current.document_id
-        gate = self._documents.completion_gate(
-            document_id=document_id,
+        # The section checks and package must describe the same authorized revision.
+        gate = ResearchDocumentService.evaluate_completion_gate(
+            current=current,
             pending_proposal_count=self._pending_proposal_count(current),
         )
         package_ready = False
