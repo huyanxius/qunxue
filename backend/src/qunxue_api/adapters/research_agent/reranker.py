@@ -5,9 +5,10 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from qunxue_api.adapters.model.material_access import require_current_model_material_access
+from qunxue_api.adapters.provider_http import urlopen
 
 
 class RerankerProviderError(RuntimeError):
