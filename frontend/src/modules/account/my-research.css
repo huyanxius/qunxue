@@ -184,27 +184,6 @@
   background: var(--app-surface);
 }
 
-.research-library-state--loading {
-  display: grid;
-  align-content: start;
-  justify-items: stretch;
-  gap: 10px;
-  padding: 24px 18px;
-  text-align: left;
-}
-
-.research-library-state--loading span {
-  height: 13px;
-  border-radius: 3px;
-  background: var(--app-surface);
-  animation: loading-breathe 1.3s ease-in-out infinite;
-}
-
-.research-library-state--loading span:nth-child(1) { width: 66%; }
-.research-library-state--loading span:nth-child(2) { width: 48%; animation-delay: 100ms; }
-.research-library-state--loading span:nth-child(3) { width: 30%; animation-delay: 200ms; }
-.research-library-state--loading p { margin-top: 4px; font-size: 12px; }
-
 .delete-dialog-backdrop {
   position: fixed;
   z-index: 100;
