@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager, suppress
 from datetime import UTC, datetime, timedelta
@@ -169,8 +169,10 @@ from qunxue_api.api.routes.teaching import router as teaching_router
 from qunxue_api.api.routes.transcription import router as transcription_router
 from qunxue_api.app_resources import (
     AppResources,
+    bind_theory_model_context,
     build_research_document_wiring,
     build_theory_evidence_source,
+    build_theory_matching_wiring,
 )
 from qunxue_api.application import (
     DisciplinaryAgentApplication,
@@ -200,7 +202,7 @@ from qunxue_api.application.teaching_execution import TeachingExecution
 from qunxue_api.modules.account_management import AccountManagementService
 from qunxue_api.modules.agent_conversation import ConversationNotFound, ConversationService
 from qunxue_api.modules.agent_memory import MemoryService
-from qunxue_api.modules.billing import SIGNUP_GRANT
+from qunxue_api.modules.billing import SIGNUP_GRANT, BillingOperations
 from qunxue_api.modules.frontier_knowledge import FrontierService
 from qunxue_api.modules.identity import (
     EmailAlreadyRegistered,
@@ -235,7 +237,7 @@ from qunxue_api.modules.shared_knowledge import (
     SharedKnowledgeValidationError,
 )
 from qunxue_api.modules.teaching_assistant import TeachingError, require
-from qunxue_api.modules.theory_matching import TheoryEvidenceSource, TheoryMatchingService
+from qunxue_api.modules.theory_matching import TheoryEvidenceSource
 from qunxue_api.modules.transcription import (
     ProcessingLocation,
     TranscriptionProvider,
@@ -585,51 +587,77 @@ def create_app(
             commit=session.commit,
         )
 
-    def build_theory_matching_application(
-        session: Session, *, receipt_transaction: bool = False,
+    def assemble_theory_matching_application(
+        *,
+        analysis_application: ResearchAnalysisApplication,
+        model_context: TheoryModelContext,
+        match_runs: SqliteMatchRunRepository,
+        matching_requests: SqliteMatchingRequestRepository,
+        task_repository: SqliteResearchTaskRepository,
+        method_plan_service: MethodPlanService,
+        rollback: Callable[[], None] | None,
+        billing: BillingOperations | None,
+        commit: Callable[[], None] | None,
     ) -> TheoryMatchingApplication:
-        descriptor = app.state.model_gateway.descriptor
-        analysis_application = build_research_analysis_application(session)
-        model_context = TheoryModelContext(
-            has_owned_materials=SqliteResearchMaterialRepository(session).has_owned_materials,
-            get_analysis_evidence=analysis_application.confirmed_cycle_evidence,
-        )
-        method_plan_service = MethodPlanService(SqliteMethodPlanRepository(session))
-        matching = TheoryMatchingService(
-            evidence_source=build_catalog_evidence_source(
-                analysis_application=analysis_application,
-            ),
-            judge=app.state.model_gateway,
-            repository=SqliteMatchRunRepository(session),
-            provider=descriptor.provider,
-            model_version=descriptor.model_version,
-            capability=descriptor.capability_tier,
-            contract_version=resolved_settings.contract_version,
-            allows_model_phenomenon=model_context.allows_phenomenon,
-            saved_model_evidence=model_context.saved_evidence,
-        )
         return TheoryMatchingApplication(
-            catalog=app.state.knowledge_catalog,
-            matching=matching,
-            matching_requests=SqliteMatchingRequestRepository(session),
-            research_tasks=SqliteResearchTaskRepository(session),
-            rollback=None if receipt_transaction else session.rollback,
-            billing=app.state.billing_operations.bound_to(session)
-            if billing_runtime and not receipt_transaction else None,
-            commit=None if receipt_transaction else session.commit,
-            model_material_access_scope=model_material_access_scope,
-            invalidate_method_plan=(
-                lambda task_id, reason: method_plan_service.mark_stale_for_task(
-                    task_id=task_id, reason=reason
-                )
+            **build_theory_matching_wiring(
+                catalog=app.state.knowledge_catalog,
+                model_gateway=app.state.model_gateway,
+                evidence_source=build_catalog_evidence_source(
+                    analysis_application=analysis_application,
+                ),
+                model_context=model_context,
+                match_runs=match_runs,
+                matching_requests=matching_requests,
+                task_repository=task_repository,
+                method_plan_service=method_plan_service,
+                contract_version=resolved_settings.contract_version,
+                material_access_scope=model_material_access_scope,
             ),
+            rollback=rollback,
+            billing=billing,
+            commit=commit,
         )
+
+    def build_request_theory_matching_application(
+        session: Session,
+        *,
+        rollback: Callable[[], None] | None,
+        billing: BillingOperations | None,
+        commit: Callable[[], None] | None,
+    ) -> tuple[TheoryMatchingApplication, TheoryModelContext]:
+        task_repository = SqliteResearchTaskRepository(session)
+        analysis_application = build_research_analysis_application(
+            session, task_repository=task_repository
+        )
+        model_context = bind_theory_model_context(
+            has_owned_materials=SqliteResearchMaterialRepository(session).has_owned_materials,
+            read_confirmed_analysis=analysis_application.confirmed_cycle_evidence,
+        )
+        application = assemble_theory_matching_application(
+            analysis_application=analysis_application,
+            model_context=model_context,
+            match_runs=SqliteMatchRunRepository(session),
+            matching_requests=SqliteMatchingRequestRepository(session),
+            task_repository=task_repository,
+            method_plan_service=MethodPlanService(SqliteMethodPlanRepository(session)),
+            rollback=rollback,
+            billing=billing,
+            commit=commit,
+        )
+        return application, model_context
 
     @contextmanager
     def theory_matching_application_scope() -> Iterator[TheoryMatchingApplication]:
         # Task version CAS rejects competing writers without serializing model I/O or reads.
         with resolved_database.session() as session:
-            yield build_theory_matching_application(session)
+            application, _model_context = build_request_theory_matching_application(
+                session,
+                rollback=session.rollback,
+                billing=app.state.billing_operations.bound_to(session) if billing_runtime else None,
+                commit=session.commit,
+            )
+            yield application
 
     app.state.research_task_service_scope = research_task_service_scope
     app.state.phenomenon_service_scope = phenomenon_service_scope
@@ -1065,36 +1093,20 @@ def create_app(
                 session,
                 task_repository=task_repository,
             )
-            model_context = TheoryModelContext(
+            model_context = bind_theory_model_context(
                 has_owned_materials=material_repository.has_owned_materials,
-                get_analysis_evidence=analysis_application.confirmed_cycle_evidence,
+                read_confirmed_analysis=analysis_application.confirmed_cycle_evidence,
             )
-            descriptor = app.state.model_gateway.descriptor
-            matching_service = TheoryMatchingService(
-                evidence_source=build_catalog_evidence_source(
-                    analysis_application=analysis_application,
-                ),
-                judge=app.state.model_gateway,
-                repository=match_runs,
-                provider=descriptor.provider,
-                model_version=descriptor.model_version,
-                capability=descriptor.capability_tier,
-                contract_version=resolved_settings.contract_version,
-                allows_model_phenomenon=model_context.allows_phenomenon,
-                saved_model_evidence=model_context.saved_evidence,
-            )
-            matching_application = TheoryMatchingApplication(
-                catalog=app.state.knowledge_catalog,
-                matching=matching_service,
+            matching_application = assemble_theory_matching_application(
+                analysis_application=analysis_application,
+                model_context=model_context,
+                match_runs=match_runs,
                 matching_requests=matching_requests,
-                research_tasks=task_repository,
+                task_repository=task_repository,
+                method_plan_service=method_plan_service,
                 rollback=session.rollback,
-                model_material_access_scope=model_material_access_scope,
-                invalidate_method_plan=(
-                    lambda task_id, reason: method_plan_service.mark_stale_for_task(
-                        task_id=task_id, reason=reason
-                    )
-                ),
+                billing=None,
+                commit=None,
             )
             research_start_application = ResearchStartApplication(
                 proposals=SqliteResearchStartProposalRepository(session),
@@ -1394,9 +1406,9 @@ def create_app(
     from qunxue_api.modules.agent_conversation import TheoryPlanConfirmationStore
 
     def receipt_matching_context(session: Session) -> TheoryModelContext:
-        return TheoryModelContext(
+        return bind_theory_model_context(
             has_owned_materials=SqliteResearchMaterialRepository(session).has_owned_materials,
-            get_analysis_evidence=build_research_analysis_application(
+            read_confirmed_analysis=build_research_analysis_application(
                 session,
             ).confirmed_cycle_evidence,
         )
@@ -1415,11 +1427,14 @@ def create_app(
         tuple[TheoryPlanReceiptApplicationStore, TheoryMatchingApplication]
     ]:
         with resolved_database.session(immediate=True) as session:
+            matching_application, model_context = build_request_theory_matching_application(
+                session, rollback=None, billing=None, commit=None
+            )
             yield (
                 SqliteTheoryPlanReceiptApplicationStore(
-                    session, allows_match=receipt_matching_context(session).allows_saved_result,
+                    session, allows_match=model_context.allows_saved_result,
                 ),
-                build_theory_matching_application(session, receipt_transaction=True),
+                matching_application,
             )
 
     app.state.theory_plan_confirmation_application = TheoryPlanConfirmationApplication(

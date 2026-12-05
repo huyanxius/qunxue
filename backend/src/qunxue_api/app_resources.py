@@ -1,10 +1,12 @@
 """Typed composition seams for application resources."""
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol, TypedDict
 from uuid import UUID
 
+from qunxue_api.adapters.model import ModelGateway
 from qunxue_api.adapters.sqlite.research_document_proposal import (
     SqliteResearchDocumentProposalRepository,
 )
@@ -14,7 +16,11 @@ from qunxue_api.adapters.sqlite.theory_matching import (
     SqliteMatchingRequestRepository,
     SqliteMatchRunRepository,
 )
-from qunxue_api.adapters.theory_evidence import CatalogTheoryEvidenceSource, TheoryProfileRetriever
+from qunxue_api.adapters.theory_evidence import (
+    CatalogTheoryEvidenceSource,
+    TheoryModelContext,
+    TheoryProfileRetriever,
+)
 from qunxue_api.modules.knowledge_catalog import KnowledgeCatalog
 from qunxue_api.modules.research_analysis import ResearchAnalysisHandoff
 from qunxue_api.modules.research_cycle import CycleEvidence
@@ -24,6 +30,7 @@ from qunxue_api.modules.theory_matching import (
     ConfirmedTheoryPlanSnapshot,
     MatchRunSnapshot,
     TheoryEvidenceSource,
+    TheoryMatchingService,
 )
 
 
@@ -99,5 +106,70 @@ def build_research_document_wiring(
         owns_match_run=matching_requests.owns,
         formal_analysis_handoff=read_formal_analysis,
         get_method_plan=method_plans.latest_for_task,
+        invalidate_method_plan=invalidate_method_plan,
+    )
+
+
+class OwnedMaterialsCheck(Protocol):
+    def __call__(self, *, user_id: UUID) -> bool: ...
+
+
+def bind_theory_model_context(
+    *,
+    has_owned_materials: OwnedMaterialsCheck,
+    read_confirmed_analysis: ConfirmedAnalysisEvidenceReader,
+) -> TheoryModelContext:
+    """Share read-only matching authority without constructing a writer."""
+    return TheoryModelContext(
+        has_owned_materials=has_owned_materials,
+        get_analysis_evidence=read_confirmed_analysis,
+    )
+
+
+class TheoryMatchingWiring(TypedDict):
+    """Mandatory request-local product wiring, not the caller's transaction policy."""
+
+    catalog: KnowledgeCatalog
+    matching: TheoryMatchingService
+    matching_requests: SqliteMatchingRequestRepository
+    research_tasks: SqliteResearchTaskRepository
+    model_material_access_scope: Callable[[], AbstractContextManager[None]]
+    invalidate_method_plan: Callable[[UUID, str], None]
+
+
+def build_theory_matching_wiring(
+    *,
+    catalog: KnowledgeCatalog,
+    model_gateway: ModelGateway,
+    evidence_source: TheoryEvidenceSource,
+    model_context: TheoryModelContext,
+    match_runs: SqliteMatchRunRepository,
+    matching_requests: SqliteMatchingRequestRepository,
+    task_repository: SqliteResearchTaskRepository,
+    method_plan_service: MethodPlanService,
+    contract_version: str,
+    material_access_scope: Callable[[], AbstractContextManager[None]],
+) -> TheoryMatchingWiring:
+    descriptor = model_gateway.descriptor
+
+    def invalidate_method_plan(task_id: UUID, reason: str) -> None:
+        method_plan_service.mark_stale_for_task(task_id=task_id, reason=reason)
+
+    return TheoryMatchingWiring(
+        catalog=catalog,
+        matching=TheoryMatchingService(
+            evidence_source=evidence_source,
+            judge=model_gateway,
+            repository=match_runs,
+            provider=descriptor.provider,
+            model_version=descriptor.model_version,
+            capability=descriptor.capability_tier,
+            contract_version=contract_version,
+            allows_model_phenomenon=model_context.allows_phenomenon,
+            saved_model_evidence=model_context.saved_evidence,
+        ),
+        matching_requests=matching_requests,
+        research_tasks=task_repository,
+        model_material_access_scope=material_access_scope,
         invalidate_method_plan=invalidate_method_plan,
     )
