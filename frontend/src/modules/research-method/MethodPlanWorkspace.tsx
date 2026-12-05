@@ -1,3 +1,4 @@
+import { workspaceControls } from '../../ui/workspaceControls'
 import { BrandLoading } from '../../ui/BrandLoading'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
@@ -146,8 +147,8 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
   if (!plan && errorText) {
     return (
       <section className="research-method" aria-label={copy.region}>
-        <p className="research-method__error qx-notice-surface" role="alert">{errorText}</p>
-        <button className="qx-button" type="button" onClick={() => void load()}>{copy.reload}</button>
+        <p className={'research-method__error ' + workspaceControls.dangerNoticeQuiet} role="alert">{errorText}</p>
+        <button className={workspaceControls.action} type="button" onClick={() => void load()}>{copy.reload}</button>
       </section>
     )
   }
@@ -163,16 +164,16 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
         <div className="research-method__create-card">
           <label>
             {copy.newSelect}
-            <select value={kind} disabled={busy} onChange={(event) => setKind(event.target.value as MethodKind)}>
+            <select className={workspaceControls.strongNativeField} value={kind} disabled={busy} onChange={(event) => setKind(event.target.value as MethodKind)}>
               {methodPlanChoices.map((value) => <option key={value} value={value}>{copy.labels[value]}</option>)}
             </select>
           </label>
           <p>{copy.descriptions[kind]}</p>
-          <button className="qx-button qx-button--primary" type="button" disabled={busy} onClick={() => void create()}>
+          <button className={workspaceControls.primaryAction} type="button" disabled={busy} onClick={() => void create()}>
             {copy.create}
           </button>
         </div>
-        {errorText ? <p className="research-method__error qx-notice-surface" role="alert">{errorText}</p> : null}
+        {errorText ? <p className={'research-method__error ' + workspaceControls.dangerNoticeQuiet} role="alert">{errorText}</p> : null}
       </section>
     )
   }
@@ -195,9 +196,9 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
       </header>
 
       {plan.status === 'stale' ? (
-        <section className="research-method__stale-banner qx-notice-surface" role="status">
+        <section className={'research-method__stale-banner ' + workspaceControls.notice} role="status">
           <div><strong>{copy.stale.title}</strong><p>{plan.stale_reason || copy.stale.description}</p></div>
-          <button className="qx-button qx-button--primary" type="button" disabled={busy} onClick={() => void create()}>{copy.stale.rebuild}</button>
+          <button className={workspaceControls.primaryAction} type="button" disabled={busy} onClick={() => void create()}>{copy.stale.rebuild}</button>
         </section>
       ) : null}
 
@@ -210,14 +211,14 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
             </div>
             <label>
               {copy.choice.select}
-              <select value={kind} disabled={isLocked} onChange={(event) => setKind(event.target.value as MethodKind)}>
+              <select className={workspaceControls.strongNativeField} value={kind} disabled={isLocked} onChange={(event) => setKind(event.target.value as MethodKind)}>
                 {methodPlanChoices.map((value) => <option key={value} value={value}>{copy.labels[value]}</option>)}
               </select>
             </label>
             <p className="research-method__hint">{copy.descriptions[kind]}</p>
             <label>
               {copy.choice.rationale}
-              <textarea value={rationale} disabled={isLocked} onChange={(event) => setRationale(event.target.value)} />
+              <textarea className={workspaceControls.strongNativeField} value={rationale} disabled={isLocked} onChange={(event) => setRationale(event.target.value)} />
             </label>
           </section>
 
@@ -238,6 +239,7 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
                     </small>
                   </span>
                   <textarea
+                    className={workspaceControls.strongNativeField}
                     aria-label={section.title}
                     value={section.content}
                     onChange={(event) => setSections((items) => items.map((item, itemIndex) => itemIndex === index
@@ -248,8 +250,8 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
               ))}
             </fieldset>
             <div className="research-method__actions">
-              <button className="qx-button qx-button--primary" type="button" disabled={isLocked} onClick={() => void save()}>{copy.sections.save}</button>
-              <button className="qx-button" type="button" disabled={!canConfirm || busy} onClick={() => void act(() => confirmMethodPlan(plan.plan_id, { expected_version: plan.version, reason: '用户确认方法计划' }))}>{copy.sections.confirm}</button>
+              <button className={workspaceControls.primaryAction} type="button" disabled={isLocked} onClick={() => void save()}>{copy.sections.save}</button>
+              <button className={workspaceControls.action} type="button" disabled={!canConfirm || busy} onClick={() => void act(() => confirmMethodPlan(plan.plan_id, { expected_version: plan.version, reason: '用户确认方法计划' }))}>{copy.sections.confirm}</button>
             </div>
           </section>
 
@@ -295,14 +297,14 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
             <div className="research-method__card-heading"><div><p className="research-method__eyebrow">{copy.reviews.eyebrow}</p><h2 id="research-method-reviews">{copy.reviews.title}</h2></div></div>
             <label>
               {copy.reviews.note}
-              <textarea value={reviewNote} disabled={isLocked} onChange={(event) => setReviewNote(event.target.value)} />
+              <textarea className={workspaceControls.strongNativeField} value={reviewNote} disabled={isLocked} onChange={(event) => setReviewNote(event.target.value)} />
             </label>
             <label className="research-method__review-blocking">
               <input type="checkbox" checked={reviewBlocking} disabled={isLocked} onChange={(event) => setReviewBlocking(event.target.checked)} />
               {copy.reviews.blocking}
             </label>
             <button
-              className="qx-button"
+              className={workspaceControls.action}
               type="button"
               disabled={isLocked || reviewNote.trim().length === 0}
               onClick={() => void act(async () => {
@@ -322,7 +324,7 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
                 <p>{review.note}</p>
                 {review.resolved_at
                   ? <small>{copy.reviews.resolved}</small>
-                  : <button className="qx-button" type="button" disabled={busy || plan.status === 'stale'} onClick={() => void act(() => resolveMethodPlanReview(plan.plan_id, review.review_id, { expected_version: plan.version, reason: '已处理审校意见' }))}>{copy.reviews.resolve}</button>}
+                  : <button className={workspaceControls.action} type="button" disabled={busy || plan.status === 'stale'} onClick={() => void act(() => resolveMethodPlanReview(plan.plan_id, review.review_id, { expected_version: plan.version, reason: '已处理审校意见' }))}>{copy.reviews.resolve}</button>}
               </article>
             ))}
           </section>
@@ -333,14 +335,14 @@ export function MethodPlanWorkspace({ taskId }: { taskId: string }) {
               {versions.map((item) => (
                 <li key={`${item.plan_id}-${item.version}`}>
                   <div><strong>v{item.version}</strong><span>{item.change_summary}</span><small>{item.actor === 'user' ? copy.source.user : copy.history.system}</small></div>
-                  {item.version !== plan.version ? <button className="qx-button" type="button" disabled={busy || plan.status === 'stale'} onClick={() => void act(() => restoreMethodPlan(plan.plan_id, { source_version: item.version, expected_version: plan.version, reason: `恢复版本 ${item.version}` }))}>{copy.history.restore}</button> : null}
+                  {item.version !== plan.version ? <button className={workspaceControls.action} type="button" disabled={busy || plan.status === 'stale'} onClick={() => void act(() => restoreMethodPlan(plan.plan_id, { source_version: item.version, expected_version: plan.version, reason: `恢复版本 ${item.version}` }))}>{copy.history.restore}</button> : null}
                 </li>
               ))}
             </ol>
           </section>
         </aside>
       </div>
-      {errorText ? <p className="research-method__error qx-notice-surface" role="alert">{errorText}</p> : null}
+      {errorText ? <p className={'research-method__error ' + workspaceControls.dangerNoticeQuiet} role="alert">{errorText}</p> : null}
     </section>
   )
 }
