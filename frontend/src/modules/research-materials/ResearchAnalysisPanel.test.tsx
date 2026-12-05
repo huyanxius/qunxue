@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { AppLocaleContext } from '../../i18n/appLocale'
 import { ResearchAnalysisPanel } from './ResearchAnalysisPanel'
 
 afterEach(() => {
@@ -27,6 +28,50 @@ const material = {
 }
 
 describe('ResearchAnalysisPanel', () => {
+  it('updates the analysis-load fallback when language changes without restarting its requests', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(requestOf(input, init).url).pathname
+      if (path.endsWith('/analysis')) return response({}, 503)
+      if (path.endsWith('/research-cycle')) return response({ schema_version: 'research-cycle-v1', gaps: [] })
+      return response({ items: [] })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const draw = (locale: 'en-US' | 'zh-CN') => (
+      <AppLocaleContext.Provider value={{
+        locale, setLocale: () => undefined, text: (zh, en) => locale === 'en-US' ? en : zh,
+      }}>
+        <ResearchAnalysisPanel taskId="task-1" />
+      </AppLocaleContext.Provider>
+    )
+    const { rerender } = render(draw('en-US'))
+    const panel = screen.getByRole('region', { name: 'Analysis' })
+    expect(await within(panel).findByRole('alert')).toHaveTextContent('Analysis records could not be loaded.')
+    const requests = fetchMock.mock.calls.length
+
+    rerender(draw('zh-CN'))
+    expect(within(screen.getByRole('region', { name: '分析' })).getByRole('alert')).toHaveTextContent('质性分析记录暂时无法加载。')
+    expect(fetchMock).toHaveBeenCalledTimes(requests)
+  })
+
+  it('keeps the embedded coding workspace manual entry separate from the standalone localization', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(requestOf(input, init).url).pathname
+      if (path.endsWith('/analysis')) return response({ task_id: 'task-1', annotations: [], codes: [], memos: [], comparisons: [] })
+      if (path.endsWith('/research-cycle')) return response({ schema_version: 'research-cycle-v1', gaps: [] })
+      return response({ items: [] })
+    }))
+    render(
+      <AppLocaleContext.Provider value={{ locale: 'en-US', setLocale: () => undefined, text: (_zh, en) => en }}>
+        <ResearchAnalysisPanel taskId="task-1" embedded />
+      </AppLocaleContext.Provider>,
+    )
+    const panel = screen.getByRole('region', { name: '分析' })
+    fireEvent.click(await within(panel).findByRole('button', { name: '写分析备忘' }))
+    const composer = within(panel).getByRole('form', { name: '写分析备忘' })
+    expect(within(composer).getByRole('option', { name: '方法备忘' })).toHaveValue('methodological')
+  })
+
   it('opens the current evidence-gap loop', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(requestOf(input, init).url).pathname

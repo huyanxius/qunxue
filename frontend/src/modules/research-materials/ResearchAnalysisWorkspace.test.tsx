@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppLocaleContext } from '../../i18n/appLocale'
 import type { ResearchAnalysisSnapshot } from './researchAnalysisModel'
 import { ResearchAnalysisWorkspace } from './ResearchAnalysisWorkspace'
+import { ResearchAnalysisApiError } from './researchAnalysisApi'
 
 afterEach(cleanup)
 
@@ -104,6 +105,55 @@ describe('ResearchAnalysisWorkspace', () => {
     expect(confirmed.getByText('经济资源差异也可能解释责任安排。')).toBeVisible()
     expect(screen.getByText('姐姐承担了大部分照护')).toBeVisible()
     expect(decide).not.toHaveBeenCalled()
+  })
+
+  it('localizes manual code fallback and keeps its source and draft when switching language and retrying', async () => {
+    const createCode = vi.fn()
+      .mockRejectedValueOnce(new ResearchAnalysisApiError('编码未保存。', 503, true))
+      .mockRejectedValueOnce(new ResearchAnalysisApiError('编码未保存。', 409))
+      .mockResolvedValueOnce(undefined)
+    const draw = (locale: 'en-US' | 'zh-CN') => (
+      <AppLocaleContext.Provider value={{
+        locale, setLocale: () => undefined, text: (zh, en) => locale === 'en-US' ? en : zh,
+      }}>
+        <ResearchAnalysisWorkspace
+          snapshot={snapshot} selectedMaterialId={null}
+          onCreateCode={createCode} onCreateMemo={vi.fn()} onDecideCode={vi.fn()} onDecideMemo={vi.fn()}
+        />
+      </AppLocaleContext.Provider>
+    )
+    const { rerender } = render(draw('en-US'))
+    const workspace = screen.getByRole('region', { name: 'Qualitative analysis' })
+    expect(within(workspace).getByText(/Page 4 · 家庭安排 · Paragraph 12/)).toBeVisible()
+    fireEvent.click(within(workspace).getByRole('button', { name: 'Create code' }))
+    const form = within(workspace).getByRole('form', { name: 'Create code' })
+    const title = '自拟编码 · Preserve title'
+    const definition = '原有定义 · Preserve definition'
+    const rationale = '原有依据 · Preserve rationale'
+    fireEvent.click(within(form).getByRole('checkbox', { name: '姐姐承担了大部分照护' }))
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Code name' }), { target: { value: title } })
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Code definition' }), { target: { value: definition } })
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Rationale' }), { target: { value: rationale } })
+    const save = within(form).getByRole('button', { name: 'Save code' })
+    fireEvent.click(save)
+    expect(await within(form).findByRole('alert')).toHaveTextContent('Code could not be saved.')
+
+    rerender(draw('zh-CN'))
+    const chineseForm = screen.getByRole('form', { name: '建立编码' })
+    expect(within(chineseForm).getByRole('alert')).toHaveTextContent('编码未保存。')
+    expect(within(chineseForm).getByRole('textbox', { name: '编码名称' })).toHaveValue(title)
+    expect(within(chineseForm).getByRole('checkbox', { name: '姐姐承担了大部分照护' })).toBeChecked()
+
+    rerender(draw('en-US'))
+    fireEvent.click(save)
+    // The second message happens to match the Chinese fallback, but came from the server.
+    expect(await within(form).findByRole('alert')).toHaveTextContent('编码未保存。')
+    fireEvent.click(save)
+    for (const call of [1, 2, 3]) {
+      expect(createCode).toHaveBeenNthCalledWith(call, {
+        label: title, definition, rationale, annotation_ids: ['annotation-1'],
+      })
+    }
   })
 
   it('requires a reason and submits every coding-plan item through the existing review rail', () => {
