@@ -67,8 +67,6 @@
   line-height: var(--qx-text-meta--line-height);
 }
 
-.research-exchange__notice.is-error { color: var(--qx-color-danger); background: var(--qx-color-danger-soft); }
-
 .research-exchange__preview {
   display: grid;
   grid-template-columns: minmax(160px, 1fr) minmax(260px, 1.4fr);

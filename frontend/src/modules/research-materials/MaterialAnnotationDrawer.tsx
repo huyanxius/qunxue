@@ -1,3 +1,4 @@
+import { workspaceControls } from '../../ui/workspaceControls'
 import { XIcon } from '@phosphor-icons/react'
 
 import { formatMaterialLocator } from './researchMaterialsModel'
@@ -90,6 +91,7 @@ export function MaterialAnnotationDrawer({
         <label className="qx-field">
           <span className="qx-field__label">材料描述</span>
           <textarea
+            className={workspaceControls.nativeField}
             aria-label="材料描述"
             value={note}
             rows={3}
@@ -104,6 +106,7 @@ export function MaterialAnnotationDrawer({
             <small>{reflectionRequired ? '必填' : '可选'}</small>
           </span>
           <textarea
+            className={workspaceControls.nativeField}
             aria-label="研究者反思"
             value={reflection}
             rows={2}
@@ -117,19 +120,19 @@ export function MaterialAnnotationDrawer({
           <div className="qx-annotation__context">
             <label>
               <span>案例</span>
-              <input aria-label="案例" value={caseLabel} placeholder="如：家庭 A" onChange={(event) => onCaseLabelChange(event.target.value)} />
+              <input className={workspaceControls.nativeField} aria-label="案例" value={caseLabel} placeholder="如：家庭 A" onChange={(event) => onCaseLabelChange(event.target.value)} />
             </label>
             <label>
               <span>时间</span>
-              <input aria-label="时间" value={observedAt} placeholder="如：迁移后" onChange={(event) => onObservedAtChange(event.target.value)} />
+              <input className={workspaceControls.nativeField} aria-label="时间" value={observedAt} placeholder="如：迁移后" onChange={(event) => onObservedAtChange(event.target.value)} />
             </label>
           </div>
         </div>
       </div>
 
       <footer className="qx-annotation__foot">
-        <button type="button" className="qx-button" onClick={onCancel}>取消</button>
-        <button type="button" className="qx-button qx-button--primary" disabled={!canSave} onClick={onSave}>
+        <button type="button" className={workspaceControls.action} onClick={onCancel}>取消</button>
+        <button type="button" className={workspaceControls.primaryAction} disabled={!canSave} onClick={onSave}>
           {saving ? '正在保存' : '保存片段标记'}
         </button>
       </footer>
