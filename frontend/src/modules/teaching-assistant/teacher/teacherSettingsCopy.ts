@@ -12,6 +12,7 @@ const zh = {
   },
   save: '保存课程要求',
   saved: '课程要求已保存。',
+  readProblem: (detail: string) => detail,
   saveProblem: (detail: string) => detail,
 }
 
@@ -31,6 +32,7 @@ export const teacherSettingsCopy = {
     },
     save: 'Save course requirements',
     saved: 'Course requirements saved.',
+    readProblem: (detail) => `Could not load course requirements: ${detail}`,
     saveProblem: (detail) => `Could not save course requirements: ${detail}`,
   },
 } satisfies Record<AppLocale, typeof zh>
