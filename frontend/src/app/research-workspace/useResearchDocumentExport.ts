@@ -1,4 +1,4 @@
-import { useContext, useSyncExternalStore } from 'react'
+import { useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 
 import { exportResearchDocument } from '../../api/researchWorkspace'
 import {
@@ -8,8 +8,10 @@ import {
   prepareBibliography,
   type RenderDocumentBibliography,
 } from '../../modules/research-document'
+import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { openPrintPreview } from '../../ui/printDocument'
-import { idleDocumentExport, ResearchDocumentExportContext } from './researchDocumentExportRuntime'
+import { idleDocumentExport, ResearchDocumentExportContext, type ExportRequestFailure } from './researchDocumentExportRuntime'
+import { useResearchDocumentReadOwner } from './researchDocumentReadOwner'
 
 type ExportedDocument = NonNullable<Awaited<ReturnType<typeof exportResearchDocument>>['data']>
 type ExportSnapshot = Pick<ExportedDocument, 'document_id' | 'task_id' | 'version'> & { title: string }
@@ -32,6 +34,11 @@ function downloadBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url)
 }
 
+function exportRequestId(response?: Response): string | null {
+  const id = response?.headers.get('X-Request-ID')
+  return id && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id : null
+}
+
 const emptySnapshot = () => 0
 const emptySubscribe = () => () => {}
 
@@ -39,24 +46,59 @@ export function useResearchDocumentExport({
   principal, document, readSavedSnapshot, citationMetadataResolver, renderPreparedBibliography,
 }: ExportOptions) {
   const runtime = useContext(ResearchDocumentExportContext)
+  const [, userId, sessionId] = usePrivateQueryKey()
+  const readOwner = useResearchDocumentReadOwner(userId, sessionId)
   useSyncExternalStore(runtime?.subscribe ?? emptySubscribe, runtime?.snapshot ?? emptySnapshot)
-  const owner = principal && document ? { principal, taskId: document.task_id, documentId: document.document_id } : null
+  const taskId = document?.task_id
+  const documentId = document?.document_id
+  const visit = useMemo(() => principal && taskId && documentId
+    ? { owner: { principal, taskId, documentId }, token: Symbol() } : null, [principal, taskId, documentId])
+  const activeVisit = useRef<typeof visit>(null)
+  useLayoutEffect(() => {
+    activeVisit.current = visit
+    return () => { activeVisit.current = null }
+  }, [visit])
 
   async function start(kind: ExportKind) {
-    if (!runtime || !owner) return
+    if (!runtime || !visit) return
+    const { owner } = visit
     const ticket = runtime.begin(owner, kind)
     if (!ticket) return
-    try {
+    // The started export may outlive this view, but is retired by the private
+    // query owner before a replacement login can commit its UI.
+    const read = readOwner('export', async ({ signal, isRetired }) => {
+      const canDeliver = () => !isRetired() && runtime.owns(ticket)
+      // Download delivery can outlive the view; an error notice belongs only to that visit.
+      const failRequest = (kind: ExportRequestFailure['kind'], response?: Response) => {
+        if (canDeliver() && activeVisit.current === visit) {
+          runtime.failRequest(ticket, { kind, requestId: exportRequestId(response), visit: visit.token })
+        }
+      }
       // Saving must finish in the initiating view before an export is sent.
       // Once sent, its concrete saved version is independent of later navigation.
       const saved = await readSavedSnapshot()
-      if (!saved || !runtime.owns(ticket) || saved.document_id !== owner.documentId || saved.task_id !== owner.taskId) return
-      const { data: exported } = await exportResearchDocument({
-        path: { document_id: saved.document_id },
-        query: { version: saved.version },
-      })
-      if (!runtime.owns(ticket) || !exported || exported.document_id !== saved.document_id
-        || exported.task_id !== saved.task_id || exported.version !== saved.version) return
+      if (!saved || !canDeliver() || saved.document_id !== owner.documentId || saved.task_id !== owner.taskId) return
+      let result: Awaited<ReturnType<typeof exportResearchDocument>>
+      try {
+        result = await exportResearchDocument({
+          path: { document_id: saved.document_id },
+          query: { version: saved.version },
+          signal,
+        })
+      } catch {
+        failRequest('requestFailed')
+        return
+      }
+      if (!canDeliver()) return
+      const { data: exported, response } = result
+      if (!exported || exported.document_id !== saved.document_id
+        || exported.task_id !== saved.task_id || exported.version !== saved.version) {
+        // Current 401s still belong to the shared session recovery flow.
+        if (response?.status !== 401) {
+          failRequest(response?.status === 409 ? 'versionUnavailable' : 'requestFailed', response)
+        }
+        return
+      }
       if (kind === 'markdown') {
         downloadBlob(new Blob([exported.markdown], { type: 'text/markdown;charset=utf-8' }), exported.filename)
         return
@@ -110,9 +152,9 @@ export function useResearchDocumentExport({
           const blob = await createDocxExport({
             title, templateId, sections, citationAudit: citations, bibliographyText: textContainer.textContent ?? '',
           })
-          if (runtime.owns(ticket)) downloadBlob(blob, exported.filename.replace(/\.md$/i, '.docx'))
+          if (canDeliver()) downloadBlob(blob, exported.filename.replace(/\.md$/i, '.docx'))
         } catch {
-          runtime.fail(ticket, 'docxFailed')
+          if (canDeliver()) runtime.fail(ticket, 'docxFailed')
         }
         return
       }
@@ -120,10 +162,17 @@ export function useResearchDocumentExport({
         title, templateId, sections, citationAudit: citations, bibliographyHtml,
         customCss: formatting.custom_css ?? undefined,
       }), '浏览器阻止了打印预览窗口。')
+    })
+    try {
+      await read.result
+    } catch (error) {
+      if (!read.isRetired()) throw error
     } finally {
       runtime.finish(ticket)
     }
   }
 
-  return { state: runtime?.status(owner) ?? idleDocumentExport, start }
+  const state = runtime?.status(visit?.owner ?? null) ?? idleDocumentExport
+  const exportFailure = state.exportFailure?.visit === visit?.token ? state.exportFailure : null
+  return { state: { ...state, exportFailure }, start }
 }

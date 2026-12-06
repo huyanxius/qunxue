@@ -1,9 +1,7 @@
 import { BrandLoading } from '../../ui/BrandLoading'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { useEditor, EditorContent } from '@tiptap/react'
-import StarterKit from '@tiptap/starter-kit'
-import { Markdown } from '@tiptap/markdown'
+import { EditorContent } from '@tiptap/react'
 import { CheckCircleIcon, CircleNotchIcon, DownloadSimpleIcon, WarningCircleIcon } from '@phosphor-icons/react'
 import { type CSSProperties, type ErrorInfo, type KeyboardEvent, type RefObject, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
@@ -19,7 +17,6 @@ import {
   listResearchDocuments,
   listResearchTaskDocumentProposals,
   listTheoryDecisions,
-  restoreResearchDocument,
   rejectResearchDocumentProposal,
   readResearchTaskNavigationViaApi,
   updateResearchDocument,
@@ -29,8 +26,6 @@ import { ResearchAgentConversationPage } from '../agent/ResearchAgentConversatio
 import { ResearchMapCanvas } from './ResearchMapCanvas'
 import { collapseDocumentNodes, projectFormalResearchCanvas, projectResearchCanvas, type ResearchCanvasProjection, type ResearchCanvasStreamingTurn, type ResearchDiscussion } from '../../modules/research-workspace'
 import {
-  getAnalysisSnapshot,
-  getResearchCycleSnapshot,
   type ResearchAnalysisSnapshot,
   type ResearchCycleSnapshot,
 } from '../../modules/research-materials'
@@ -48,11 +43,15 @@ import {
 } from '../../modules/research-document'
 import { confirmSavedResearchDocument } from './confirmSavedResearchDocument'
 import { type DocumentDraftScope, draftPrincipal, sameDraftRevision } from './documentDraftRuntime'
+import { createDocumentEditorSession, type DocumentEditorSession, restoreResearchDocumentVersion } from './researchDocumentEditingSession'
+import { researchDocumentOpeningReads } from './researchDocumentOpeningReads'
+import { useResearchDocumentReadOwner } from './researchDocumentReadOwner'
+import { type ResearchSectionEditor as ResearchEditor, useResearchSectionEditor } from './useResearchSectionEditor'
 import { getResearchDocumentWorkbenchCopy } from './researchDocumentWorkbenchCopy'
 import { documentDraftRevision, useResearchDocumentDraft } from './useResearchDocumentDraft'
 import { useResearchDocumentExport } from './useResearchDocumentExport'
 import { useResearchDocumentVersionHistory } from './useResearchDocumentVersionHistory'
-import type { M5ConfirmationReceipt, M5DeliveryScope } from './useM5DeliveryReads'
+import type { M5DeliveryScope, M5RevisionReceipt } from './useM5DeliveryReads'
 import './research-document-workbench.css'
 
 const M4_SECTIONS = [
@@ -208,14 +207,6 @@ type ConfirmationNotice = Omit<RestoreNotice, 'kind'> & {
   kind: 'evidence' | 'unavailable' | 'failed'
 }
 
-type ResearchEditor = ReturnType<typeof useEditor>
-type DocumentEditorSession = {
-  editor: ResearchEditor
-  saveBase: ResearchDocumentResponse | null
-  saveInFlight: Promise<ResearchDocumentResponse | null> | null
-  draftLineage: symbol
-}
-
 function ResearchEditorSurface({ editor, restoreFocus }: { editor: ResearchEditor; restoreFocus: RefObject<boolean> }) {
   useEffect(() => {
     if (!editor || !restoreFocus.current) return
@@ -247,6 +238,43 @@ function RecoverableResearchEditor({ editor, scope }: { editor: ResearchEditor; 
   </RecoveryBoundary>
 }
 
+
+function DocumentOpeningRetry({ english, regionLabel, collapseLabel, onRetry, onCollapse }: {
+  english: boolean
+  regionLabel: string
+  collapseLabel: string
+  onRetry: () => void
+  onCollapse: () => void
+}) {
+  return (
+    <section className="qx-surface research-document-node" aria-label={regionLabel}>
+      <header className="research-document-node__topbar">
+        <div className="research-document-node__actions">
+          <button type="button" className="qx-tool-control research-document-node__collapse" onClick={(event) => { event.stopPropagation(); onCollapse() }}>{collapseLabel}</button>
+        </div>
+      </header>
+      <div className="research-document-node__body">
+        <ErrorState
+          title={english ? 'Could not open the document' : '文稿暂时无法打开'}
+          detail={english
+            ? 'Retry to read the document again without refreshing the page or saving edits.'
+            : '重试只会重新读取文稿，不会刷新页面或保存编辑。'}
+          retryLabel={english ? 'Retry opening the document' : '重试打开文稿'}
+          onRetry={onRetry}
+          focusRetry
+        />
+      </div>
+    </section>
+  )
+}
+
+// Revisions of the same document are monotonically increasing: restoring
+// historical content writes a later revision, not the older version number.
+function isOlderDocumentRead(read: ResearchDocumentResponse, visible: ResearchDocumentResponse | null) {
+  return visible !== null && read.document_id === visible.document_id && read.task_id === visible.task_id
+    && read.theory_plan_id === visible.theory_plan_id && read.version < visible.version
+}
+
 export function ResearchDocumentWorkbench({
   userId = null,
   citationMetadataResolver,
@@ -264,7 +292,7 @@ export function ResearchDocumentWorkbench({
   onWorkspaceContextChange,
 }: ResearchDocumentWorkbenchProps) {
   const { locale } = useAppLocale()
-  const { toolbar: toolbarCopy, history: historyCopy, theoryConfirmation: theoryConfirmationCopy } = getResearchDocumentWorkbenchCopy(locale)
+  const { toolbar: toolbarCopy, history: historyCopy, theoryConfirmation: theoryConfirmationCopy, proposals: proposalCopy } = getResearchDocumentWorkbenchCopy(locale)
   const { task_id: taskId, stage: stageParam } = useParams<{ task_id: string; stage?: string }>()
   const location = useLocation()
   const navigate = useNavigate()
@@ -272,14 +300,26 @@ export function ResearchDocumentWorkbench({
   const mode = stage === 'framework' ? 'framework' : 'match'
   const privateKey = usePrivateQueryKey(userId)
   const [, authenticatedUserId, authenticatedSessionId] = privateKey
+  const readOwner = useResearchDocumentReadOwner(authenticatedUserId, authenticatedSessionId)
   const account = JSON.stringify(privateKey)
   const principal = authenticatedUserId && authenticatedSessionId && (!userId || userId === authenticatedUserId)
     ? draftPrincipal(authenticatedUserId, authenticatedSessionId) : null
   const routeDocumentRequest = useMemo(() => ({ account, taskId, mode, documentId: initialDocumentId } as const), [account, initialDocumentId, mode, taskId])
   const [navigation, setNavigation] = useState<ResearchTaskNavigationResponse | null>(null)
   const [document, setDocument] = useState<ResearchDocumentResponse | null>(null)
-  const [m5ConfirmationReceipt, setM5ConfirmationReceipt] = useState<M5ConfirmationReceipt | null>(null)
-  const [proposals, setProposals] = useState<ResearchDocumentProposalResponse[]>([])
+  const [m5RevisionReceipt, setM5RevisionReceipt] = useState<M5RevisionReceipt | null>(null)
+  // Proposals belong to this visit to a task, not to its currently selected document.
+  const proposalVisit = useMemo(() => ({ account, taskId }), [account, taskId])
+  const [proposalSnapshot, setProposalSnapshot] = useState<{
+    visit: typeof proposalVisit
+    items: ResearchDocumentProposalResponse[]
+  } | null>(null)
+  const proposals = proposalSnapshot?.visit === proposalVisit ? proposalSnapshot.items : []
+  const replaceProposal = (replacement: ResearchDocumentProposalResponse) => {
+    setProposalSnapshot((current) => current?.visit === proposalVisit
+      ? { visit: proposalVisit, items: current.items.map(item => item.proposal_id === replacement.proposal_id ? replacement : item) }
+      : current)
+  }
   const [historyRefreshGeneration, setHistoryRefreshGeneration] = useState(0)
   const [restoreNotice, setRestoreNotice] = useState<RestoreNotice | null>(null)
   const [confirmationNotice, setConfirmationNotice] = useState<ConfirmationNotice | null>(null)
@@ -292,12 +332,17 @@ export function ResearchDocumentWorkbench({
     custom_css: null,
   })
   const [activeSectionId, setActiveSectionId] = useState<SectionKey>(mode === 'match' ? M4_SECTIONS[0][0] : M5_SECTIONS[0][0])
+  const [openingAttempt, setOpeningAttempt] = useState(0)
   // A ready document from an earlier location must not canonicalize the new location before its own load.
   const [settledDocumentLoad, setSettledDocumentLoad] = useState<{
     request: typeof routeDocumentRequest
+    attempt: number
     status: 'ready' | 'error'
+    retryable?: boolean
   } | null>(null)
-  const loadState = settledDocumentLoad?.request === routeDocumentRequest ? settledDocumentLoad.status : 'loading'
+  const loadState = settledDocumentLoad?.request === routeDocumentRequest && settledDocumentLoad.attempt === openingAttempt
+    ? settledDocumentLoad.status
+    : 'loading'
   const [error, setError] = useState<string | null>(null)
   const [matchRun, setMatchRun] = useState<MatchRunResponse | null>(null)
   const [matchingActionState, setMatchingActionState] = useState<'idle' | 'loading' | 'error'>('idle')
@@ -334,13 +379,8 @@ export function ResearchDocumentWorkbench({
   const editorContent = activeSection?.content || '在这里写下你的研究判断。每次用户编辑都会形成可恢复的文档版本。'
   const editorTaskId = document?.task_id ?? taskId ?? null
   const editorDocumentId = document?.document_id ?? null
-  // Scope only the editor and its pending writes, not the Workbench or its URL.
-  const editorSession = useMemo<DocumentEditorSession>(() => ({
-    editor: null,
-    saveBase: null,
-    saveInFlight: null,
-    draftLineage: Symbol(),
-  }), [account, editorDocumentId, editorTaskId])
+  // Document writes and draft lineage survive a section change in this visit.
+  const editorSession = useMemo(createDocumentEditorSession, [account, editorDocumentId, editorTaskId])
   // The canonical URL for the same selected document does not start a new visit.
   const m5DocumentId = initialDocumentId ?? editorDocumentId
   const m5TheoryId = mode === 'framework' && navigation?.task_id === taskId ? navigation?.current_theory_plan_id : null
@@ -351,21 +391,32 @@ export function ResearchDocumentWorkbench({
   const activeM5Scope = useRef<M5DeliveryScope | null>(null)
   useLayoutEffect(() => {
     activeM5Scope.current = m5Scope
+    // A visit change drops the previous write payload, even if the next visit
+    // has not loaded a document yet. Timeouts cannot resurrect it.
+    setM5RevisionReceipt(receipt => receipt?.scope === m5Scope ? receipt : null)
     return () => { activeM5Scope.current = null }
   }, [m5Scope])
+  const m5Authenticated = Boolean(principal)
+  const publishDraftReceipt = useCallback((origin: M5DeliveryScope | null, saved: ResearchDocumentResponse, autoVerify: boolean) => {
+    if (origin && activeM5Scope.current === origin
+      && saved.document_id === origin.documentId && saved.task_id === origin.taskId
+      && saved.theory_plan_id === origin.theoryPlanId) {
+      setM5RevisionReceipt({ kind: 'saved-draft', scope: origin, document: mapM5ResearchDocument(saved), autoVerify })
+    }
+  }, [])
   const m5Displayed = document && m5Scope && document.document_id === m5Scope.documentId
     && document.task_id === m5Scope.taskId && document.theory_plan_id === m5Scope.theoryPlanId
     ? { revisionId: document.revision_id, version: document.version } : null
   const historyDocument = document && settledDocumentLoad?.status === 'ready'
     && ownsDocumentRoute(settledDocumentLoad.request, routeDocumentRequest, document.document_id)
     ? document : null
-  const { versions, rememberVersion, status: historyStatus, readInitialHistory } = useResearchDocumentVersionHistory(
-    taskId, account, historyDocument, historyRefreshGeneration, principal && m5Displayed ? m5Scope : null,
+  const { versions, rememberVersion, status: historyStatus, readInitialHistory, knownDeliveryHistory } = useResearchDocumentVersionHistory(
+    taskId, account, historyDocument, historyRefreshGeneration, principal && m5Displayed ? m5Scope : null, readOwner,
   )
   const activeEditorSession = useRef<DocumentEditorSession | null>(editorSession)
   const activeRouteDocumentRequest = useRef<typeof routeDocumentRequest | null>(routeDocumentRequest)
   const confirmationRouteEpoch = useRef({ route: routeDocumentRequest, number: 0 })
-  const confirmationDocument = useRef(document)
+  const displayedServerDocument = useRef(document)
   const confirmationAttempt = useRef<symbol | null>(null)
   const confirmationRead = useRef<{ controller: AbortController; isCurrent: () => boolean } | null>(null)
   const activeEditorSection = useRef(activeSectionKey)
@@ -384,7 +435,7 @@ export function ResearchDocumentWorkbench({
     }
   }, [editorDocumentId, editorSession, routeDocumentRequest])
   useLayoutEffect(() => {
-    confirmationDocument.current = document
+    displayedServerDocument.current = document
     const pending = confirmationRead.current
     if (pending && !pending.isCurrent()) {
       pending.controller.abort()
@@ -437,46 +488,33 @@ export function ResearchDocumentWorkbench({
   const editorRevisionId = document?.revision_id
   const editorVersion = document?.version
 
-  const editorInstance = useEditor({
-    extensions: [StarterKit, Markdown],
-    content: editorContent,
-    contentType: 'markdown',
-    immediatelyRender: false,
-    editorProps: { attributes: { 'aria-labelledby': 'research-document-heading' } },
-    onBeforeCreate: ({ editor }) => { editorSession.editor = editor },
-    onUpdate: ({ editor }) => {
-      if (activeEditorSession.current !== editorSession || editorSession.editor !== editor) return
-      if (mustResolveDraft) return
-      draft.cancelPending()
-      if (draftScope && document && draftRuntime) {
-        const base = editorSession.saveBase && editorSession.saveBase.version > document.version ? editorSession.saveBase : document
-        draftRuntime.capture(draftScope, documentDraftRevision(base), editor.getMarkdown(), editorSession.draftLineage)
-      }
-      setAutosavePaused(false)
-      setSaveState('unsaved')
-    },
-  }, [editorSession])
-  const editor = editorSession.editor === editorInstance ? editorInstance : null
-
-  useEffect(() => {
-    if (!editor || !activeSectionKey) return
+  const preserveLocalContent = useCallback((markdown: string) => {
     // Preserve a live unsaved draft only for the exact baseline being rendered.
     const local = draftRuntime && activeDraftScope.current && draftRuntime.read(activeDraftScope.current)
-    if (!restoringSection && local?.lineage === editorSession.draftLineage && local.base.revisionId === editorRevisionId
-      && local.base.version === editorVersion && local.content === editor.getMarkdown()) return
-    // A server snapshot is not an undoable user edit. A same-revision refetch
-    // with the same content should not replace the working draft or selection.
-    if (editor.getMarkdown() !== hydrationContent) {
-      editor.chain().setMeta('addToHistory', false).setContent(hydrationContent, { contentType: 'markdown', emitUpdate: false }).run()
+    return local != null && local.lineage === editorSession.draftLineage && local.base.revisionId === editorRevisionId
+      && local.base.version === editorVersion && local.content === markdown
+  }, [draftRuntime, editorRevisionId, editorSession.draftLineage, editorVersion])
+
+  const onMarkdownChange = useCallback((markdown: string) => {
+    if (activeEditorSession.current !== editorSession) return
+    draft.cancelPending()
+    if (draftScope && document && draftRuntime) {
+      const base = editorSession.saveBasis(document)
+      draftRuntime.capture(draftScope, documentDraftRevision(base), markdown, editorSession.draftLineage)
     }
-    if (restoringSection) editor.commands.focus('start')
+    setAutosavePaused(false)
+    setSaveState('unsaved')
+  }, [document, draft, draftRuntime, draftScope, editorSession])
+  const onSectionHydrated = useCallback(() => {
     setAutosavePaused(false)
     setSaveState('saved')
-  }, [activeSectionKey, draftRuntime, editor, editorRevisionId, editorSession.draftLineage, editorVersion, hydrationContent, restoringSection])
+  }, [])
 
-  useLayoutEffect(() => {
-    if (editor && editor.isEditable === mustResolveDraft) editor.setEditable(!mustResolveDraft, false)
-  }, [editor, mustResolveDraft])
+  const editor = useResearchSectionEditor({
+    documentLineage: editorSession.draftLineage, sectionId: activeSectionKey, initialMarkdown: editorContent,
+    hydrationMarkdown: hydrationContent, restoring: restoringSection, readOnly: mustResolveDraft,
+    preserveLocalContent, onMarkdownChange, onHydrated: onSectionHydrated,
+  })
 
   useEffect(() => {
     if (document?.formatting) setFormattingDraft(document.formatting)
@@ -505,20 +543,19 @@ export function ResearchDocumentWorkbench({
   useEffect(() => {
     const { taskId, mode, documentId } = routeDocumentRequest
     if (!taskId) {
-      setSettledDocumentLoad({ request: routeDocumentRequest, status: 'error' })
+      setSettledDocumentLoad({ request: routeDocumentRequest, attempt: openingAttempt, status: 'error' })
       setError('研究任务地址无效。')
       return
     }
-    let disposed = false
-    Promise.all([
-      Promise.resolve().then(() => getResearchTaskNavigation({ path: { task_id: taskId } })),
-      Promise.resolve().then(() => listResearchDocuments({ path: { task_id: taskId } })),
-      mode === 'match'
-        ? Promise.resolve().then(() => getAnalysisSnapshot(taskId)).catch(() => null)
-        : Promise.resolve(null),
-      Promise.resolve().then(() => getResearchCycleSnapshot(taskId)).catch(() => null),
-    ]).then(async ([nav, docs, analysis, cycle]) => {
-      if (disposed || activeRouteDocumentRequest.current !== routeDocumentRequest) return
+    const opening = readOwner('opening', async ({ signal, isRetired }) => {
+      const isCurrent = () => !isRetired() && activeRouteDocumentRequest.current === routeDocumentRequest
+      const reads = researchDocumentOpeningReads(taskId, mode, signal)
+      const [nav, docs, analysis, cycle] = await reads.readWorkspace()
+      if (!isCurrent()) return
+      if (embedded && nav.data && !docs.data) {
+        setSettledDocumentLoad({ request: routeDocumentRequest, attempt: openingAttempt, status: 'error', retryable: true })
+        return
+      }
       if (!nav.data || !docs.data) throw new Error('研究工作区暂时无法加载。')
       setNavigation(nav.data)
       setAnalysisSnapshot(analysis)
@@ -527,11 +564,11 @@ export function ResearchDocumentWorkbench({
         setActiveSectionId('candidate_theories')
       }
       if (mode === 'match' && nav.data.current_match_run_id) {
-        const match = await getMatchRun({ path: { match_run_id: nav.data.current_match_run_id } })
-        if (disposed || activeRouteDocumentRequest.current !== routeDocumentRequest) return
+        const match = await reads.readMatchRun(nav.data.current_match_run_id)
+        if (!isCurrent()) return
         if (match.data) setMatchRun(match.data)
-        const decisions = await listTheoryDecisions({ path: { match_run_id: nav.data.current_match_run_id } })
-        if (disposed || activeRouteDocumentRequest.current !== routeDocumentRequest) return
+        const decisions = await reads.readDecisions(nav.data.current_match_run_id)
+        if (!isCurrent()) return
         if (decisions.data?.decision_sets.length) {
           const restoredDecisionSet = decisions.data.decision_sets[0]
           setDecisionSet(restoredDecisionSet)
@@ -540,18 +577,21 @@ export function ResearchDocumentWorkbench({
       }
       const current = selectCurrentDocument(docs.data.items, nav.data, mode, documentId)
       setDocument(current)
-      setSettledDocumentLoad({ request: routeDocumentRequest, status: 'ready' })
-      const taskProposals = await listResearchTaskDocumentProposals({ path: { task_id: taskId } })
-      if (disposed || activeRouteDocumentRequest.current !== routeDocumentRequest) return
-      if (taskProposals.data) setProposals(taskProposals.data.items)
-    }).catch(() => {
-      if (!disposed && activeRouteDocumentRequest.current === routeDocumentRequest) {
-        setSettledDocumentLoad({ request: routeDocumentRequest, status: 'error' })
+      setSettledDocumentLoad({ request: routeDocumentRequest, attempt: openingAttempt, status: 'ready' })
+      // In the workspace, a failed optional suggestion read must not hide an open document.
+      const proposalRead = reads.readProposals()
+      const taskProposals = await (embedded ? proposalRead.catch(() => null) : proposalRead)
+      if (!isCurrent()) return
+      if (taskProposals?.data) setProposalSnapshot({ visit: proposalVisit, items: taskProposals.data.items })
+    })
+    void opening.result.catch(() => {
+      if (!opening.isRetired() && activeRouteDocumentRequest.current === routeDocumentRequest) {
+        setSettledDocumentLoad({ request: routeDocumentRequest, attempt: openingAttempt, status: 'error' })
         setError('当前 Agent 运行环境未连接；不会把静态示例当作真实研究结果。')
       }
     })
-    return () => { disposed = true }
-  }, [routeDocumentRequest])
+    return opening.cancel
+  }, [embedded, openingAttempt, proposalVisit, readOwner, routeDocumentRequest])
 
   const availableAgentPanelWidth = useCallback(() => {
     const workspaceWidth = workspaceRef.current?.getBoundingClientRect().width || window.innerWidth
@@ -639,26 +679,25 @@ export function ResearchDocumentWorkbench({
     updateAgentPanelWidth(nextWidth, true)
   }
 
-  const refreshDocumentState = useCallback(async () => {
-    const request = activeRouteDocumentRequest.current
-    if (!taskId || !request || request.taskId !== taskId || request.mode !== mode || request.documentId !== initialDocumentId) return
-    const [navigationResult, result, analysis, cycle] = await Promise.all([
-      getResearchTaskNavigation({ path: { task_id: taskId } }),
-      listResearchDocuments({ path: { task_id: taskId } }),
-      mode === 'match' ? getAnalysisSnapshot(taskId).catch(() => null) : Promise.resolve(null),
-      getResearchCycleSnapshot(taskId).catch(() => null),
-    ])
-    if (activeRouteDocumentRequest.current !== request) return
+  const refreshRead = useRef<{ cancel: () => void } | null>(null)
+  useLayoutEffect(() => () => {
+    refreshRead.current?.cancel()
+    refreshRead.current = null
+  }, [readOwner, routeDocumentRequest])
+  const readBackgroundDocumentState = useCallback(async (taskId: string, signal: AbortSignal, isCurrent: () => boolean) => {
+    const reads = researchDocumentOpeningReads(taskId, mode, signal)
+    const [navigationResult, result, analysis, cycle] = await reads.readWorkspace()
+    if (!isCurrent()) return
     if (navigationResult.data) setNavigation(navigationResult.data)
     if (mode === 'match' && analysis) setAnalysisSnapshot(analysis)
     if (cycle) setResearchCycle(cycle)
     const refreshedMatchRunId = navigationResult.data?.current_match_run_id
     if (mode === 'match' && refreshedMatchRunId) {
       const [matchResult, decisionsResult] = await Promise.all([
-        getMatchRun({ path: { match_run_id: refreshedMatchRunId } }),
-        listTheoryDecisions({ path: { match_run_id: refreshedMatchRunId } }),
+        reads.readMatchRun(refreshedMatchRunId),
+        reads.readDecisions(refreshedMatchRunId),
       ])
-      if (activeRouteDocumentRequest.current !== request) return
+      if (!isCurrent()) return
       if (matchResult.data) setMatchRun(matchResult.data)
       if (decisionsResult.data?.decision_sets.length) {
         const restoredDecisionSet = decisionsResult.data.decision_sets[0]
@@ -683,15 +722,34 @@ export function ResearchDocumentWorkbench({
     const current = latestNavigation
       ? selectCurrentDocument(result.data.items, latestNavigation, mode, initialDocumentId)
       : (initialDocumentId ? result.data.items.find((item) => item.document_id === initialDocumentId) : undefined) ?? result.data.items[0] ?? null
-    setDocument(existing => mode === 'framework' && existing?.status === 'confirmed' && current
-      && existing.document_id === current.document_id && existing.task_id === current.task_id
-      && existing.theory_plan_id === current.theory_plan_id && existing.version > current.version
+    setDocument(existing => mode === 'framework' && current && isOlderDocumentRead(current, existing)
       ? existing : current)
-    const taskProposals = await listResearchTaskDocumentProposals({ path: { task_id: taskId } })
-    if (activeRouteDocumentRequest.current !== request) return
-    if (taskProposals.data) setProposals(taskProposals.data.items)
-    if (current) setHistoryRefreshGeneration(generation => generation + 1)
-  }, [initialDocumentId, mode, navigation, taskId])
+    const taskProposals = await reads.readProposals()
+    if (!isCurrent()) return
+    if (taskProposals.data) setProposalSnapshot({ visit: proposalVisit, items: taskProposals.data.items })
+    // Keep the current visit's saved history when this older list was already
+    // superseded. A newer or different document still refreshes normally.
+    if (current && !(mode === 'framework' && isOlderDocumentRead(current, displayedServerDocument.current))) {
+      setHistoryRefreshGeneration(generation => generation + 1)
+    }
+  }, [initialDocumentId, mode, navigation, proposalVisit])
+  const refreshDocumentState = useCallback(async () => {
+    if (!taskId || activeRouteDocumentRequest.current !== routeDocumentRequest) return false
+    refreshRead.current?.cancel()
+    const read = readOwner('background', ({ signal, isRetired }) =>
+      readBackgroundDocumentState(taskId, signal, () =>
+        !isRetired() && activeRouteDocumentRequest.current === routeDocumentRequest))
+    refreshRead.current = read
+    try {
+      await read.result
+      return !read.isRetired() && refreshRead.current === read && activeRouteDocumentRequest.current === routeDocumentRequest
+    } catch (reason) {
+      if (!read.isRetired()) throw reason
+      return false
+    } finally {
+      if (refreshRead.current === read) refreshRead.current = null
+    }
+  }, [readBackgroundDocumentState, readOwner, routeDocumentRequest, taskId])
 
   const previousRefreshKey = useRef(refreshKey)
   useEffect(() => {
@@ -710,7 +768,7 @@ export function ResearchDocumentWorkbench({
     }
   }, [embedded, location.pathname, navigate, routeDocumentRequest, taskId])
 
-  const saveSection = useCallback((explicit = false): Promise<ResearchDocumentResponse | null> => {
+  const saveSection = useCallback((explicit = false, autoVerify = true): Promise<ResearchDocumentResponse | null> => {
     if (activeEditorSession.current !== editorSession) return Promise.resolve(null)
     if (!editor || !document || !activeSection || (dormantRecovery && !explicit)) return Promise.resolve(document)
     const stillActive = () => {
@@ -719,60 +777,28 @@ export function ResearchDocumentWorkbench({
     }
     if (!stillActive() || mustResolveDraft) return Promise.resolve(null)
     if (autosavePaused && !explicit) return Promise.reject(new Error('请先决定如何处理未保存的草稿。'))
-    if (editorSession.saveInFlight) return editorSession.saveInFlight
-    const base = editorSession.saveBase && editorSession.saveBase.version > document.version
-      ? editorSession.saveBase : document
-    const content = editor.getMarkdown()
-    if (content === base.sections.find(section => section.section_id === activeSection.section_id)?.content) {
-      const local = draftScope && draftRuntime?.read(draftScope)
-      if (local?.content === content) draftRuntime?.discard(local)
-      setSaveState('saved')
-      setDocument(base)
-      return Promise.resolve(base)
-    }
-    setSaveState('saving')
-    let request: Promise<ResearchDocumentResponse | null>
-    request = (async () => {
-      try {
-        let latest = base
-        // 等待网络时仍可能继续输入；逐版保存，直到服务器版本包含当前编辑内容。
-        // 中途不回填旧正文，否则会覆盖请求发出后新输入的文字。
-        while (true) {
-          const pendingContent = editor.getMarkdown()
-          const local = draftScope && draftRuntime?.read(draftScope)
-          const sent = local?.content === pendingContent && sameDraftRevision(local.base, documentDraftRevision(latest)) ? local : null
-          const nextSections = latest.sections.map(section => section.section_id === activeSection.section_id
-            ? { ...section, content: pendingContent }
-            : section)
-          const result = await updateResearchDocument({
-            path: { document_id: latest.document_id },
-            headers: { 'Idempotency-Key': key() },
-            body: { expected_version: latest.version, sections: nextSections, change_summary: '用户直接编辑正文', source: 'user_edit' },
-          })
-          // A sent write may finish for its original document; it may neither
-          // read from a replacement editor nor publish into that session.
-          if (sent && result.data?.document_id === latest.document_id && result.data.task_id === latest.task_id) {
-            draftRuntime?.acknowledge(sent, documentDraftRevision(result.data), result.data.sections.find(section => section.section_id === activeSection.section_id)?.content)
-          }
-          if (!stillActive()) return null
-          if (!result.data) throw new Error('自动保存失败，请重试。')
-          latest = result.data
-          editorSession.saveBase = latest
-          if (editor.getMarkdown() !== pendingContent) continue
-          setDocument(latest)
-          setSaveState('saved')
-          return latest
-        }
-      } catch (error) {
-        if (!stillActive()) return null
-        throw error
-      } finally {
-        if (editorSession.saveInFlight === request) editorSession.saveInFlight = null
-      }
-    })()
-    editorSession.saveInFlight = request
-    return request
-  }, [activeSection, autosavePaused, document, dormantRecovery, draftRuntime, draftScope, editor, editorSession, mustResolveDraft, routeDocumentRequest])
+    const deliveryOrigin = m5Authenticated ? m5Scope : null
+    return editorSession.saveSection({
+      document,
+      sectionId: activeSection.section_id,
+      readContent: () => editor.getMarkdown(),
+      isCurrent: stillActive,
+      idempotencyKey: key,
+      draftScope,
+      draftRuntime,
+      onSaving: () => setSaveState('saving'),
+      onUnchanged(base) {
+        setSaveState('saved')
+        setDocument(base)
+      },
+      onSaved(latest, advanced) {
+        setDocument(latest)
+        setSaveState('saved')
+        if (advanced) publishDraftReceipt(deliveryOrigin, latest, autoVerify)
+      },
+      onAdvanced: rememberVersion,
+    })
+  }, [activeSection, autosavePaused, document, dormantRecovery, draftRuntime, draftScope, editor, editorSession, m5Authenticated, m5Scope, mustResolveDraft, publishDraftReceipt, rememberVersion, routeDocumentRequest])
 
   useEffect(() => {
     if (saveState !== 'unsaved' || !editor || autosavePaused || mustResolveDraft) return
@@ -858,8 +884,9 @@ export function ResearchDocumentWorkbench({
     })
     if (result.data && activeEditorSession.current === editorSession) {
       setDocument(result.data.document)
-      setProposals((current) => current.map((item) => item.proposal_id === proposal.proposal_id ? result.data!.proposal : item))
-      await refreshDocumentState()
+      replaceProposal(result.data.proposal)
+      const refreshed = await refreshDocumentState()
+      if (!refreshed || activeRouteDocumentRequest.current !== routeDocumentRequest) return
       await resumeFromServer()
     }
   }
@@ -871,7 +898,7 @@ export function ResearchDocumentWorkbench({
       headers: { 'Idempotency-Key': key() },
       body: { reason: '用户拒绝本次局部修改建议。' },
     })
-    if (result.data) setProposals((current) => current.map((item) => item.proposal_id === proposal.proposal_id ? result.data! : item))
+    if (result.data) replaceProposal(result.data)
   }
 
   async function confirmDocument() {
@@ -887,16 +914,19 @@ export function ResearchDocumentWorkbench({
       && ownsDocumentRoute(routeDocumentRequest, activeRouteDocumentRequest.current, document.document_id)
     await confirmSavedResearchDocument({
       origin: document,
-      saveCurrentSection: saveSection,
+      ownResponse: readOwner,
+      // Confirmation has its own gate check. If it flushes a pending save,
+      // show that persisted draft immediately without racing a redundant read.
+      saveCurrentSection: () => saveSection(false, false),
       isCurrent,
       idempotencyKey: key,
       async onRejected(saved, failure) {
         const isCurrentRevision = () => {
-          const visible = confirmationDocument.current
+          const visible = displayedServerDocument.current
           return isCurrent() && confirmationAttempt.current === attempt && visible?.status === 'draft'
             && visible.document_id === saved.document_id && visible.task_id === saved.task_id
             && (visible.version === saved.version || (visible.version < saved.version
-              && editorSession.saveBase?.version === saved.version))
+              && editorSession.savedVersion() === saved.version))
         }
         if (!isCurrentRevision()) return
         const notice = {
@@ -906,7 +936,7 @@ export function ResearchDocumentWorkbench({
         setConfirmationNotice({ ...notice, kind: failure === 'unavailable' ? 'unavailable' : 'failed' })
         const canRead = () => isCurrentRevision() && Boolean(principal && deliveryOrigin
           && activeM5Scope.current === deliveryOrigin && deliveryOrigin.documentId === saved.document_id
-          && deliveryOrigin.taskId === saved.task_id && confirmationDocument.current?.theory_plan_id === deliveryOrigin.theoryPlanId)
+          && deliveryOrigin.taskId === saved.task_id && displayedServerDocument.current?.theory_plan_id === deliveryOrigin.theoryPlanId)
         if (failure !== 'check-completion' || !canRead()) return
         const read = { controller: new AbortController(), isCurrent: canRead }
         confirmationRead.current = read
@@ -927,8 +957,9 @@ export function ResearchDocumentWorkbench({
           || !confirmed.revision_id || confirmed.document_id !== deliveryOrigin.documentId
           || confirmed.task_id !== deliveryOrigin.taskId || confirmed.theory_plan_id !== deliveryOrigin.theoryPlanId)) return
         setDocument(confirmed)
+        rememberVersion(confirmed)
         if (principal && deliveryOrigin && activeM5Scope.current === deliveryOrigin) {
-          setM5ConfirmationReceipt({ scope: deliveryOrigin, document: mapM5ResearchDocument(confirmed) })
+          setM5RevisionReceipt({ scope: deliveryOrigin, document: mapM5ResearchDocument(confirmed) })
         }
         await resumeFromServer()
       },
@@ -937,6 +968,7 @@ export function ResearchDocumentWorkbench({
 
   async function restoreVersion(version: number) {
     if (!document || loadState !== 'ready' || version === document.version) return
+    const deliveryOrigin = m5Authenticated ? m5Scope : null
     const origin = {
       route: routeDocumentRequest,
       routeEpoch: confirmationRouteEpoch.current.number,
@@ -948,24 +980,19 @@ export function ResearchDocumentWorkbench({
       && ownsDocumentRoute(origin.route, activeRouteDocumentRequest.current, origin.documentId)
     if (!isCurrent()) return
     setRestoreNotice(null)
-    try {
-      const result = await restoreResearchDocument({
-        path: { document_id: document.document_id },
-        headers: { 'Idempotency-Key': key() },
-        body: { source_version: version, expected_version: document.version, reason: `恢复到第 ${version} 版` },
-      })
-      if (!isCurrent()) return
-      if (result.data) {
-        if (result.data.document_id !== origin.documentId || result.data.task_id !== document.task_id) return
-        setDocument(result.data)
-        rememberVersion(result.data)
+    await restoreResearchDocumentVersion({
+      document,
+      sourceVersion: version,
+      isCurrent,
+      idempotencyKey: key,
+      onRestored(restored, advanced) {
+        setDocument(restored)
+        rememberVersion(restored)
+        if (advanced) publishDraftReceipt(deliveryOrigin, restored, true)
         setRestoreNotice(null)
-      } else {
-        setRestoreNotice({ ...origin, kind: result.response?.status === 409 ? 'conflict' : 'failed' })
-      }
-    } catch {
-      if (isCurrent()) setRestoreNotice({ ...origin, kind: 'failed' })
-    }
+      },
+      onRejected: (kind) => setRestoreNotice({ ...origin, kind }),
+    })
   }
 
   async function applyFormatting() {
@@ -1116,9 +1143,27 @@ export function ResearchDocumentWorkbench({
     setSelectedPassage({ title: selectedSection?.title ?? document?.title ?? '研究方案文稿', content, sectionId: selectedSection?.section_id ?? null })
   }
 
-  const documentNodeContent = (
+  function retryOpening() {
+    if (activeRouteDocumentRequest.current !== routeDocumentRequest) return
+    setOpeningAttempt((current) => current === openingAttempt ? current + 1 : current)
+  }
+
+  const documentNodeContent = loadState === 'error' && settledDocumentLoad?.retryable ? (
+    <DocumentOpeningRetry
+      english={locale === 'en-US'}
+      regionLabel={toolbarCopy.documentRegion}
+      collapseLabel={toolbarCopy.collapse}
+      onRetry={retryOpening}
+      onCollapse={() => setSelectedMapNodeId(null)}
+    />
+  ) : (
     <section className="qx-surface research-document-node" aria-label={toolbarCopy.documentRegion}>
       <header>
+        {exportState.exportFailure ? <p className="document-boundary" role="alert">
+          <span>{toolbarCopy.exportFailure[exportState.exportFailure.kind]}
+            {exportState.exportFailure.requestId ? ` ${toolbarCopy.exportRequestReference(exportState.exportFailure.requestId)}` : null}
+          </span>
+        </p> : null}
         <div className="research-document-node__topbar">
           <span className="research-document-node__chapter-status">
             {activeSection?.status === 'confirmed' || activeSection?.status === 'reviewed' ? <><CheckCircleIcon /> {toolbarCopy.reviewed}</> : null}
@@ -1199,8 +1244,9 @@ export function ResearchDocumentWorkbench({
             <M5ResearchDeliveryController
               scope={m5Scope}
               displayed={m5Displayed}
-              receipt={m5ConfirmationReceipt}
+              receipt={m5RevisionReceipt}
               readInitialHistory={readInitialHistory}
+              knownHistory={knownDeliveryHistory}
               conversationId={navigation.conversation_id}
               saveState={cannotUseSavedActions ? 'unsaved' : saveState}
               onChanged={() => { void refreshDocumentState() }}
@@ -1208,14 +1254,14 @@ export function ResearchDocumentWorkbench({
           </div>
         ) : null}
         {proposals.some((proposal) => proposal.status === 'pending') ? (
-          <section className="document-proposals" aria-label="Agent 修订建议">
-            <header><span>Agent 修订建议</span><small>修改只会在你确认后写入正文</small></header>
+          <section className="document-proposals" aria-label={proposalCopy.title}>
+            <header><span>{proposalCopy.title}</span><small>{proposalCopy.confirmBeforeWrite}</small></header>
             {proposals.filter((proposal) => proposal.status === 'pending').map((proposal) => (
               <article className="proposal-card" key={proposal.proposal_id}>
                 <header>
-                  <strong>建议基线 v{proposal.base_document_version ?? '新建'}</strong>
+                  <strong>{proposalCopy.base(proposal.base_document_version ?? null)}</strong>
                   {proposal.kind !== 'create' && proposal.base_document_version !== document?.version
-                    ? <span className="proposal-card__conflict">当前文稿已是 v{document?.version}，建议基线发生冲突。</span>
+                    ? <span className="proposal-card__conflict">{proposalCopy.conflict(document?.version)}</span>
                     : null}
                 </header>
                 <p>{proposal.rationale}</p>
@@ -1224,7 +1270,7 @@ export function ResearchDocumentWorkbench({
                     ? document
                     : versions.find((version) => version.version === proposal.base_document_version) ?? document
                   const baseSection = baseVersion?.sections.find((section) => section.section_id === proposedSection.section_id)
-                  return <div className="proposal-card__diff" key={proposedSection.section_id} aria-label={`${proposedSection.title}局部差异`}>
+                  return <div className="proposal-card__diff" key={proposedSection.section_id} aria-label={proposalCopy.diffLabel(proposedSection.title)}>
                     {createDocumentDiff(baseSection?.content ?? '', proposedSection.content).map((part, index) => part.kind === 'deleted'
                       ? <del key={index}>{part.text}</del>
                       : part.kind === 'inserted'
@@ -1233,10 +1279,10 @@ export function ResearchDocumentWorkbench({
                   </div>
                 })}
                 <div>
-                  <button className="qx-tool-control" type="button" disabled={cannotUseSavedActions || (proposal.kind !== 'create' && proposal.base_document_version !== document?.version)} onClick={() => void acceptProposal(proposal)}>接受局部修改</button>
-                  <button className="qx-tool-control" type="button" onClick={() => void rejectProposal(proposal)}>拒绝建议</button>
+                  <button className="qx-tool-control" type="button" disabled={cannotUseSavedActions || (proposal.kind !== 'create' && proposal.base_document_version !== document?.version)} onClick={() => void acceptProposal(proposal)}>{proposalCopy.accept}</button>
+                  <button className="qx-tool-control" type="button" onClick={() => void rejectProposal(proposal)}>{proposalCopy.reject}</button>
                   {proposal.kind !== 'create' && proposal.base_document_version !== document?.version
-                    ? <button className="qx-tool-control" type="button" onClick={() => setRebasedProposalIds((current) => new Set(current).add(proposal.proposal_id))}>按当前版本重新比较</button>
+                    ? <button className="qx-tool-control" type="button" onClick={() => setRebasedProposalIds((current) => new Set(current).add(proposal.proposal_id))}>{proposalCopy.compareCurrent}</button>
                     : null}
                 </div>
               </article>

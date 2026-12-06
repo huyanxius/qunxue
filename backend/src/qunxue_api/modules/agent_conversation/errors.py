@@ -24,3 +24,15 @@ class RunAlreadyActive(AgentConversationError):
 
 class AgentInterrupted(AgentConversationError):
     """The client stopped a run before an assistant turn was persisted."""
+
+
+class TheoryPlanConfirmationScopeNotFound(AgentConversationError):
+    """No confirmation scope or receipt owned by this session's actor."""
+
+
+class TheoryPlanConfirmationConflict(AgentConversationError):
+    """The explicitly shown presentation no longer matches current evidence."""
+
+
+class TheoryPlanConfirmationIdempotencyConflict(AgentConversationError):
+    """A receipt or key exists but cannot authorize another issue."""

@@ -69,6 +69,24 @@ export type AgentToolTrace = {
   error?: string | null
 }
 
+/** Identity of a completed presentation, not permission to confirm it. */
+export type AgentTheoryPlanPresentation = {
+  proposal_id: string
+  proposal_hash: string
+  source_run_id: string
+  source_turn_id: string
+  match_run_id: string
+  match_snapshot_version: number
+  knowledge_release_id: string
+}
+
+export type PresentedTheoryConfirmation = {
+  conversationId: string
+  taskId: string
+  shown: Readonly<AgentTheoryPlanPresentation>
+  idempotencyKey: string
+}
+
 export type AgentTurn = {
   turn_id: string
   user: AgentMessage
@@ -76,6 +94,7 @@ export type AgentTurn = {
   tool_traces?: AgentToolTrace[]
   knowledge_release_id?: string | null
   canvas_patches?: AgentResearchMapPatch[]
+  theory_plan_presentation?: AgentTheoryPlanPresentation | null
 }
 
 export type AgentConversationSummary = {

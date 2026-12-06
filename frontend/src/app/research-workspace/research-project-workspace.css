@@ -4,7 +4,7 @@
   --research-shell-ink: var(--qx-color-ink);
   --research-shell-muted: var(--qx-color-muted);
   --research-shell-line: var(--qx-color-rule);
-  --research-shell-paper: var(--qx-color-surface-subtle);
+  --research-shell-paper: var(--qx-color-surface-muted);
   height: calc(100dvh - var(--app-rail-height, 0px));
   min-height: 0;
   display: grid;

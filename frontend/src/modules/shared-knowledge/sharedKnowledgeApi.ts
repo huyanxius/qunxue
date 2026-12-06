@@ -1,5 +1,5 @@
 import { apiClient } from '../../api/client'
-import { createMultipartBody } from '../../api/multipart'
+import { createMultipartBody, supportsNativeMultipart } from '../../api/multipart'
 import {
   getCourseProfile, updateCourseProfile, organizeSharedDocument,
   listSharedKnowledgeBases, createSharedKnowledgeBase, getSharedKnowledgeBase,
@@ -55,9 +55,16 @@ export async function joinCourse(share_token: string) {
 }
 export async function leaveCourse(id: string) { checked(await leaveSharedKnowledgeBase({ client: apiClient, path: { kb_id: id }, headers: headers() })) }
 export async function uploadCourseDocument(id: string, file: File) {
-  const multipart = await createMultipartBody([{ name: 'file', file }])
-  return document(data(await uploadSharedDocument({ client: apiClient, path: { kb_id: id }, body: { file },
-    headers: { ...headers(), 'Content-Type': multipart.contentType }, bodySerializer: () => multipart.body })))
+  // Some native encoders omit the filename field entirely for an unnamed File.
+  const multipart = file.name && supportsNativeMultipart([file])
+    ? undefined : await createMultipartBody([{ name: 'file', file }])
+  return document(data(await uploadSharedDocument({
+    client: apiClient,
+    path: { kb_id: id },
+    body: { file },
+    headers: { ...headers(), ...(multipart && { 'Content-Type': multipart.contentType }) },
+    ...(multipart && { bodySerializer: () => multipart.body }),
+  })))
 }
 export async function detachCourseDocument(id: string, documentId: string) { checked(await detachSharedDocument({ client: apiClient, path: { kb_id: id, document_id: documentId }, headers: headers() })) }
 export async function readCourseDocument(id: string, documentId: string, segmentId?: string): Promise<SharedSource> {

@@ -1,5 +1,5 @@
 from typing import Annotated, cast
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, status
 from fastapi.responses import JSONResponse
@@ -43,6 +43,7 @@ from qunxue_api.api.dependencies import (
     OwnedResearchTaskDependency,
     ResearchAnalysisApplicationDependency,
 )
+from qunxue_api.api.request_id import REQUEST_ID_RESPONSE, request_id_for
 from qunxue_api.api.routes.stubs import IdempotencyKey
 from qunxue_api.modules.research_analysis import (
     AnalysisAnnotation,
@@ -67,8 +68,10 @@ router = APIRouter(
 )
 
 
-def _error(status_code: int, code: ErrorCode, message: str) -> JSONResponse:
-    body = ErrorResponse(error=ErrorDetail(code=code, message=message, trace_id=str(uuid4())))
+def _error(request: Request, status_code: int, code: ErrorCode, message: str) -> JSONResponse:
+    body = ErrorResponse(
+        error=ErrorDetail(code=code, message=message, trace_id=request_id_for(request))
+    )
     return JSONResponse(status_code=status_code, content=body.model_dump(mode="json"))
 
 
@@ -146,11 +149,11 @@ def decide_research_coding_plan(
                 ),
             )
     except LookupError:
-        return _error(404, ErrorCode.NOT_FOUND, "编码计划不存在或无权访问。")
+        return _error(request, 404, ErrorCode.NOT_FOUND, "编码计划不存在或无权访问。")
     except ValueError as error:
         if isinstance(error, ResearchAnalysisIdempotencyConflict):
-            return _error(409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
-        return _decision_error(error)
+            return _error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
+        return _decision_error(request, error)
     return AnalysisCodingPlanResponse.from_domain(value)
 
 
@@ -160,6 +163,7 @@ def decide_research_coding_plan(
     response_model=AnalysisCodingPlanResponse,
 )
 def revoke_research_coding_plan(
+    request: Request,
     task_id: UUID,
     plan_id: UUID,
     payload: RevokeCodingPlanRequest,
@@ -178,11 +182,11 @@ def revoke_research_coding_plan(
             reason=payload.reason,
         )
     except LookupError:
-        return _error(404, ErrorCode.NOT_FOUND, "编码计划不存在或无权访问。")
+        return _error(request, 404, ErrorCode.NOT_FOUND, "编码计划不存在或无权访问。")
     except ValueError as error:
         if isinstance(error, ResearchAnalysisIdempotencyConflict):
-            return _error(409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
-        return _decision_error(error)
+            return _error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
+        return _decision_error(request, error)
     return AnalysisCodingPlanResponse.from_domain(value)
 
 
@@ -241,6 +245,7 @@ def get_research_analysis_audit(
     status_code=status.HTTP_201_CREATED,
 )
 def create_research_analysis_annotation(
+    request: Request,
     task_id: UUID,
     payload: CreateAnalysisAnnotationRequest,
     _task: OwnedResearchTaskDependency,
@@ -256,11 +261,16 @@ def create_research_analysis_annotation(
             **payload.model_dump(),
         )
     except LookupError:
-        return _error(404, ErrorCode.RESEARCH_MATERIAL_NOT_FOUND, "原文片段不存在或无权访问。")
+        return _error(
+            request,
+            404,
+            ErrorCode.RESEARCH_MATERIAL_NOT_FOUND,
+            "原文片段不存在或无权访问。",
+        )
     except ValueError as error:
         if isinstance(error, ResearchAnalysisIdempotencyConflict):
-            return _error(409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
-        return _error(422, ErrorCode.VALIDATION_ERROR, str(error))
+            return _error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
+        return _error(request, 422, ErrorCode.VALIDATION_ERROR, str(error))
     return AnalysisAnnotationResponse.from_domain(value)
 
 
@@ -269,8 +279,10 @@ def create_research_analysis_annotation(
     operation_id="create_research_analysis_code",
     response_model=AnalysisCodeResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={status.HTTP_409_CONFLICT: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE}},
 )
 def create_research_analysis_code(
+    request: Request,
     task_id: UUID,
     payload: CreateAnalysisCodeRequest,
     _task: OwnedResearchTaskDependency,
@@ -290,8 +302,8 @@ def create_research_analysis_code(
         )
     except ValueError as error:
         if isinstance(error, ResearchAnalysisIdempotencyConflict):
-            return _error(409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
-        return _error(422, ErrorCode.VALIDATION_ERROR, str(error))
+            return _error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
+        return _error(request, 422, ErrorCode.VALIDATION_ERROR, str(error))
     return AnalysisCodeResponse.from_domain(value)
 
 
@@ -299,8 +311,10 @@ def create_research_analysis_code(
     "/codes/{code_id}/decision",
     operation_id="decide_research_analysis_code",
     response_model=AnalysisCodeResponse,
+    responses={status.HTTP_409_CONFLICT: {"model": ErrorResponse, "headers": REQUEST_ID_RESPONSE}},
 )
 def decide_research_analysis_code(
+    request: Request,
     task_id: UUID,
     code_id: UUID,
     payload: DecideAnalysisRecordRequest,
@@ -320,9 +334,9 @@ def decide_research_analysis_code(
             reason=payload.reason,
         )
     except LookupError:
-        return _error(404, ErrorCode.NOT_FOUND, "候选编码不存在或无权访问。")
+        return _error(request, 404, ErrorCode.NOT_FOUND, "候选编码不存在或无权访问。")
     except ValueError as error:
-        return _decision_error(error)
+        return _decision_error(request, error)
     return AnalysisCodeResponse.from_domain(value)
 
 
@@ -333,6 +347,7 @@ def decide_research_analysis_code(
     status_code=status.HTTP_201_CREATED,
 )
 def create_research_analysis_memo(
+    request: Request,
     task_id: UUID,
     payload: CreateAnalysisMemoRequest,
     _task: OwnedResearchTaskDependency,
@@ -353,8 +368,8 @@ def create_research_analysis_memo(
         )
     except ValueError as error:
         if isinstance(error, ResearchAnalysisIdempotencyConflict):
-            return _error(409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
-        return _error(422, ErrorCode.VALIDATION_ERROR, str(error))
+            return _error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
+        return _error(request, 422, ErrorCode.VALIDATION_ERROR, str(error))
     return AnalysisMemoResponse.from_domain(value)
 
 
@@ -364,6 +379,7 @@ def create_research_analysis_memo(
     response_model=AnalysisMemoResponse,
 )
 def decide_research_analysis_memo(
+    request: Request,
     task_id: UUID,
     memo_id: UUID,
     payload: DecideAnalysisRecordRequest,
@@ -383,9 +399,9 @@ def decide_research_analysis_memo(
             reason=payload.reason,
         )
     except LookupError:
-        return _error(404, ErrorCode.NOT_FOUND, "候选备忘不存在或无权访问。")
+        return _error(request, 404, ErrorCode.NOT_FOUND, "候选备忘不存在或无权访问。")
     except ValueError as error:
-        return _decision_error(error)
+        return _decision_error(request, error)
     return AnalysisMemoResponse.from_domain(value)
 
 
@@ -396,6 +412,7 @@ def decide_research_analysis_memo(
     status_code=status.HTTP_201_CREATED,
 )
 def create_research_case_comparison(
+    request: Request,
     task_id: UUID,
     payload: CreateCaseComparisonRequest,
     _task: OwnedResearchTaskDependency,
@@ -420,8 +437,8 @@ def create_research_case_comparison(
         )
     except ValueError as error:
         if isinstance(error, ResearchAnalysisIdempotencyConflict):
-            return _error(409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
-        return _error(422, ErrorCode.VALIDATION_ERROR, str(error))
+            return _error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
+        return _error(request, 422, ErrorCode.VALIDATION_ERROR, str(error))
     return CaseComparisonResponse.from_domain(value)
 
 
@@ -431,6 +448,7 @@ def create_research_case_comparison(
     response_model=CaseComparisonResponse,
 )
 def decide_research_case_comparison(
+    request: Request,
     task_id: UUID,
     comparison_id: UUID,
     payload: DecideAnalysisRecordRequest,
@@ -450,9 +468,9 @@ def decide_research_case_comparison(
             reason=payload.reason,
         )
     except LookupError:
-        return _error(404, ErrorCode.NOT_FOUND, "候选比较不存在或无权访问。")
+        return _error(request, 404, ErrorCode.NOT_FOUND, "候选比较不存在或无权访问。")
     except ValueError as error:
-        return _decision_error(error)
+        return _decision_error(request, error)
     return CaseComparisonResponse.from_domain(value)
 
 
@@ -462,6 +480,7 @@ def decide_research_case_comparison(
     response_model=CodebookEntryResponse,
 )
 def configure_research_codebook_entry(
+    request: Request,
     task_id: UUID,
     code_id: UUID,
     payload: ConfigureCodebookEntryRequest,
@@ -483,7 +502,7 @@ def configure_research_codebook_entry(
             expected_version=payload.expected_version,
         )
     except (LookupError, ValueError) as error:
-        return _workspace_error(error)
+        return _workspace_error(request, error)
     return CodebookEntryResponse.from_domain(value)
 
 
@@ -493,6 +512,7 @@ def configure_research_codebook_entry(
     response_model=CodebookEntryResponse,
 )
 def transition_research_codebook_entry(
+    request: Request,
     task_id: UUID,
     code_id: UUID,
     payload: TransitionCodebookEntryRequest,
@@ -512,7 +532,7 @@ def transition_research_codebook_entry(
             reason=payload.reason,
         )
     except (LookupError, ValueError) as error:
-        return _workspace_error(error)
+        return _workspace_error(request, error)
     return CodebookEntryResponse.from_domain(value)
 
 
@@ -523,6 +543,7 @@ def transition_research_codebook_entry(
     status_code=status.HTTP_201_CREATED,
 )
 def create_research_analysis_theme(
+    request: Request,
     task_id: UUID,
     payload: CreateAnalysisThemeRequest,
     _task: OwnedResearchTaskDependency,
@@ -540,7 +561,7 @@ def create_research_analysis_theme(
             annotation_ids=tuple(payload.annotation_ids),
         )
     except (LookupError, ValueError) as error:
-        return _workspace_error(error)
+        return _workspace_error(request, error)
     return AnalysisThemeResponse.from_domain(value)
 
 
@@ -550,6 +571,7 @@ def create_research_analysis_theme(
     response_model=AnalysisThemeResponse,
 )
 def confirm_research_analysis_theme(
+    request: Request,
     task_id: UUID,
     theme_id: UUID,
     payload: DecideAnalysisRecordRequest,
@@ -559,7 +581,12 @@ def confirm_research_analysis_theme(
     _idempotency_key: IdempotencyKey,
 ) -> AnalysisThemeResponse | JSONResponse:
     if payload.decision is not payload.decision.CONFIRMED:
-        return _error(422, ErrorCode.VALIDATION_ERROR, "主题候选当前只能确认；拒绝仍保留原记录。")
+        return _error(
+            request,
+            422,
+            ErrorCode.VALIDATION_ERROR,
+            "主题候选当前只能确认；拒绝仍保留原记录。",
+        )
     try:
         value = application.confirm_theme(
             user_id=current.user.user_id,
@@ -569,7 +596,7 @@ def confirm_research_analysis_theme(
             reason=payload.reason,
         )
     except (LookupError, ValueError) as error:
-        return _workspace_error(error)
+        return _workspace_error(request, error)
     return AnalysisThemeResponse.from_domain(value)
 
 
@@ -580,6 +607,7 @@ def confirm_research_analysis_theme(
     status_code=status.HTTP_201_CREATED,
 )
 def create_research_analysis_memo_link(
+    request: Request,
     task_id: UUID,
     payload: CreateAnalysisMemoLinkRequest,
     _task: OwnedResearchTaskDependency,
@@ -597,7 +625,7 @@ def create_research_analysis_memo_link(
             annotation_ids=tuple(payload.annotation_ids),
         )
     except (LookupError, ValueError) as error:
-        return _workspace_error(error)
+        return _workspace_error(request, error)
     return AnalysisMemoLinkResponse.from_domain(value)
 
 
@@ -607,6 +635,7 @@ def create_research_analysis_memo_link(
     response_model=AnalysisCaseProfileResponse,
 )
 def save_research_analysis_case_profile(
+    request: Request,
     task_id: UUID,
     payload: SaveAnalysisCaseProfileRequest,
     _task: OwnedResearchTaskDependency,
@@ -627,7 +656,7 @@ def save_research_analysis_case_profile(
             expected_version=payload.expected_version,
         )
     except (LookupError, ValueError) as error:
-        return _workspace_error(error)
+        return _workspace_error(request, error)
     return AnalysisCaseProfileResponse.from_domain(value)
 
 
@@ -637,6 +666,7 @@ def save_research_analysis_case_profile(
     response_model=CaseThemeMatrixCellResponse,
 )
 def save_research_case_theme_matrix_cell(
+    request: Request,
     task_id: UUID,
     payload: SaveCaseThemeMatrixCellRequest,
     _task: OwnedResearchTaskDependency,
@@ -658,7 +688,7 @@ def save_research_case_theme_matrix_cell(
             expected_version=payload.expected_version,
         )
     except (LookupError, ValueError) as error:
-        return _workspace_error(error)
+        return _workspace_error(request, error)
     return CaseThemeMatrixCellResponse.from_domain(value)
 
 
@@ -668,6 +698,7 @@ def save_research_case_theme_matrix_cell(
     response_model=MethodPresetSelectionResponse,
 )
 def set_research_qualitative_method(
+    request: Request,
     task_id: UUID,
     payload: SetQualitativeMethodRequest,
     _task: OwnedResearchTaskDependency,
@@ -683,21 +714,21 @@ def set_research_qualitative_method(
             expected_version=payload.expected_version,
         )
     except (LookupError, ValueError) as error:
-        return _workspace_error(error)
+        return _workspace_error(request, error)
     return MethodPresetSelectionResponse.from_domain(value)
 
 
-def _decision_error(error: ValueError) -> JSONResponse:
+def _decision_error(request: Request, error: ValueError) -> JSONResponse:
     message = str(error)
     if "stale" in message or "already decided" in message:
-        return _error(409, ErrorCode.CONFLICT, message)
-    return _error(422, ErrorCode.VALIDATION_ERROR, message)
+        return _error(request, 409, ErrorCode.CONFLICT, message)
+    return _error(request, 422, ErrorCode.VALIDATION_ERROR, message)
 
 
-def _workspace_error(error: LookupError | ValueError) -> JSONResponse:
+def _workspace_error(request: Request, error: LookupError | ValueError) -> JSONResponse:
     if isinstance(error, LookupError):
-        return _error(404, ErrorCode.NOT_FOUND, "质性分析对象不存在或无权访问。")
+        return _error(request, 404, ErrorCode.NOT_FOUND, "质性分析对象不存在或无权访问。")
     message = str(error)
     if "stale" in message or "already" in message:
-        return _error(409, ErrorCode.CONFLICT, message)
-    return _error(422, ErrorCode.VALIDATION_ERROR, message)
+        return _error(request, 409, ErrorCode.CONFLICT, message)
+    return _error(request, 422, ErrorCode.VALIDATION_ERROR, message)

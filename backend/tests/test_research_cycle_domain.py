@@ -20,6 +20,8 @@ from qunxue_api.modules.research_analysis import (
     ResearchAnalysisHandoff,
 )
 from qunxue_api.modules.research_cycle import (
+    CycleArchiveBasis,
+    CycleArchiveProfile,
     CycleEvidenceKind,
     GapDestination,
     ReportingCoverageStatus,
@@ -27,20 +29,10 @@ from qunxue_api.modules.research_cycle import (
 )
 from qunxue_api.modules.research_intake import ConfirmedPhenomenonSnapshot
 from qunxue_api.modules.research_materials import (
-    ConsentScope,
-    DeidentificationStatus,
-    MaterialArchiveProfile,
     MaterialKind,
     MaterialLocator,
     MaterialStatus,
-    ModelProcessingScope,
-    ProfessionalMaterialArchive,
-    ProfessionalMaterialArchiveView,
-    ResearchCase,
     ResearchMaterial,
-    ResearchRole,
-    ResearchStage,
-    SensitivityLevel,
 )
 from qunxue_api.modules.theory_matching import (
     CandidateContentStatus,
@@ -118,7 +110,7 @@ def test_cycle_projects_only_confirmed_analysis_and_traceable_theory_gaps() -> N
         analysis=handoff,
         theory_plan=_theory_plan(),
         materials=(_material(),),
-        archive=_archive(),
+        archive_basis=_archive_basis(),
     )
 
     assert snapshot.analysis_content_hash == handoff.content_hash
@@ -158,7 +150,7 @@ def test_cycle_auto_projects_project_facts_and_non_blocking_reporting_hints() ->
         ),
         theory_plan=None,
         materials=(_material(),),
-        archive=_archive(),
+        archive_basis=_archive_basis(),
     )
 
     assert snapshot.project_facts.material_count == 1
@@ -200,7 +192,7 @@ def test_research_cycle_contract_serializes_versions_hints_and_map_patch() -> No
         ),
         theory_plan=None,
         materials=(_material(),),
-        archive=_archive(),
+        archive_basis=_archive_basis(),
     )
 
     payload = ResearchCycleResponse.from_domain(snapshot).model_dump(mode="json")
@@ -252,32 +244,10 @@ def _material() -> ResearchMaterial:
     )
 
 
-def _archive() -> ProfessionalMaterialArchiveView:
-    material_id = UUID("20000000-0000-0000-0000-000000000188")
-    profile = MaterialArchiveProfile.create(
-        material_id=material_id,
-        user_id=_USER,
-        task_id=_TASK,
-        research_role=ResearchRole.EMPIRICAL_MATERIAL,
-        specific_type="半结构访谈",
-        stage=ResearchStage.ANALYSIS,
-        sensitivity=SensitivityLevel.SENSITIVE,
-        consent_scope=ConsentScope.PROJECT_ONLY,
-        deidentification_status=DeidentificationStatus.PENDING,
-        model_processing_scope=ModelProcessingScope.MANUAL_ONLY,
-        now=_NOW,
-    )
-    case = ResearchCase.create(
-        user_id=_USER,
-        task_id=_TASK,
-        name="家庭甲",
-        attributes={"社区": "甲区"},
-        material_ids=(material_id,),
-        now=_NOW,
-    )
-    return ProfessionalMaterialArchiveView(
-        archive=ProfessionalMaterialArchive(profiles=(profile,), cases=(case,)),
-        inventory=None,  # type: ignore[arg-type]
+def _archive_basis() -> CycleArchiveBasis:
+    return CycleArchiveBasis(
+        profiles=(CycleArchiveProfile("project_only", "sensitive", True),),
+        case_material_coverage=(("家庭甲", 1),),
     )
 
 

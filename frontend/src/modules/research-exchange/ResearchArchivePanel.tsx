@@ -1,3 +1,4 @@
+import { workspaceControls } from '../../ui/workspaceControls'
 import { useAppLocale, type AppLocale } from '../../i18n/appLocale'
 import { BrandLoading } from '../../ui/BrandLoading'
 import {
@@ -126,25 +127,25 @@ export function ResearchArchivePanel({ taskId }: ResearchArchivePanelProps) {
       </header>
 
       <div className="research-exchange__actions">
-        <article>
+        <article className={workspaceControls.panelSurface}>
           <ArchiveBoxIcon size={22} aria-hidden="true" />
           <div>
             <h3>{copy.exportTitle}</h3>
             <p>{copy.exportDescription}</p>
           </div>
-          <button className="qx-button qx-button--primary" type="button" disabled={exporting} onClick={() => void handleExport()}>
+          <button className={workspaceControls.primaryAction} type="button" disabled={exporting} onClick={() => void handleExport()}>
             <DownloadSimpleIcon size={16} aria-hidden="true" />
             {exporting ? copy.exportPending : copy.exportAction}
           </button>
         </article>
 
-        <article>
+        <article className={workspaceControls.panelSurface}>
           <FileArrowUpIcon size={22} aria-hidden="true" />
           <div>
             <h3>{copy.previewTitle}</h3>
             <p>{copy.previewDescription}</p>
           </div>
-          <label className={`qx-button${previewing ? ' is-disabled' : ''}`}>
+          <label className={workspaceControls.action + (previewing ? ' is-disabled' : '')}>
             <span>{previewing ? copy.previewPending : copy.previewAction}</span>
             <input
               type="file"
@@ -158,14 +159,14 @@ export function ResearchArchivePanel({ taskId }: ResearchArchivePanelProps) {
       </div>
 
       {error && ('key' in error || error.message) && (
-        <div className="research-exchange__notice qx-notice-surface is-error" role="alert">
+        <div className={'research-exchange__notice ' + workspaceControls.dangerNotice} role="alert">
           <WarningCircleIcon size={17} aria-hidden="true" />
           {'key' in error ? copy[error.key] : error.message}
         </div>
       )}
 
       {exported && (
-        <div className="research-exchange__notice qx-notice-surface">
+        <div className={'research-exchange__notice ' + workspaceControls.notice}>
           <CheckCircleIcon size={17} aria-hidden="true" />
           <span>
             {copy.exportedNotice(exported.lossCount, exported.blockingLossCount)}

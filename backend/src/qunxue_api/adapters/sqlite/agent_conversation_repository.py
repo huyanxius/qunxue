@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from qunxue_api.adapters.sqlite import AgentConversationRow, AgentMessageRow, AgentRunRow
+from qunxue_api.adapters.sqlite.account_management_repository import SqliteAccountRepository
 from qunxue_api.adapters.sqlite.agent_conversation_model import has_unattributed_source_runs
 from qunxue_api.adapters.sqlite.agent_memory_repository import SqliteMemoryRepository
 from qunxue_api.adapters.sqlite.research_material_model import (
@@ -32,6 +33,8 @@ from qunxue_api.modules.agent_conversation import (
     prepare_canvas_edit,
 )
 from qunxue_api.modules.billing import CreditsDepleted
+
+from .agent_theory_presentation import project_theory_plan_presentation
 
 _MATERIAL_TOOL_NAMES = frozenset({"search_research_materials", "read_research_material_context"})
 _DELETED_MATERIAL_ANSWER = "该回答引用的个人研究材料已删除，原回答内容已隐藏。"
@@ -118,11 +121,8 @@ class SqliteConversationRepository:
                 .order_by(AgentMessageRow.sequence)
             )
         )
-        run_attachments = {
-            run.turn_id: {
-                str(item["material_id"]): str(item["parse_id"])
-                for item in (run.material_attachments or [])
-            }
+        completed_runs = {
+            run.turn_id: run
             for run in self._session.scalars(
                 select(AgentRunRow).where(
                     AgentRunRow.conversation_id == str(conversation_id),
@@ -131,16 +131,16 @@ class SqliteConversationRepository:
                 )
             )
         }
+        run_attachments = {
+            turn_id: {
+                str(item["material_id"]): str(item["parse_id"])
+                for item in (run.material_attachments or [])
+            }
+            for turn_id, run in completed_runs.items()
+        }
         run_summaries = {
-            row.turn_id: tuple(dict(item) for item in (row.tool_summary or []))
-            for row in self._session.scalars(
-                select(AgentRunRow).where(
-                    AgentRunRow.conversation_id == str(conversation_id),
-                    AgentRunRow.status == "completed",
-                    AgentRunRow.turn_id.is_not(None),
-                )
-            )
-            if row.turn_id is not None
+            turn_id: tuple(dict(item) for item in (run.tool_summary or []))
+            for turn_id, run in completed_runs.items()
         }
         turns: list[AgentTurn] = []
         for index in range(0, len(messages), 2):
@@ -148,30 +148,10 @@ class SqliteConversationRepository:
             if user_row.role != "user" or assistant_row.role != "assistant":
                 continue
             selected = run_attachments.get(str(user_row.turn_id), {})
-            citations = tuple(
-                _restore_citation(
-                    item,
-                    session=self._session,
-                    attachments=selected,
-                    user_id=UUID(row.user_id),
-                    task_id=(
-                        UUID(row.current_research_task_id) if row.current_research_task_id else None
-                    ),
-                )
-                for item in assistant_row.citations
-            )
             raw_tool_summary = run_summaries.get(str(user_row.turn_id), ())
-            unavailable_trace_material_ids = _unavailable_trace_material_ids(
-                raw_tool_summary,
-                attachments=selected,
-                session=self._session,
-                user_id=UUID(row.user_id),
-                task_id=(
-                    UUID(row.current_research_task_id) if row.current_research_task_id else None
-                ),
-            )
-            deleted_citation = any(
-                citation.deleted and citation.material_id is not None for citation in citations
+            citations, unavailable_trace_material_ids, deleted_citation = _turn_material_visibility(
+                assistant_row, raw_tool_summary,
+                attachments=selected, session=self._session, owner=row,
             )
             tool_summary = _redact_deleted_material_traces(
                 raw_tool_summary,
@@ -195,6 +175,16 @@ class SqliteConversationRepository:
                     evidence_ids=frozenset(item.citation_id for item in citations),
                     tool_summary=tool_summary,
                     canvas_patches=canvas_patches,
+                    theory_plan_presentation=(
+                        None
+                        if deleted_citation or unavailable_trace_material_ids
+                        else project_theory_plan_presentation(
+                            completed_runs.get(user_row.turn_id),
+                            owner=row.user_id,
+                            task_id=row.current_research_task_id,
+                            assistant_answer=assistant_row.content,
+                        )
+                    ),
                 )
             )
         all_patches = [patch for turn in turns for patch in turn.canvas_patches]
@@ -337,6 +327,7 @@ class SqliteConversationRepository:
             SqliteMemoryRepository(self._session).delete_conversation_sources(
                 user_id, conversation_id
             )
+            SqliteAccountRepository(self._session).invalidate_data_exports(user_id=user_id)
             self._session.delete(row)
             self._session.flush()
 
@@ -873,6 +864,29 @@ def _redact_deleted_material_citation(citation: AgentCitation) -> AgentCitation:
     """Keep a deleted source's identity/locator while removing its excerpt."""
 
     return replace(citation, excerpt=None, deleted=True)
+
+
+def _turn_material_visibility(
+    assistant: AgentMessageRow,
+    tool_summary: tuple[dict[str, object], ...],
+    *,
+    attachments: dict[str, str],
+    session: Session,
+    owner: AgentConversationRow,
+) -> tuple[tuple[AgentCitation, ...], set[str], bool]:
+    actor = UUID(owner.user_id)
+    task_id = UUID(owner.current_research_task_id) if owner.current_research_task_id else None
+    citations = tuple(
+        _restore_citation(
+            item, session=session, attachments=attachments, user_id=actor, task_id=task_id,
+        )
+        for item in assistant.citations
+    )
+    unavailable = _unavailable_trace_material_ids(
+        tool_summary, session=session, user_id=actor, task_id=task_id, attachments=attachments,
+    )
+    deleted = any(citation.deleted and citation.material_id is not None for citation in citations)
+    return citations, unavailable, deleted
 
 
 def _restore_citation(

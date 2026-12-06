@@ -549,8 +549,9 @@ class ResearchDocumentApplication:
         confirming_framework: bool = False,
     ) -> ResearchDocumentCompletionGate:
         document_id = current.document_id
-        gate = self._documents.completion_gate(
-            document_id=document_id,
+        # The section checks and package must describe the same authorized revision.
+        gate = ResearchDocumentService.evaluate_completion_gate(
+            current=current,
             pending_proposal_count=self._pending_proposal_count(current),
         )
         package_ready = False
@@ -634,7 +635,8 @@ class ResearchDocumentApplication:
     ) -> ResearchDocumentDeliveryExport:
         requested = self.get(user_id=user_id, document_id=document_id, version=version)
         self._require_current_document(requested, user_id=user_id)
-        base = self._documents.export_markdown(document_id=document_id, version=version)
+        # Keep the export bound to the authorized version; its latest-version gate still runs.
+        base = self._documents.export_markdown(document_id=document_id, version=requested.version)
         plan = self.get_theory_plan_for_agent(
             user_id=user_id,
             theory_plan_id=requested.theory_plan_id,

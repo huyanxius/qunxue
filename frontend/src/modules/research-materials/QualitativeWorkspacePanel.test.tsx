@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ResearchAnalysisSnapshot } from './researchAnalysisModel'
 import { QualitativeWorkspacePanel } from './QualitativeWorkspacePanel'
+import { ResearchAnalysisApiError } from './researchAnalysisApi'
 
 afterEach(cleanup)
 
@@ -122,6 +123,52 @@ describe('QualitativeWorkspacePanel', () => {
     fireEvent.click(within(form).getByRole('button', { name: '保存代码本边界' }))
 
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('代码本版本已变更，请重新核对。'))
+  })
+
+  it('localizes generated codebook failures across locale changes but leaves supplied details and the draft intact', async () => {
+    const actions = callbacks()
+    const fallback = '代码本边界未保存。'
+    actions.onConfigureCodebook
+      .mockRejectedValueOnce(new ResearchAnalysisApiError(fallback, 503, true))
+      .mockRejectedValueOnce(new ResearchAnalysisApiError(fallback, 409, false))
+    const draw = (codebookLocale: 'zh-CN' | 'en-US') => (
+      <QualitativeWorkspacePanel snapshot={snapshot} codebookLocale={codebookLocale} {...actions} />
+    )
+    const { rerender } = render(draw('en-US'))
+    const book = screen.getByRole('region', { name: 'Codebook' })
+    expect(screen.getByRole('combobox', { name: '方法取向' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '主题与备忘' })).toBeVisible()
+    expect(screen.getByText('Agent 主题候选 · 待确认')).toBeVisible()
+    fireEvent.click(within(book).getByRole('button', { name: 'Complete codebook entry: 资源信息渠道' }))
+    const form = within(book).getByRole('form', { name: 'Edit codebook entry: 资源信息渠道' })
+    const include = within(form).getByRole('textbox', { name: 'Inclusion rules' })
+    fireEvent.change(include, { target: { value: '作者原文 · Include' } })
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Exclusion rules' }), { target: { value: '作者反面规则 · Exclude' } })
+    const positive = within(form).getByRole('checkbox', { name: 'Positive example: 邻居转告后完成了申请' })
+    const negative = within(form).getByRole('checkbox', { name: 'Negative example: 申请已经完成' })
+    fireEvent.click(positive)
+    fireEvent.click(negative)
+    const save = within(form).getByRole('button', { name: 'Save codebook rules' })
+    fireEvent.click(save)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Codebook rules could not be saved.')
+    rerender(draw('zh-CN'))
+    expect(screen.getByRole('alert')).toHaveTextContent(fallback)
+    expect(screen.getByRole('textbox', { name: '纳入规则' })).toHaveValue('作者原文 · Include')
+    rerender(draw('en-US'))
+    expect(positive).toBeChecked()
+    expect(negative).toBeChecked()
+    fireEvent.click(save)
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(fallback))
+    expect(actions.onConfigureCodebook).toHaveBeenCalledTimes(2)
+    expect(actions.onConfigureCodebook.mock.calls[0]).toEqual(actions.onConfigureCodebook.mock.calls[1])
+    expect(actions.onConfigureCodebook.mock.calls[0]).toEqual(['code-1', {
+      expected_version: null,
+      inclusion_rules: ['作者原文 · Include'],
+      exclusion_rules: ['作者反面规则 · Exclude'],
+      parent_code_id: null,
+      positive_example_annotation_ids: ['annotation-1'],
+      negative_example_annotation_ids: ['annotation-2'],
+    }])
   })
 
   it('creates a source-grounded case profile without deriving upstream case identity from labels', async () => {

@@ -78,10 +78,10 @@ function mount(initialLocale: AppLocale) {
   return render(<Fixture />)
 }
 
-const region = () => screen.getByRole('region', { name: '分析' })
+const region = (locale: AppLocale) => screen.getByRole('region', { name: locale === 'en-US' ? 'Analysis' : '分析' })
 const candidate = '编码计划候选：' + title
 const applied = '已应用编码计划：' + title
-const success = () => region().querySelector('.qx-message.is-success[role=status]')
+const success = (locale: AppLocale) => region(locale).querySelector('.qx-message.is-success[role=status]')
 
 async function decide(decisions: readonly Decision[], writes: ReturnType<typeof install>) {
   const card = await screen.findByRole('article', { name: candidate })
@@ -129,11 +129,11 @@ describe.each(['zh-CN', 'en-US'] as const)('coding plan receipts in %s', locale 
     const writes = install('candidate', expected.state)
     mount(locale)
     await decide(expected.decisions, writes)
-    expect(success()).toHaveTextContent(locale === 'en-US' ? expected.en : expected.zh)
-    expect(success()).not.toHaveTextContent('internal-')
+    expect(success(locale)).toHaveTextContent(locale === 'en-US' ? expected.en : expected.zh)
+    expect(success(locale)).not.toHaveTextContent('internal-')
     if (locale === 'en-US' && expected.state === 'partially_applied') {
       fireEvent.click(screen.getByRole('button', { name: 'Switch fixture language' }))
-      expect(success()).toHaveTextContent(expected.zh)
+      expect(success('zh-CN')).toHaveTextContent(expected.zh)
       expect(writes).toHaveLength(1)
     }
   })
@@ -145,7 +145,7 @@ describe.each(['zh-CN', 'en-US'] as const)('coding plan receipts in %s', locale 
     fireEvent.change(within(row).getByRole('textbox', { name: '撤销编码计划理由' }), { target: { value: reason } })
     fireEvent.click(within(row).getByRole('button', { name: '撤销本批次' }))
     await waitFor(() => expect(screen.queryByRole('article', { name: applied })).not.toBeInTheDocument())
-    expect(success()).toHaveTextContent(locale === 'en-US' ? 'Coding plan revoked. Existing codes were kept.' : '编码计划已撤销，既有代码保留。')
+    expect(success(locale)).toHaveTextContent(locale === 'en-US' ? 'Coding plan revoked. Existing codes were kept.' : '编码计划已撤销，既有代码保留。')
     expect(writes).toEqual([{ url: path + '/revoke', body: { expected_version: version, reason }, idempotency: expect.any(String) }])
   })
 })
@@ -154,5 +154,5 @@ it('does not imply success for an unexpected status in a decision reply', async 
   const writes = install('candidate', 'future_fixture_status')
   mount('en-US')
   await decide(['confirmed', 'confirmed', 'confirmed'], writes)
-  expect(success()).toBeNull()
+  expect(success('en-US')).toBeNull()
 })

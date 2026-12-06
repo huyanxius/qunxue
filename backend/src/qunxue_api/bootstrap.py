@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager, suppress
 from datetime import UTC, datetime, timedelta
@@ -13,6 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from qunxue_api.account_extension import install_account_management, provision_initial_administrator
@@ -50,7 +51,6 @@ from qunxue_api.adapters.research_agent import (
     OpenAICompatibleEmbeddingProvider,
     OpenWebResearchClient,
     PydanticAIKnowledgeRunner,
-    ResearchDocumentToolRegistry,
     SiliconFlowRerankerProvider,
 )
 from qunxue_api.adapters.research_agent.course_organization import (
@@ -61,6 +61,9 @@ from qunxue_api.adapters.research_agent.memory_extractor import PydanticMemoryEx
 from qunxue_api.adapters.research_agent.memory_overview import PydanticMemoryOverview
 from qunxue_api.adapters.research_agent.memory_tools import AgentMemoryTools
 from qunxue_api.adapters.research_agent.shared_knowledge import SharedKnowledgeReferences
+from qunxue_api.adapters.research_agent.theory_presentation_tools import (
+    ResearchToolsWithTheoryPresentation as ResearchDocumentToolRegistry,
+)
 from qunxue_api.adapters.research_exchange import map_published_qunxue_project
 from qunxue_api.adapters.research_materials import parse_material
 from qunxue_api.adapters.research_materials.doi import CrossrefDoiMetadataResolver
@@ -71,7 +74,6 @@ from qunxue_api.adapters.retrieval import (
 )
 from qunxue_api.adapters.security import Argon2PasswordHasher
 from qunxue_api.adapters.sqlite.account_management_repository import SqliteAccountRepository
-from qunxue_api.adapters.sqlite.agent_conversation_repository import SqliteConversationRepository
 from qunxue_api.adapters.sqlite.agent_memory_repository import SqliteMemoryRepository
 from qunxue_api.adapters.sqlite.billing_repository import SqliteCreditRepository
 from qunxue_api.adapters.sqlite.database import Database
@@ -81,7 +83,6 @@ from qunxue_api.adapters.sqlite.identity_repository import SqliteIdentityReposit
 from qunxue_api.adapters.sqlite.knowledge_catalog import SqliteKnowledgeCatalog
 from qunxue_api.adapters.sqlite.material_vector_cache import SqliteMaterialVectorCache
 from qunxue_api.adapters.sqlite.memory_learning_repository import SqliteMemoryLearningRepository
-from qunxue_api.adapters.sqlite.phenomenon_repository import SqlitePhenomenonRepository
 from qunxue_api.adapters.sqlite.professional_material_repository import (
     SqliteProfessionalMaterialRepository,
 )
@@ -108,9 +109,6 @@ from qunxue_api.adapters.sqlite.research_method_repository import SqliteMethodPl
 from qunxue_api.adapters.sqlite.research_project_audit import (
     SqliteResearchProjectAuditRepository,
 )
-from qunxue_api.adapters.sqlite.research_start_proposal import (
-    SqliteResearchStartProposalRepository,
-)
 from qunxue_api.adapters.sqlite.research_task_repository import (
     SqliteResearchTaskRepository,
 )
@@ -134,6 +132,8 @@ from qunxue_api.adapters.transcription import (
 from qunxue_api.api.contracts.common import ErrorCode, ErrorDetail, ErrorResponse
 from qunxue_api.api.contracts.material_pagination import MATERIAL_CURSOR_HEADER
 from qunxue_api.api.contracts.teaching import TeachingResult
+from qunxue_api.api.csrf import RequestOriginMiddleware
+from qunxue_api.api.private_cache import PrivateResponseCacheMiddleware
 from qunxue_api.api.request_id import REQUEST_ID_HEADER, RequestIdMiddleware, request_id_for
 from qunxue_api.api.routes.agent import CONVERSATION_CORRELATED_OPERATIONS
 from qunxue_api.api.routes.agent import router as agent_router
@@ -162,7 +162,15 @@ from qunxue_api.api.routes.session import router as session_router
 from qunxue_api.api.routes.shared_knowledge import router as shared_knowledge_router
 from qunxue_api.api.routes.teaching import router as teaching_router
 from qunxue_api.api.routes.transcription import router as transcription_router
-from qunxue_api.app_resources import AppResources, build_theory_evidence_source
+from qunxue_api.app_resources import (
+    AppResources,
+    ResearchBatchCodingResources,
+    ResearchIntakeResources,
+    bind_theory_model_context,
+    build_research_document_wiring,
+    build_theory_evidence_source,
+    build_theory_matching_wiring,
+)
 from qunxue_api.application import (
     DisciplinaryAgentApplication,
     ProfessionalMaterialsApplication,
@@ -191,7 +199,7 @@ from qunxue_api.application.teaching_execution import TeachingExecution
 from qunxue_api.modules.account_management import AccountManagementService
 from qunxue_api.modules.agent_conversation import ConversationNotFound, ConversationService
 from qunxue_api.modules.agent_memory import MemoryService
-from qunxue_api.modules.billing import SIGNUP_GRANT
+from qunxue_api.modules.billing import SIGNUP_GRANT, BillingOperations
 from qunxue_api.modules.frontier_knowledge import FrontierService
 from qunxue_api.modules.identity import (
     EmailAlreadyRegistered,
@@ -226,7 +234,7 @@ from qunxue_api.modules.shared_knowledge import (
     SharedKnowledgeValidationError,
 )
 from qunxue_api.modules.teaching_assistant import TeachingError, require
-from qunxue_api.modules.theory_matching import TheoryEvidenceSource, TheoryMatchingService
+from qunxue_api.modules.theory_matching import TheoryEvidenceSource
 from qunxue_api.modules.transcription import (
     ProcessingLocation,
     TranscriptionProvider,
@@ -306,6 +314,25 @@ def create_app(
         probe_task = None
         memory_task = None
         course_task = None
+        export_task = None
+
+        async def clean_exports():
+            while True:
+                work = asyncio.create_task(asyncio.to_thread(clean_expired_exports))
+                try:
+                    count = await asyncio.shield(work)
+                except asyncio.CancelledError:
+                    # Drain the one bounded transaction before disposing DB state.
+                    with suppress(Exception):
+                        await work
+                    raise
+                except Exception:
+                    logger.warning("Expired personal export cleanup failed; will retry.")
+                    count = 0
+                await asyncio.sleep(0.1 if count == 100 else 60)
+
+        # Also runs in mock mode: retention must not depend on model credentials.
+        export_task = asyncio.create_task(clean_exports(), name="qunxue-export-retention")
         if resolved_settings.runtime_mode != "mock":
 
             async def organize_courses():
@@ -339,6 +366,10 @@ def create_app(
         try:
             yield
         finally:
+            if export_task is not None:
+                export_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await export_task
             if course_task is not None:
                 course_task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -351,6 +382,10 @@ def create_app(
                 probe_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await probe_task
+
+    def clean_expired_exports() -> int:
+        with resolved_database.session() as session:
+            return SqliteAccountRepository(session).delete_expired_exports(now=datetime.now(UTC))
 
     def build_catalog_evidence_source(
         *,
@@ -382,7 +417,11 @@ def create_app(
         allow_headers=["Accept", "Content-Type", "Idempotency-Key"],
         expose_headers=[REQUEST_ID_HEADER, "Retry-After", MATERIAL_CURSOR_HEADER],
     )
+    app.add_middleware(RequestOriginMiddleware, allowed_origins=[
+        *resolved_settings.cors_allowed_origins, *resolved_settings.request_allowed_origins,
+    ])
     app.add_middleware(RequestIdMiddleware)
+    app.add_middleware(PrivateResponseCacheMiddleware)
     app.state.settings = resolved_settings
     app.state.require_email_verification = require_email_verification
     app.state.email_provider = (
@@ -502,22 +541,19 @@ def create_app(
     @contextmanager
     def research_task_service_scope() -> Iterator[ResearchTaskService]:
         with resolved_database.session() as session:
-            yield ResearchTaskService(SqliteResearchTaskRepository(session))
+            yield ResearchIntakeResources(session).tasks
 
     @contextmanager
     def phenomenon_service_scope() -> Iterator[PhenomenonService]:
         with resolved_database.session() as session:
-            yield PhenomenonService(
-                SqlitePhenomenonRepository(session),
-                SqliteResearchTaskRepository(session),
-            )
+            yield ResearchIntakeResources(session).phenomena
 
     @contextmanager
-    def phenomenon_extraction_scope(*, user_id, run_id, payload):
+    def phenomenon_extraction_scope(
+        *, user_id: UUID, run_id: UUID, payload: object
+    ) -> Iterator[PhenomenonService]:
         with resolved_database.session() as session:
-            service = PhenomenonService(
-                SqlitePhenomenonRepository(session), SqliteResearchTaskRepository(session),
-            )
+            service = ResearchIntakeResources(session).phenomena
             if billing_runtime is None:
                 yield service
                 return
@@ -545,45 +581,77 @@ def create_app(
             commit=session.commit,
         )
 
+    def assemble_theory_matching_application(
+        *,
+        analysis_application: ResearchAnalysisApplication,
+        model_context: TheoryModelContext,
+        match_runs: SqliteMatchRunRepository,
+        matching_requests: SqliteMatchingRequestRepository,
+        task_repository: SqliteResearchTaskRepository,
+        method_plan_service: MethodPlanService,
+        rollback: Callable[[], None] | None,
+        billing: BillingOperations | None,
+        commit: Callable[[], None] | None,
+    ) -> TheoryMatchingApplication:
+        return TheoryMatchingApplication(
+            **build_theory_matching_wiring(
+                catalog=app.state.knowledge_catalog,
+                model_gateway=app.state.model_gateway,
+                evidence_source=build_catalog_evidence_source(
+                    analysis_application=analysis_application,
+                ),
+                model_context=model_context,
+                match_runs=match_runs,
+                matching_requests=matching_requests,
+                task_repository=task_repository,
+                method_plan_service=method_plan_service,
+                contract_version=resolved_settings.contract_version,
+                material_access_scope=model_material_access_scope,
+            ),
+            rollback=rollback,
+            billing=billing,
+            commit=commit,
+        )
+
+    def build_request_theory_matching_application(
+        session: Session,
+        *,
+        rollback: Callable[[], None] | None,
+        billing: BillingOperations | None,
+        commit: Callable[[], None] | None,
+    ) -> tuple[TheoryMatchingApplication, TheoryModelContext]:
+        task_repository = SqliteResearchTaskRepository(session)
+        analysis_application = build_research_analysis_application(
+            session, task_repository=task_repository
+        )
+        model_context = bind_theory_model_context(
+            has_owned_materials=SqliteResearchMaterialRepository(session).has_owned_materials,
+            read_confirmed_analysis=analysis_application.confirmed_cycle_evidence,
+        )
+        application = assemble_theory_matching_application(
+            analysis_application=analysis_application,
+            model_context=model_context,
+            match_runs=SqliteMatchRunRepository(session),
+            matching_requests=SqliteMatchingRequestRepository(session),
+            task_repository=task_repository,
+            method_plan_service=MethodPlanService(SqliteMethodPlanRepository(session)),
+            rollback=rollback,
+            billing=billing,
+            commit=commit,
+        )
+        return application, model_context
+
     @contextmanager
     def theory_matching_application_scope() -> Iterator[TheoryMatchingApplication]:
         # Task version CAS rejects competing writers without serializing model I/O or reads.
         with resolved_database.session() as session:
-            descriptor = app.state.model_gateway.descriptor
-            analysis_application = build_research_analysis_application(session)
-            model_context = TheoryModelContext(
-                has_owned_materials=SqliteResearchMaterialRepository(session).has_owned_materials,
-                get_analysis_evidence=analysis_application.confirmed_cycle_evidence,
-            )
-            method_plan_service = MethodPlanService(SqliteMethodPlanRepository(session))
-            matching = TheoryMatchingService(
-                evidence_source=build_catalog_evidence_source(
-                    analysis_application=analysis_application,
-                ),
-                judge=app.state.model_gateway,
-                repository=SqliteMatchRunRepository(session),
-                provider=descriptor.provider,
-                model_version=descriptor.model_version,
-                capability=descriptor.capability_tier,
-                contract_version=resolved_settings.contract_version,
-                allows_model_phenomenon=model_context.allows_phenomenon,
-                saved_model_evidence=model_context.saved_evidence,
-            )
-            yield TheoryMatchingApplication(
-                catalog=app.state.knowledge_catalog,
-                matching=matching,
-                matching_requests=SqliteMatchingRequestRepository(session),
-                research_tasks=SqliteResearchTaskRepository(session),
+            application, _model_context = build_request_theory_matching_application(
+                session,
                 rollback=session.rollback,
                 billing=app.state.billing_operations.bound_to(session) if billing_runtime else None,
                 commit=session.commit,
-                model_material_access_scope=model_material_access_scope,
-                invalidate_method_plan=(
-                    lambda task_id, reason: method_plan_service.mark_stale_for_task(
-                        task_id=task_id, reason=reason
-                    )
-                ),
             )
+            yield application
 
     app.state.research_task_service_scope = research_task_service_scope
     app.state.phenomenon_service_scope = phenomenon_service_scope
@@ -749,6 +817,15 @@ def create_app(
 
     @app.exception_handler(TeachingError)
     async def teaching_error_handler(request, error):
+        if error.status == status.HTTP_409_CONFLICT:
+            body = ErrorResponse(
+                error=ErrorDetail(
+                    code="VALIDATION_ERROR",
+                    message=str(error),
+                    trace_id=request_id_for(request),
+                )
+            )
+            return JSONResponse(status_code=error.status, content=body.model_dump(mode="json"))
         return JSONResponse(
             status_code=error.status,
             content={"error": {"code": "VALIDATION_ERROR", "message": str(error)}},
@@ -783,12 +860,12 @@ def create_app(
     @contextmanager
     def research_batch_coding_application_scope() -> Iterator[ResearchBatchCodingApplication]:
         with resolved_database.session() as session:
-            materials = SqliteResearchMaterialRepository(session)
+            resources = ResearchBatchCodingResources(session)
             yield ResearchBatchCodingApplication(
-                analysis=ResearchAnalysisService(SqliteResearchAnalysisRepository(session)),
-                materials=materials,
-                research_tasks=SqliteResearchTaskRepository(session),
-                batches=SqliteResearchAnalysisRepository(session),
+                analysis=resources.analysis,
+                materials=resources.materials,
+                research_tasks=resources.research_tasks,
+                batches=resources.batches,
             )
 
     app.state.research_batch_coding_application_scope = research_batch_coding_application_scope
@@ -798,12 +875,17 @@ def create_app(
         ResearchProjectExchangeApplication
     ]:
         with resolved_database.session() as session:
+            documents = ResearchDocumentService(
+                repository=SqliteResearchDocumentRepository(session)
+            )
+            document_application = build_research_document_application(session, documents=documents)
             yield ResearchProjectExchangeApplication(
                 research_tasks=SqliteResearchTaskRepository(session),
                 materials=SqliteResearchMaterialRepository(session),
                 professional_archive=SqliteProfessionalMaterialRepository(session),
                 analysis=SqliteResearchAnalysisRepository(session),
-                documents=SqliteResearchDocumentRepository(session),
+                list_documents_for_task=document_application.list_for_task,
+                export_document_markdown=documents.export_markdown,
                 cycles=SqliteResearchCycleRepository(session),
                 audit=SqliteResearchProjectAuditRepository(session),
                 project_mapper=map_published_qunxue_project,
@@ -814,28 +896,35 @@ def create_app(
         research_project_exchange_application_scope
     )
 
+    def build_research_cycle_application(
+        session: Session,
+        *,
+        task_repository: SqliteResearchTaskRepository,
+        material_repository: SqliteResearchMaterialRepository,
+        matches: SqliteMatchRunRepository,
+    ) -> ResearchCycleApplication:
+        return ResearchCycleApplication(
+            analysis=build_research_analysis_application(
+                session, task_repository=task_repository
+            ),
+            materials=material_repository,
+            archive_basis=SqliteProfessionalMaterialRepository(session),
+            research_tasks=task_repository,
+            get_theory_plan_for_task=matches.get_confirmed_plan_for_task,
+            snapshots=SqliteResearchCycleRepository(session),
+        )
+
     @contextmanager
     def research_method_plan_application_scope() -> Iterator[ResearchMethodPlanApplication]:
         with resolved_database.session() as session:
             documents = SqliteResearchDocumentRepository(session)
             matches = SqliteMatchRunRepository(session)
             task_repository = SqliteResearchTaskRepository(session)
-            material_repository = SqliteResearchMaterialRepository(session)
-            analysis_application = build_research_analysis_application(
+            cycle_application = build_research_cycle_application(
                 session,
                 task_repository=task_repository,
-            )
-            professional_application = ProfessionalMaterialsApplication(
-                archive=SqliteProfessionalMaterialRepository(session),
-                materials=material_repository,
-                research_tasks=task_repository,
-            )
-            cycle_application = ResearchCycleApplication(
-                analysis=analysis_application,
-                materials=material_repository,
-                professional_materials=professional_application,
-                get_theory_plan_for_task=matches.get_confirmed_plan_for_task,
-                snapshots=SqliteResearchCycleRepository(session),
+                material_repository=SqliteResearchMaterialRepository(session),
+                matches=matches,
             )
             yield ResearchMethodPlanApplication(
                 plans=MethodPlanService(SqliteMethodPlanRepository(session)),
@@ -854,23 +943,11 @@ def create_app(
     @contextmanager
     def research_cycle_application_scope() -> Iterator[ResearchCycleApplication]:
         with resolved_database.session() as session:
-            task_repository = SqliteResearchTaskRepository(session)
-            material_repository = SqliteResearchMaterialRepository(session)
-            yield ResearchCycleApplication(
-                analysis=build_research_analysis_application(
-                    session,
-                    task_repository=task_repository,
-                ),
-                materials=material_repository,
-                professional_materials=ProfessionalMaterialsApplication(
-                    archive=SqliteProfessionalMaterialRepository(session),
-                    materials=material_repository,
-                    research_tasks=task_repository,
-                ),
-                get_theory_plan_for_task=SqliteMatchRunRepository(
-                    session
-                ).get_confirmed_plan_for_task,
-                snapshots=SqliteResearchCycleRepository(session),
+            yield build_research_cycle_application(
+                session,
+                task_repository=SqliteResearchTaskRepository(session),
+                material_repository=SqliteResearchMaterialRepository(session),
+                matches=SqliteMatchRunRepository(session),
             )
 
     app.state.research_cycle_application_scope = research_cycle_application_scope
@@ -882,49 +959,55 @@ def create_app(
 
     app.state.research_navigation_match_reader_scope = research_navigation_match_reader_scope
 
+    def build_research_start_application(
+        intake: ResearchIntakeResources,
+    ) -> ResearchStartApplication:
+        return ResearchStartApplication(
+            proposals=intake.proposals,
+            bindings=intake.conversations,
+            tasks=intake.tasks,
+            phenomena=intake.phenomena,
+        )
+
     @contextmanager
     def research_start_application_scope() -> Iterator[ResearchStartApplication]:
         # Keep the in-process read/create/link sequence contiguous; database
         # uniqueness remains the cross-process duplicate-task backstop.
         with app.state.research_start_lock, resolved_database.session() as session:
-            task_repository = SqliteResearchTaskRepository(session)
-            yield ResearchStartApplication(
-                proposals=SqliteResearchStartProposalRepository(session),
-                bindings=SqliteConversationRepository(session),
-                tasks=ResearchTaskService(task_repository),
-                phenomena=PhenomenonService(SqlitePhenomenonRepository(session), task_repository),
-            )
+            yield build_research_start_application(ResearchIntakeResources(session))
 
     app.state.research_start_application_scope = research_start_application_scope
+
+    def build_research_document_application(
+        session: Session, *, documents: ResearchDocumentService
+    ) -> ResearchDocumentApplication:
+        match_runs = SqliteMatchRunRepository(session)
+        method_plans = SqliteMethodPlanRepository(session)
+        method_plan_service = MethodPlanService(method_plans)
+        matching_requests = SqliteMatchingRequestRepository(session)
+        proposals = SqliteResearchDocumentProposalRepository(session)
+        analysis_application = build_research_analysis_application(session)
+        return ResearchDocumentApplication(
+            documents=documents,
+            mutations=SqliteResearchDocumentMutationRepository(session),
+            **build_research_document_wiring(
+                task_repository=SqliteResearchTaskRepository(session),
+                match_runs=match_runs,
+                matching_requests=matching_requests,
+                proposals=proposals,
+                read_formal_analysis=analysis_application.formal_handoff,
+                method_plans=method_plans,
+                method_plan_service=method_plan_service,
+            ),
+        )
 
     @contextmanager
     def research_document_application_scope() -> Iterator[ResearchDocumentApplication]:
         with resolved_database.session() as session:
-            match_runs = SqliteMatchRunRepository(session)
-            method_plans = SqliteMethodPlanRepository(session)
-            method_plan_service = MethodPlanService(method_plans)
-            matching_requests = SqliteMatchingRequestRepository(session)
-            proposals = SqliteResearchDocumentProposalRepository(session)
-            analysis_application = build_research_analysis_application(session)
-            yield ResearchDocumentApplication(
-                documents=ResearchDocumentService(
-                    repository=SqliteResearchDocumentRepository(session)
-                ),
-                research_tasks=SqliteResearchTaskRepository(session),
-                mutations=SqliteResearchDocumentMutationRepository(session),
-                get_theory_plan=match_runs.get_confirmed_plan,
-                get_match_run=match_runs.get,
-                list_proposals_for_task=proposals.list_for_task,
-                list_actionable_proposals_for_task=proposals.list_actionable_for_task,
-                owns_match_run=matching_requests.owns,
-                formal_analysis_handoff=analysis_application.formal_handoff,
-                get_method_plan=method_plans.latest_for_task,
-                invalidate_method_plan=(
-                    lambda task_id, reason: method_plan_service.mark_stale_for_task(
-                        task_id=task_id, reason=reason
-                    )
-                ),
+            documents = ResearchDocumentService(
+                repository=SqliteResearchDocumentRepository(session)
             )
+            yield build_research_document_application(session, documents=documents)
 
     app.state.research_document_application_scope = research_document_application_scope
 
@@ -944,19 +1027,15 @@ def create_app(
             analysis_application = build_research_analysis_application(session)
             document_application = ResearchDocumentApplication(
                 documents=documents,
-                research_tasks=SqliteResearchTaskRepository(session),
                 mutations=SqliteResearchDocumentMutationRepository(session),
-                get_theory_plan=match_runs.get_confirmed_plan,
-                get_match_run=match_runs.get,
-                list_proposals_for_task=proposal_repository.list_for_task,
-                list_actionable_proposals_for_task=(proposal_repository.list_actionable_for_task),
-                owns_match_run=matching_requests.owns,
-                formal_analysis_handoff=analysis_application.formal_handoff,
-                get_method_plan=method_plans.latest_for_task,
-                invalidate_method_plan=(
-                    lambda task_id, reason: method_plan_service.mark_stale_for_task(
-                        task_id=task_id, reason=reason
-                    )
+                **build_research_document_wiring(
+                    task_repository=SqliteResearchTaskRepository(session),
+                    match_runs=match_runs,
+                    matching_requests=matching_requests,
+                    proposals=proposal_repository,
+                    read_formal_analysis=analysis_application.formal_handoff,
+                    method_plans=method_plans,
+                    method_plan_service=method_plan_service,
                 ),
             )
             yield ResearchDocumentProposalApplication(
@@ -983,14 +1062,18 @@ def create_app(
     def disciplinary_agent_scope(
         *, teaching: bool = False
     ) -> Iterator[DisciplinaryAgentApplication]:
+        from qunxue_api.adapters.sqlite.agent_theory_presentation import (
+            SqliteTheoryPlanPresentations,
+        )
+        from qunxue_api.application.agent_research_workflow import _plan_display, _plan_hash
+
         with resolved_database.session() as session:
-            conversation_repository = SqliteConversationRepository(session)
+            intake = ResearchIntakeResources(session)
+            conversation_repository = intake.conversations
             conversations = ConversationService(conversation_repository)
-            task_repository = SqliteResearchTaskRepository(session)
-            task_service = ResearchTaskService(task_repository)
-            phenomenon_service = PhenomenonService(
-                SqlitePhenomenonRepository(session), task_repository
-            )
+            task_repository = intake.task_repository
+            task_service = intake.tasks
+            phenomenon_service = intake.phenomena
             document_service = ResearchDocumentService(
                 repository=SqliteResearchDocumentRepository(session)
             )
@@ -1004,43 +1087,22 @@ def create_app(
                 session,
                 task_repository=task_repository,
             )
-            model_context = TheoryModelContext(
+            model_context = bind_theory_model_context(
                 has_owned_materials=material_repository.has_owned_materials,
-                get_analysis_evidence=analysis_application.confirmed_cycle_evidence,
+                read_confirmed_analysis=analysis_application.confirmed_cycle_evidence,
             )
-            descriptor = app.state.model_gateway.descriptor
-            matching_service = TheoryMatchingService(
-                evidence_source=build_catalog_evidence_source(
-                    analysis_application=analysis_application,
-                ),
-                judge=app.state.model_gateway,
-                repository=match_runs,
-                provider=descriptor.provider,
-                model_version=descriptor.model_version,
-                capability=descriptor.capability_tier,
-                contract_version=resolved_settings.contract_version,
-                allows_model_phenomenon=model_context.allows_phenomenon,
-                saved_model_evidence=model_context.saved_evidence,
-            )
-            matching_application = TheoryMatchingApplication(
-                catalog=app.state.knowledge_catalog,
-                matching=matching_service,
+            matching_application = assemble_theory_matching_application(
+                analysis_application=analysis_application,
+                model_context=model_context,
+                match_runs=match_runs,
                 matching_requests=matching_requests,
-                research_tasks=task_repository,
+                task_repository=task_repository,
+                method_plan_service=method_plan_service,
                 rollback=session.rollback,
-                model_material_access_scope=model_material_access_scope,
-                invalidate_method_plan=(
-                    lambda task_id, reason: method_plan_service.mark_stale_for_task(
-                        task_id=task_id, reason=reason
-                    )
-                ),
+                billing=None,
+                commit=None,
             )
-            research_start_application = ResearchStartApplication(
-                proposals=SqliteResearchStartProposalRepository(session),
-                bindings=conversation_repository,
-                tasks=task_service,
-                phenomena=phenomenon_service,
-            )
+            research_start_application = build_research_start_application(intake)
             agent_research_workflow = AgentResearchWorkflow(
                 bindings=conversation_repository,
                 tasks=task_service,
@@ -1050,22 +1112,21 @@ def create_app(
                 research_start=research_start_application,
                 allows_model_phenomenon=model_context.allows_phenomenon,
                 allows_saved_model_result=model_context.allows_saved_result,
+                requires_human_theory_plan_receipt=(
+                    lambda: resolved_settings.theory_plan_receipt_application_canary
+                ),
             )
             document_application = ResearchDocumentApplication(
                 documents=document_service,
-                research_tasks=task_repository,
                 mutations=SqliteResearchDocumentMutationRepository(session),
-                get_theory_plan=match_runs.get_confirmed_plan,
-                get_match_run=match_runs.get,
-                list_proposals_for_task=proposal_repository.list_for_task,
-                list_actionable_proposals_for_task=(proposal_repository.list_actionable_for_task),
-                owns_match_run=matching_requests.owns,
-                formal_analysis_handoff=analysis_application.formal_handoff,
-                get_method_plan=method_plans.latest_for_task,
-                invalidate_method_plan=(
-                    lambda task_id, reason: method_plan_service.mark_stale_for_task(
-                        task_id=task_id, reason=reason
-                    )
+                **build_research_document_wiring(
+                    task_repository=task_repository,
+                    match_runs=match_runs,
+                    matching_requests=matching_requests,
+                    proposals=proposal_repository,
+                    read_formal_analysis=analysis_application.formal_handoff,
+                    method_plans=method_plans,
+                    method_plan_service=method_plan_service,
                 ),
             )
             proposal_service = ResearchDocumentProposalService(
@@ -1156,6 +1217,15 @@ def create_app(
                         )
                     ),
                     tools_factory=lambda: ResearchDocumentToolRegistry(
+                        theory_presentations=SqliteTheoryPlanPresentations(
+                            session,
+                            tasks=task_repository,
+                            owned_match=matching_application.get,
+                            allows_match=model_context.allows_saved_result,
+                        ),
+                        canonical_draft=lambda match, content: (
+                            _plan_hash(match, content), _plan_display(match, content),
+                        ),
                         frontier=app.state.frontier_agent_service,
                         catalog=app.state.knowledge_catalog,
                         retriever=app.state.knowledge_retriever,
@@ -1305,6 +1375,64 @@ def create_app(
 
     app.include_router(roadshow_router)
     app.include_router(agent_router)
+
+    from qunxue_api.adapters.sqlite.agent_theory_plan_confirmation import (
+        SqliteTheoryPlanConfirmationStore,
+    )
+    from qunxue_api.adapters.sqlite.agent_theory_plan_receipt_application import (
+        SqliteTheoryPlanReceiptApplicationStore,
+    )
+    from qunxue_api.api.routes.agent_theory_plan_confirmation import (
+        router as theory_plan_confirmation_router,
+    )
+    from qunxue_api.application.agent_theory_plan_confirmation import (
+        TheoryPlanConfirmationApplication,
+    )
+    from qunxue_api.application.agent_theory_plan_receipt_application import (
+        TheoryPlanReceiptApplication,
+        TheoryPlanReceiptApplicationStore,
+    )
+    from qunxue_api.modules.agent_conversation import TheoryPlanConfirmationStore
+
+    def receipt_matching_context(session: Session) -> TheoryModelContext:
+        return bind_theory_model_context(
+            has_owned_materials=SqliteResearchMaterialRepository(session).has_owned_materials,
+            read_confirmed_analysis=build_research_analysis_application(
+                session,
+            ).confirmed_cycle_evidence,
+        )
+
+    @contextmanager
+    def theory_plan_confirmation_transaction(
+        immediate: bool,
+    ) -> Iterator[TheoryPlanConfirmationStore]:
+        with resolved_database.session(immediate=immediate) as session:
+            yield SqliteTheoryPlanConfirmationStore(
+                session, allows_match=receipt_matching_context(session).allows_saved_result,
+            )
+
+    @contextmanager
+    def theory_plan_receipt_application_transaction() -> Iterator[
+        tuple[TheoryPlanReceiptApplicationStore, TheoryMatchingApplication]
+    ]:
+        with resolved_database.session(immediate=True) as session:
+            matching_application, model_context = build_request_theory_matching_application(
+                session, rollback=None, billing=None, commit=None
+            )
+            yield (
+                SqliteTheoryPlanReceiptApplicationStore(
+                    session, allows_match=model_context.allows_saved_result,
+                ),
+                matching_application,
+            )
+
+    app.state.theory_plan_confirmation_application = TheoryPlanConfirmationApplication(
+        theory_plan_confirmation_transaction
+    )
+    app.state.theory_plan_receipt_application = TheoryPlanReceiptApplication(
+        theory_plan_receipt_application_transaction,
+    )
+    app.include_router(theory_plan_confirmation_router)
 
     @app.exception_handler(ResearchTaskNotFound)
     async def handle_research_task_not_found(

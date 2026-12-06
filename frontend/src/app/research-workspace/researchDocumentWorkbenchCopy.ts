@@ -15,6 +15,11 @@ const zh = {
     audit: '下载审计 JSON',
     docxFailed: '未能下载 DOCX。请保存修改，刷新页面后重试。',
     bibliographyFailed: '未能加载引用排版组件。请保存修改，刷新页面后重试。',
+    exportFailure: {
+      versionUnavailable: '无法导出此版本。请刷新文稿并检查确认状态及完成条件，再试一次。',
+      requestFailed: '未能导出文稿。请稍后再试。',
+    },
+    exportRequestReference: (id: string) => `请求编号：${id}`,
     confirm: '确认版本',
     confirmed: '已确认',
     confirmationFailure: {
@@ -33,6 +38,18 @@ const zh = {
     restore: '恢复',
     restoreConflict: '未恢复：文稿已更新。请查看最新版本后再试。',
     restoreFailed: '未能恢复该版本。请检查访问权限或稍后再试。',
+  },
+  proposals: {
+    title: 'Agent 修订建议',
+    confirmBeforeWrite: '修改只会在你确认后写入正文',
+    base: (version: number | null) => version === null ? '建议基线 v新建' : `建议基线 v${version}`,
+    conflict: (currentVersion?: number) => currentVersion === undefined
+      ? '暂无法读取当前文稿版本，不能核对建议基线。'
+      : `当前文稿已是 v${currentVersion}，建议基线发生冲突。`,
+    diffLabel: (title: string) => `${title}局部差异`,
+    accept: '接受局部修改',
+    reject: '拒绝建议',
+    compareCurrent: '按当前版本重新比较',
   },
   theoryConfirmation: {
     confirmEmbedded: '确认理论方案',
@@ -58,6 +75,11 @@ const copyByLocale = {
       audit: 'Download audit JSON',
       docxFailed: 'Could not download the DOCX. Save your changes, refresh, and try again.',
       bibliographyFailed: 'Could not load the citation formatter. Save your changes, refresh, and try again.',
+      exportFailure: {
+        versionUnavailable: 'This version could not be exported. Refresh the document, review its confirmation status and completion checks, then try again.',
+        requestFailed: 'Could not export the document. Please try again later.',
+      },
+      exportRequestReference: (id: string) => `Request ID: ${id}`,
       confirm: 'Confirm version',
       confirmed: 'Confirmed',
       confirmationFailure: {
@@ -76,6 +98,18 @@ const copyByLocale = {
       restore: 'Restore',
       restoreConflict: 'Version not restored: the document has been updated. Review the latest version before retrying.',
       restoreFailed: 'Could not restore this version. Check your access or try again later.',
+    },
+    proposals: {
+      title: 'Agent revision suggestions',
+      confirmBeforeWrite: 'Changes are applied only after you confirm.',
+      base: (version: number | null) => version === null ? 'New draft' : `Based on v${version}`,
+      conflict: (currentVersion?: number) => currentVersion === undefined
+        ? 'The current document version is unavailable.'
+        : `The document is now v${currentVersion}, which differs from the suggestion’s base.`,
+      diffLabel: (title: string) => `Changes to ${title}`,
+      accept: 'Accept changes',
+      reject: 'Reject suggestion',
+      compareCurrent: 'Compare again',
     },
     theoryConfirmation: {
       confirmEmbedded: 'Confirm theory plan',

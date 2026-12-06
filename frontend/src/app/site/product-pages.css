@@ -1,7 +1,10 @@
-.product-site { --product-ink: light-dark(#25343e, #e2e5e7); --product-muted: light-dark(#60717c, #a8b2b9); --product-line: light-dark(#dce3e7, #3a4146); --product-surface: light-dark(#eef2f5, #242a2e); min-height: 100vh; color: var(--product-ink); background: light-dark(#f6f7f7, #1a1b1b); font-family: var(--qx-font-ui); }
+@import "./public-site-focus.css";
+@import "./public-site-ink.css";
+
+.product-site { --product-ink: var(--qx-public-site-ink); --product-muted: var(--qx-public-site-muted); --product-line: light-dark(#dce3e7, #3a4146); --product-surface: light-dark(#eef2f5, #242a2e); min-height: 100vh; color: var(--product-ink); background: light-dark(#f6f7f7, #1a1b1b); font-family: var(--qx-font-ui); }
 .product-site .site-header { position: relative; }
 .product-main, .docs-main { width: min(1200px, calc(100% - 2 * clamp(24px, 5vw, 76px))); margin: auto; }
-.product-site a { color: inherit; }.product-site :is(a,summary):focus-visible { outline: 2px solid light-dark(#356b95, #b1cee3); outline-offset: 5px; }
+.product-site a { color: inherit; }.product-site :is(a,summary):focus-visible { outline: var(--qx-public-site-focus-outline); outline-offset: var(--qx-public-site-focus-offset); }
 .product-intro { padding: 74px 0 64px; max-width: 760px; }
 .product-eyebrow { font-size: 12px; letter-spacing: .06em; color: var(--product-muted); }
 .product-intro h1 { font-family: var(--qx-font-reading); font-weight: 500; font-size: clamp(40px, 6vw, 74px); line-height: 1.32; letter-spacing: -.035em; margin: 20px 0 24px; }

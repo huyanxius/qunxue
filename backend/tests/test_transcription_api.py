@@ -1,8 +1,12 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from io import BytesIO
-from uuid import uuid4
+from uuid import UUID, uuid4
 from wave import open as open_wave
 
 from fastapi.testclient import TestClient
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
 
 
 def _authenticate(client: TestClient) -> None:
@@ -156,3 +160,132 @@ def test_import_edit_and_historical_material_citation_keep_timecodes(
     ).json()
     assert [item["version"] for item in workspace["versions"]] == [2, 1]
     assert workspace["current_version"]["version_id"] == revised.json()["version_id"]
+
+
+@contextmanager
+def _mutations(engine: Engine) -> Iterator[list[str]]:
+    writes: list[str] = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _executemany):
+        verb = statement.lstrip().split(maxsplit=1)[0].upper()
+        if verb in {"INSERT", "UPDATE", "DELETE", "REPLACE"}:
+            writes.append(verb)
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        yield writes
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+
+
+def test_import_and_correction_failures_share_their_server_request_id_without_writing(
+    plain_client: TestClient,
+) -> None:
+    client = plain_client
+    _authenticate(client)
+    task_id = _task(client)
+    material = _upload_media(client, task_id)
+    material_route = f"/api/research-tasks/{task_id}/materials/{material['material_id']}"
+    workspace_route = f"{material_route}/transcription"
+    engine = client.app.state.database.engine
+    private_marker = "synthetic-filename-not-in-error"
+    supplied_request_id = str(uuid4())
+
+    with _mutations(engine) as import_writes:
+        invalid_import = client.post(
+            f"{workspace_route}/imports",
+            headers={
+                "Idempotency-Key": str(uuid4()), "X-Request-ID": supplied_request_id,
+            },
+            files={"file": (f"{private_marker}.srt", b"", "application/x-subrip")},
+        )
+    assert import_writes == []
+    assert invalid_import.status_code == 422
+    invalid_body = invalid_import.json()["error"]
+    assert invalid_import.json() == {
+        "error": {
+            "code": "invalid_transcript_import",
+            "message": "转录稿为空或超过 10 MB。",
+            "trace_id": invalid_body["trace_id"],
+        },
+    }
+    assert UUID(invalid_body["trace_id"]).version == 4
+    assert UUID(invalid_import.headers["X-Request-ID"]).version == 4
+    assert private_marker not in invalid_import.text
+    assert "Retry-After" not in invalid_import.headers
+    assert client.get(workspace_route).json()["versions"] == []
+
+    imported = client.post(
+        f"{workspace_route}/imports",
+        headers={"Idempotency-Key": str(uuid4())},
+        files={
+            "file": (
+                "已有转录稿.srt",
+                b"1\n00:00:00,000 --> 00:00:00,080\nA: Original text.\n",
+                "application/x-subrip",
+            )
+        },
+    )
+    assert imported.status_code == 201
+    previous = imported.json()
+    other_tab = TestClient(client.app)
+    other_tab.cookies.update(client.cookies)
+    try:
+        assert other_tab.get(workspace_route).json()["current_version"] == previous
+        corrected = client.post(
+            f"{workspace_route}/versions",
+            headers={"Idempotency-Key": str(uuid4())},
+            json={
+                "base_version_id": previous["version_id"],
+                "segments": [
+                    {**segment, "text": "Committed in the first tab."}
+                    for segment in previous["segments"]
+                ],
+            },
+        )
+        assert corrected.status_code == 201
+        with _mutations(engine) as correction_writes:
+            obsolete = other_tab.post(
+                f"{workspace_route}/versions",
+                headers={
+                    "Idempotency-Key": str(uuid4()), "X-Request-ID": supplied_request_id,
+                },
+                json={
+                    "base_version_id": previous["version_id"],
+                    "segments": [
+                        {**segment, "text": private_marker} for segment in previous["segments"]
+                    ],
+                },
+            )
+    finally:
+        other_tab.close()
+
+    assert correction_writes == []
+    assert obsolete.status_code == 409
+    obsolete_body = obsolete.json()["error"]
+    assert obsolete.json() == {
+        "error": {
+            "code": "transcript_version_conflict",
+            "message": "transcript was updated from another version",
+            "trace_id": obsolete_body["trace_id"],
+        },
+    }
+    assert UUID(obsolete_body["trace_id"]).version == 4
+    assert UUID(obsolete.headers["X-Request-ID"]).version == 4
+    assert invalid_import.headers["X-Request-ID"] != obsolete.headers["X-Request-ID"]
+    assert private_marker not in obsolete.text
+    assert "Retry-After" not in obsolete.headers
+    snapshot = client.get(workspace_route).json()
+    assert [item["version"] for item in snapshot["versions"]] == [2, 1]
+    assert snapshot["current_version"] == corrected.json()
+    assert snapshot["versions"][1]["segments"] == previous["segments"]
+    assert client.get(f"{material_route}/content").content == _wav_sample()
+    assert supplied_request_id not in {
+        invalid_import.headers["X-Request-ID"], obsolete.headers["X-Request-ID"],
+        invalid_body["trace_id"], obsolete_body["trace_id"],
+    }
+    matches = [
+        invalid_body["trace_id"] == invalid_import.headers["X-Request-ID"],
+        obsolete_body["trace_id"] == obsolete.headers["X-Request-ID"],
+    ]
+    assert matches == [True, True]

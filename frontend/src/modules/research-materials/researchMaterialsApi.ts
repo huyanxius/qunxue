@@ -12,15 +12,19 @@ import {
   searchResearchMaterials as searchResearchMaterialsRequest,
   uploadResearchMaterial as uploadResearchMaterialRequest,
   type ListResearchMaterialsErrors,
+  type ListResearchMaterialsResponse,
   type ListResearchMaterialsResponses,
-  type ResearchMaterialListResponse,
+  type ResearchMaterialSearchHitResponse,
 } from '../../api/generated'
 import {
   normalizeResearchMaterial,
   normalizeResearchMaterialList,
   normalizeResearchMaterialRows,
   normalizeResearchMaterialSegment,
+  normalizeResearchMaterialSearchHit,
   normalizeResearchMaterialSearchResult,
+  type MaterialListCanonicalKey,
+  type MaterialMetadataCanonicalKey,
   type ResearchMaterial,
   type ResearchMaterialKind,
   type ResearchMaterialIngestionStatus,
@@ -107,7 +111,13 @@ function idempotencyKey() {
     ?? `research-material:${Date.now()}:${Math.random().toString(36).slice(2)}`
 }
 
-async function readLegacyMaterialList(taskId: string, signal?: AbortSignal): Promise<ResearchMaterialListResponse> {
+// Only this adapter binds the list decoder's actual lookup keys to the SDK.
+// The model keeps treating wire values as untrusted so old JSON still decodes.
+type MaterialListPayload = Omit<Pick<ListResearchMaterialsResponse, MaterialListCanonicalKey>, 'items'> & {
+  items: Array<Pick<ListResearchMaterialsResponse['items'][number], MaterialMetadataCanonicalKey>>
+}
+
+async function readLegacyMaterialList(taskId: string, signal?: AbortSignal): Promise<MaterialListPayload> {
   const result = await listResearchMaterialsRequest({
     client: apiClient,
     path: { task_id: taskId },
@@ -148,7 +158,7 @@ export async function listResearchMaterialPage(
     query: { pagination: 'keyset-v1', cursor: cursor ?? undefined },
     signal,
   })
-  const body: ResearchMaterialListResponse = requireData(result, '研究材料暂时无法加载。')
+  const body: MaterialListPayload = requireData(result, '研究材料暂时无法加载。')
   const page = normalizeResearchMaterialRows(body, taskId)
   if (page.taskId !== taskId || page.items.some((item) => item.taskId !== taskId)) {
     throw new ResearchMaterialsApiError('研究材料不属于当前研究。', statusOf(result))
@@ -234,10 +244,32 @@ export async function searchResearchMaterials(
     query: { q: query, limit: 50, offset: 0 },
     signal,
   })
-  return normalizeResearchMaterialSearchResult(
-    requireData(result, '研究材料检索暂时不可用。'),
-    taskId,
-  )
+  const value = requireData(result, '研究材料检索暂时不可用。')
+  const payload = typeof value === 'object' && !Array.isArray(value) ? value : null
+  const aliases = record(payload)
+  // Read canonical fields against the generated response; legacy aliases and
+  // malformed values still go through the material model's runtime defaults.
+  const items = Array.isArray(payload?.items) ? payload.items.map((value: ResearchMaterialSearchHitResponse) => {
+    const hit = value && typeof value === 'object' && !Array.isArray(value) ? value : null
+    const legacy = record(hit)
+    return normalizeResearchMaterialSearchHit({
+      materialId: hit?.material_id ?? legacy.materialId,
+      parseId: hit?.parse_id ?? legacy.parseId,
+      segmentId: hit?.segment_id ?? legacy.segmentId,
+      title: hit?.title,
+      materialKind: hit?.material_kind ?? legacy.materialKind,
+      materialFormat: hit?.material_format ?? legacy.materialFormat,
+      excerpt: hit?.excerpt,
+      locator: hit?.locator,
+      score: hit?.score,
+    })
+  }) : []
+  return normalizeResearchMaterialSearchResult({
+    taskId: payload?.task_id ?? aliases.taskId,
+    query: payload?.query,
+    total: payload?.total,
+    items,
+  }, taskId)
 }
 
 export async function uploadResearchMaterial(

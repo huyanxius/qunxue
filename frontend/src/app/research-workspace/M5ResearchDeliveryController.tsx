@@ -11,17 +11,23 @@ import {
   type M5InitialHistoryReader,
   type M5ResearchDocument,
 } from '../../api/m5ResearchDelivery'
+import { useAppLocale } from '../../i18n/appLocale'
 import { streamAgentTurn, type AgentEvent } from '../../modules/research-agent'
+import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { BrandLoading } from '../../ui/BrandLoading'
 import type { M5GenerationAttempt } from './M5GenerationState'
 import { M5ResearchDeliveryPanel } from './M5ResearchDeliveryPanel'
-import { useM5DeliveryReads, type M5ConfirmationReceipt, type M5DeliveryScope } from './useM5DeliveryReads'
+import { getM5DeliveryReadCopy } from './m5DeliveryReadCopy'
+import { withDocumentConfirmationOwner } from './researchDocumentConfirmationOwner'
+import { useResearchDocumentReadOwner } from './researchDocumentReadOwner'
+import { useM5DeliveryReads, type M5DeliveryScope, type M5KnownHistory, type M5RevisionReceipt } from './useM5DeliveryReads'
 
 type Props = {
   scope: M5DeliveryScope
   displayed: Pick<M5ResearchDocument, 'revisionId' | 'version'> | null
-  receipt: M5ConfirmationReceipt | null
+  receipt: M5RevisionReceipt | null
   readInitialHistory?: M5InitialHistoryReader
+  knownHistory?: M5KnownHistory | null
   conversationId: string | null
   saveState: 'saved' | 'saving' | 'unsaved'
   onChanged(): void
@@ -29,6 +35,10 @@ type Props = {
 
 function requestKey() {
   return globalThis.crypto?.randomUUID?.() ?? `m5-${Date.now()}`
+}
+
+function exportSelectionChanged() {
+  return new DOMException('Export selection changed', 'AbortError')
 }
 
 function download(filename: string, mediaType: string, content: string) {
@@ -45,12 +55,14 @@ export function M5ResearchDeliveryController({
   displayed,
   receipt,
   readInitialHistory,
+  knownHistory,
   conversationId,
   saveState,
   onChanged,
 }: Props) {
   const { taskId, theoryPlanId } = scope
-  const { state, verification, historyPending, failure, refresh, retry } = useM5DeliveryReads(scope, displayed, receipt, readInitialHistory)
+  const readCopy = getM5DeliveryReadCopy(useAppLocale().locale)
+  const { state, verification, historyPending, failure, refresh, retry } = useM5DeliveryReads(scope, displayed, receipt, readInitialHistory, knownHistory)
   const documentId = state?.document?.documentId
   const revisionId = state?.document?.revisionId
   const version = state?.document?.version
@@ -60,13 +72,15 @@ export function M5ResearchDeliveryController({
   const exportTarget = useMemo(() => exportable && documentId && revisionId && version !== undefined
     ? { scope, documentId, revisionId, version } : null, [scope, exportable, documentId, revisionId, version])
   const activeExport = useRef<typeof exportTarget>(null)
-  const exporting = useRef<AbortController | null>(null)
+  const [, userId, sessionId] = usePrivateQueryKey()
+  const ownRead = useResearchDocumentReadOwner(userId, sessionId)
+  const exporting = useRef<{ cancel(): void } | null>(null)
 
   useLayoutEffect(() => {
     activeExport.current = exportTarget
     return () => {
       activeExport.current = null
-      exporting.current?.abort()
+      exporting.current?.cancel()
       exporting.current = null
     }
   }, [exportTarget])
@@ -97,7 +111,12 @@ export function M5ResearchDeliveryController({
     onChanged()
   }
 
+  function requireCurrentWriteTarget() {
+    if (verification !== null || saveState !== 'saved') throw new Error('请先检查当前文稿的交付状态。')
+  }
+
   async function acceptProposal(proposalId: string) {
+    requireCurrentWriteTarget()
     await acceptM5Proposal({
       proposalId,
       expectedDocumentVersion: state?.document?.version ?? null,
@@ -107,11 +126,13 @@ export function M5ResearchDeliveryController({
   }
 
   async function rejectProposal(proposalId: string, reason: string) {
+    requireCurrentWriteTarget()
     await rejectM5Proposal({ proposalId, reason, idempotencyKey: requestKey() })
     if (await refresh()) onChanged()
   }
 
   async function restoreVersion(version: number) {
+    requireCurrentWriteTarget()
     const document = requireDocument()
     await restoreM5ResearchDocument({
       documentId: document.documentId,
@@ -124,48 +145,60 @@ export function M5ResearchDeliveryController({
   }
 
   async function confirm() {
-    if (verification !== null) throw new Error('请先检查当前文稿的交付状态。')
+    requireCurrentWriteTarget()
     const document = requireDocument()
-    await confirmM5ResearchDocument({
-      documentId: document.documentId,
-      expectedVersion: document.version,
-      idempotencyKey: requestKey(),
+    await withDocumentConfirmationOwner(ownRead, async ({ transport, isRetired }) => {
+      await confirmM5ResearchDocument({
+        documentId: document.documentId,
+        expectedVersion: document.version,
+        idempotencyKey: requestKey(),
+      }, transport)
+      if (isRetired()) return
+      const refreshed = await refresh()
+      if (refreshed && !isRetired()) onChanged()
     })
-    if (await refresh()) onChanged()
   }
 
   async function exportPackage(format: M5ExportFormat) {
-    if (!exportTarget || activeExport.current !== exportTarget) throw new DOMException('Export selection changed', 'AbortError')
-    const controller = new AbortController()
-    exporting.current = controller
-    try {
+    if (!exportTarget || activeExport.current !== exportTarget) throw exportSelectionChanged()
+    // The view still owns the selected revision. The session lease also retires
+    // this read before AccountProvider publishes a replacement session.
+    const read = ownRead('export', async ({ signal, isRetired }) => {
       const result = await exportM5ResearchDocument({
         documentId: exportTarget.documentId,
         version: exportTarget.version,
-        signal: controller.signal,
+        signal,
       })
-      if (activeExport.current !== exportTarget || controller.signal.aborted) throw new DOMException('Export selection changed', 'AbortError')
+      if (isRetired() || activeExport.current !== exportTarget) throw exportSelectionChanged()
       if (result.documentId !== exportTarget.documentId || result.version !== exportTarget.version
         || result.taskId !== taskId || result.theoryPlanId !== theoryPlanId) {
         throw new Error('成果包与已核对的文稿版本不一致。')
       }
       const serialized = serializeM5ResearchExport(result, format)
       download(serialized.filename, serialized.mediaType, serialized.content)
+    })
+    exporting.current = read
+    try {
+      await read.result
+    } catch (reason) {
+      if (read.isRetired()) throw exportSelectionChanged()
+      throw reason
     } finally {
-      if (exporting.current === controller) exporting.current = null
+      if (exporting.current === read) exporting.current = null
     }
   }
 
   if (failure && verification === null) {
     return (
       <section className="m5-delivery-stack" role="alert">
-        <strong>研究交付状态暂时无法加载</strong>
+        <strong>{readCopy.unavailable}</strong>
+        <p>{readCopy.guidance}</p>
         <p>{failure}</p>
-        <button type="button" className="m5-secondary-button" onClick={retry}>重新加载</button>
+        <button type="button" className="m5-secondary-button" onClick={retry}>{readCopy.retry}</button>
       </section>
     )
   }
-  if (!state) return <BrandLoading message="正在恢复 M5 研究交付…" />
+  if (!state) return <BrandLoading message={readCopy.loading} />
 
   return (
     <M5ResearchDeliveryPanel

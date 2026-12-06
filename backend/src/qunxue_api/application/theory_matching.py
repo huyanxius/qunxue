@@ -27,7 +27,7 @@ from qunxue_api.modules.theory_matching import (
     TheoryDecisionCommand,
     TheoryDecisionDraftSnapshot,
     TheoryDecisionSetSnapshot,
-    TheoryMatching,
+    TheoryMatchingExecution,
     TheoryRelationCommand,
     TheoryUseAssignment,
 )
@@ -74,7 +74,7 @@ class TheoryMatchingApplication:
         self,
         *,
         catalog: KnowledgeCatalog,
-        matching: TheoryMatching,
+        matching: TheoryMatchingExecution,
         matching_requests: MatchingRequestRepository,
         research_tasks: ResearchTaskRepository,
         rollback: Callable[[], None] | None = None,

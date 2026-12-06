@@ -18,6 +18,50 @@ interface ConversationAttachmentScope {
   errorCopy: AgentAttachmentErrorCopy
 }
 
+type MaterialLists = {
+  available: ResearchMaterial[]
+  attached: ResearchMaterial[]
+}
+
+type AttachmentStatusRead = {
+  key: string
+  generation: number
+  controller: AbortController
+}
+
+function materialKey({ taskId, materialId }: ResearchMaterial) {
+  return taskId + '/' + materialId
+}
+
+function isAwaitingParse(material: ResearchMaterial) {
+  return material.ingestionStatus === 'queued' || material.ingestionStatus === 'processing'
+}
+
+function reconcileReadiness(rows: ResearchMaterial[], observations: ResearchMaterial[]) {
+  const byKey = new Map(observations.map((row) => [materialKey(row), row]))
+  let changed = false
+  const next = rows.map((row) => {
+    const observed = byKey.get(materialKey(row))
+    if (!observed || row.status === 'deleted') return row
+    const knownAt = Date.parse(row.updatedAt)
+    const observedAt = Date.parse(observed.updatedAt)
+    // An ingestion job or its finished parse can advance without changing the material timestamp.
+    // At a tied time keep known terminal states; only a real progression out of waiting can win.
+    const sameJob = Boolean(row.ingestionJobId) && row.ingestionJobId === observed.ingestionJobId
+    const hasNewParse = observed.ingestionStatus === 'ready' && observed.parseVersion !== null
+      && observed.parseVersion > (row.parseVersion ?? 0)
+    const advances = isAwaitingParse(row) && (hasNewParse || (sameJob
+      && (observed.ingestionStatus === 'ready' || observed.ingestionStatus === 'failed'
+        || (row.ingestionStatus === 'queued' && observed.ingestionStatus === 'processing'))))
+    if (!(observedAt > knownAt || (observedAt === knownAt && advances))) return row
+    const { status, updatedAt, ingestionStatus, ingestionJobId, unavailableReason, errorCode, parseVersion, segmentCount } = observed
+    changed = true
+    // Reconcile status only. The current list still owns its membership and order.
+    return { ...row, status, updatedAt, ingestionStatus, ingestionJobId, unavailableReason, errorCode, parseVersion, segmentCount }
+  })
+  return changed ? next : rows
+}
+
 /** Owns composer attachment selection and ingress, not the saved turn or page lifecycle. */
 export function useConversationAttachments({
   taskId,
@@ -30,15 +74,18 @@ export function useConversationAttachments({
   const [materialPickerOpen, setMaterialPickerOpen] = useState(false)
   const [materialPickerLoading, setMaterialPickerLoading] = useState(false)
   const pickerRequest = useRef<{ controller: AbortController; generation: number } | null>(null)
-  const [availableMaterials, setAvailableMaterials] = useState<ResearchMaterial[]>([])
+  const [materials, setMaterials] = useState<MaterialLists>({ available: [], attached: [] })
+  const { available: availableMaterials, attached: attachedMaterials } = materials
+  const attachmentStatusReads = useRef(new Set<AttachmentStatusRead>())
   const materialContextKey = useRef<string | null>(null)
   const uploadTaskId = useRef<string | null>(null)
-  const [attachedMaterials, setAttachedMaterials] = useState<ResearchMaterial[]>([])
   const [materialUploading, setMaterialUploading] = useState(false)
   const uploadRequest = useRef<{ generation: number } | null>(null)
   const materialFileInputRef = useRef<HTMLInputElement>(null)
 
-  const clearAttachedMaterials = useCallback(() => setAttachedMaterials([]), [])
+  const clearAttachedMaterials = useCallback(() => {
+    setMaterials((current) => current.attached.length ? { ...current, attached: [] } : current)
+  }, [])
 
   const releaseMaterialUpload = useCallback(() => {
     // Only release the composer; a dispatched upload still belongs to its original task.
@@ -73,12 +120,14 @@ export function useConversationAttachments({
   }, [closeMaterialAttachmentPicker, conversationId, conversationLoadGeneration, releaseMaterialUpload, taskId])
 
   function removeAttachedMaterial(materialId: string) {
-    setAttachedMaterials((current) => current.filter((item) => item.materialId !== materialId))
+    setMaterials((current) => ({
+      ...current,
+      attached: current.attached.filter((item) => item.materialId !== materialId),
+    }))
   }
 
   function resetAttachments() {
-    clearAttachedMaterials()
-    setAvailableMaterials([])
+    setMaterials({ available: [], attached: [] })
     closeMaterialAttachmentPicker()
     releaseMaterialUpload()
     uploadTaskId.current = null
@@ -97,8 +146,11 @@ export function useConversationAttachments({
     setMaterialPickerOpen(true)
     setMaterialPickerLoading(true)
     try {
-      const materials = await listAgentMaterials(controller.signal)
-      if (ownsPicker()) setAvailableMaterials(materials)
+      const list = await listAgentMaterials(controller.signal)
+      if (ownsPicker()) setMaterials(({ attached }) => ({
+        available: reconcileReadiness(list, attached),
+        attached: reconcileReadiness(attached, list),
+      }))
     } catch (cause: unknown) {
       if (!ownsPicker()) return
       setError(cause instanceof Error ? cause.message : errorCopy.libraryUnavailable)
@@ -113,15 +165,16 @@ export function useConversationAttachments({
 
   function toggleAttachedMaterial(material: ResearchMaterial) {
     if (material.status !== 'ready') return
-    setAttachedMaterials((current) => {
-      if (current.some((item) => item.materialId === material.materialId)) {
-        return current.filter((item) => item.materialId !== material.materialId)
+    setMaterials((current) => {
+      const { attached } = current
+      if (attached.some((item) => item.materialId === material.materialId)) {
+        return { ...current, attached: attached.filter((item) => item.materialId !== material.materialId) }
       }
-      if (current.length >= 20) {
+      if (attached.length >= 20) {
         setError(errorCopy.limit)
         return current
       }
-      return [...current, material]
+      return { ...current, attached: [...attached, material] }
     })
   }
 
@@ -158,8 +211,10 @@ export function useConversationAttachments({
       for (const file of files) {
         const material = await addResearchLibraryMaterial(destinationTaskId, file)
         if (!ownsUpload()) return
-        setAttachedMaterials((current) => [...current.filter((item) => item.materialId !== material.materialId), material])
-        setAvailableMaterials((current) => [material, ...current.filter((item) => item.materialId !== material.materialId)])
+        setMaterials(({ attached, available }) => ({
+          attached: [...attached.filter((item) => item.materialId !== material.materialId), material],
+          available: [material, ...available.filter((item) => item.materialId !== material.materialId)],
+        }))
       }
     } catch (cause: unknown) {
       if (ownsUpload()) setError(cause instanceof Error ? cause.message : errorCopy.uploadFailed)
@@ -167,9 +222,28 @@ export function useConversationAttachments({
       if (uploadRequest.current === request) releaseMaterialUpload()
     }
   }
-  const pendingAttachedMaterials = attachedMaterials
-    .filter((material) => material.ingestionStatus === 'queued' || material.ingestionStatus === 'processing')
-    .map((material) => `${material.taskId}/${material.materialId}`).join(',')
+  const attachedMaterialKeys = attachedMaterials.map(materialKey).join(',')
+  const pendingAttachedMaterials = attachedMaterials.filter(isAwaitingParse).map(materialKey).join(',')
+
+  useEffect(() => {
+    const reads = attachmentStatusReads.current
+    return () => {
+      for (const read of reads) read.controller.abort()
+      reads.clear()
+    }
+  }, [])
+
+  useEffect(() => {
+    const attachedKeys = new Set(attachedMaterialKeys.split(','))
+    const generation = conversationLoadGeneration.current
+    // Regrouping the polling batch must not abort requests for materials that
+    // remain attached to this visit. Only release reads without that owner.
+    for (const read of attachmentStatusReads.current) {
+      if (read.generation === generation && attachedKeys.has(read.key)) continue
+      attachmentStatusReads.current.delete(read)
+      read.controller.abort()
+    }
+  }, [attachedMaterialKeys, conversationLoadGeneration])
 
   useEffect(() => {
     if (!pendingAttachedMaterials) return undefined
@@ -178,18 +252,35 @@ export function useConversationAttachments({
     const refresh = async () => {
       if (running) return
       running = true
-      const results = await Promise.allSettled(pendingAttachedMaterials.split(',').map((key) => {
+      const generation = conversationLoadGeneration.current
+      const reads = attachmentStatusReads.current
+      const results = await Promise.allSettled(pendingAttachedMaterials.split(',').map(async (key) => {
         const [sourceTaskId, materialId] = key.split('/')
-        return getAgentAttachmentMaterial(sourceTaskId, materialId)
+        const controller = new AbortController()
+        const read = { key, generation, controller }
+        reads.add(read)
+        try {
+          const observed = await getAgentAttachmentMaterial(sourceTaskId, materialId, controller.signal)
+          return !controller.signal.aborted && materialKey(observed) === key ? observed : null
+        } finally {
+          reads.delete(read)
+        }
       }))
       running = false
-      if (!active) return
-      const byId = new Map(results.flatMap((result) => result.status === 'fulfilled' ? [[result.value.materialId, result.value] as const] : []))
-      setAttachedMaterials((current) => current.map((item) => byId.get(item.materialId) ?? item))
+      if (!active || generation !== conversationLoadGeneration.current) return
+      setMaterials((current) => {
+        const selectedKeys = new Set(current.attached.map(materialKey))
+        const observed = results.flatMap((result) => result.status === 'fulfilled'
+          && result.value && selectedKeys.has(materialKey(result.value)) ? [result.value] : [])
+        if (!observed.length) return current
+        const available = reconcileReadiness(current.available, observed)
+        const attached = reconcileReadiness(current.attached, observed)
+        return available === current.available && attached === current.attached ? current : { available, attached }
+      })
     }
     const timer = window.setInterval(() => { void refresh() }, 1000)
     return () => { active = false; window.clearInterval(timer) }
-  }, [pendingAttachedMaterials])
+  }, [conversationLoadGeneration, pendingAttachedMaterials])
 
   return {
     materialPickerOpen, materialPickerLoading, availableMaterials, attachedMaterials,

@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render as renderWithProviders, screen, waitFor, within } from '@testing-library/react'
 import { Fragment, type ReactNode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -29,6 +30,13 @@ vi.mock('../agent/ResearchAgentConversationPage', () => ({
     </aside>
   ),
 }))
+
+function render(ui: ReactNode) {
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return renderWithProviders(ui, {
+    wrapper: ({ children }) => <QueryClientProvider client={query}>{children}</QueryClientProvider>,
+  })
+}
 
 afterEach(() => {
   cleanup()
@@ -258,7 +266,7 @@ describe('ResearchDocumentWorkbench', () => {
     expect(screen.getByRole('button', { name: '研究节点：缺少留守家庭的长期观察。' })).toBeVisible()
     expect(screen.getByRole('button', { name: '研究节点：案例比较形成的理论判断' })).toBeVisible()
     expect(screen.queryByRole('button', { name: /尚未确认/ })).not.toBeInTheDocument()
-    expect(researchAnalysisApi.getAnalysisSnapshot).toHaveBeenCalledWith('task-1')
+    expect(researchAnalysisApi.getAnalysisSnapshot).toHaveBeenCalledWith('task-1', expect.any(AbortSignal))
   })
 
   it('lets the Agent panel be resized from the divider', async () => {
@@ -466,7 +474,7 @@ describe('ResearchDocumentWorkbench', () => {
     fireEvent.click(screen.getByRole('button', { name: '完成 Agent 回合' }))
 
     expect(await screen.findByRole('heading', { name: '社会资本理论' })).toBeVisible()
-    expect(getMatchRun).toHaveBeenCalledWith({ path: { match_run_id: 'match-from-agent' } })
+    expect(getMatchRun).toHaveBeenCalledWith({ path: { match_run_id: 'match-from-agent' }, signal: expect.any(AbortSignal) })
   })
 
   it('clears decisions from a superseded match after an Agent turn', async () => {

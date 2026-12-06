@@ -1,9 +1,11 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { useMemo } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render as renderTree, screen, waitFor } from '@testing-library/react'
+import { type ReactElement, useMemo } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { subscribeToSessionRejected } from '../api/sessionEvents'
 import { useM5DeliveryReads, type M5DeliveryScope } from '../app/research-workspace/useM5DeliveryReads'
+import { useResearchDocumentReadOwner } from '../app/research-workspace/researchDocumentReadOwner'
 import { useResearchDocumentVersionHistory } from '../app/research-workspace/useResearchDocumentVersionHistory'
 
 type ResearchDocumentResponse = NonNullable<Parameters<typeof useResearchDocumentVersionHistory>[2]>
@@ -28,7 +30,8 @@ function Writing({ document, account, visit, generation = 0 }: {
     account, taskId, theoryPlanId: theoryPlanId!, documentId,
     lineage: Symbol(String(visit)),
   }), [account, documentId, taskId, theoryPlanId, visit])
-  const native = useResearchDocumentVersionHistory(taskId, account, document, generation, scope)
+  const readOwner = useResearchDocumentReadOwner('fixture-user', account)
+  const native = useResearchDocumentVersionHistory(taskId, account, document, generation, scope, readOwner)
   const m5 = useM5DeliveryReads(scope, { revisionId, version }, null, native.readInitialHistory)
   return <>
     <output aria-label="workbench-history">{native.status}:{native.versions.map(row => row.change_summary).join(',')}</output>
@@ -36,6 +39,11 @@ function Writing({ document, account, visit, generation = 0 }: {
     <output aria-label="delivery-status">{m5.failure ?? String(m5.state?.completion.ready ?? false)}</output>
     <button type="button" onClick={m5.retry}>Try again</button>
   </>
+}
+
+function render(element: ReactElement) {
+  const client = new QueryClient()
+  return renderTree(element, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> })
 }
 
 type Pending = { request: Request; respond(response: Response): void }

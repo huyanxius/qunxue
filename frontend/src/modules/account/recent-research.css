@@ -1,3 +1,20 @@
+/* The two AppHome research modes share one pane surface. */
+.work-home__recent .recent-research,
+.work-home__research--all {
+  border: 1px solid var(--work-home-line);
+  border-radius: 18px;
+  background: light-dark(rgb(250 249 245 / 82%), rgb(28 27 26 / 0.82));
+}
+
+.work-home__recent .recent-research {
+  overflow: hidden;
+}
+
+.work-home__research--all > .recent-research {
+  border: 0;
+  background: transparent;
+}
+
 .recent-research h2,
 .recent-research p {
   margin: 0;
@@ -5,11 +22,12 @@
 
 .recent-research--empty,
 .recent-research--error {
+  min-height: 360px;
   display: grid;
-  justify-items: center;
-  align-content: center;
-  padding: 40px 20px;
-  text-align: center;
+  justify-items: start;
+  align-content: end;
+  padding: 28px;
+  text-align: left;
 }
 
 .recent-research__empty-icon {
@@ -18,9 +36,10 @@
   display: grid;
   place-items: center;
   margin-bottom: 18px;
+  border: 1px solid var(--work-home-line);
   border-radius: 50%;
   color: var(--app-muted);
-  background: var(--app-surface);
+  background: light-dark(#fffefa, #222220);
 }
 
 .recent-research--empty h2,
@@ -33,7 +52,7 @@
 
 .recent-research--empty > p,
 .recent-research--error > p {
-  max-width: 390px;
+  max-width: 290px;
   margin-top: 8px;
   color: var(--app-muted);
   font-size: 13px;
@@ -124,26 +143,6 @@
   white-space: nowrap;
 }
 
-.recent-research--loading {
-  display: grid;
-  align-content: center;
-  gap: 11px;
-  padding: 24px;
-}
-
-.recent-research--loading span {
-  display: block;
-  height: 13px;
-  border-radius: 3px;
-  background: var(--app-surface);
-  animation: loading-breathe 1.3s ease-in-out infinite;
-}
-
-.recent-research--loading span:nth-child(1) { width: 72%; }
-.recent-research--loading span:nth-child(2) { width: 52%; animation-delay: 100ms; }
-.recent-research--loading span:nth-child(3) { width: 34%; animation-delay: 200ms; }
-.recent-research--loading p { color: var(--app-muted); font-size: 11px; }
-
 .recent-research--error button {
   min-height: 36px;
   margin-top: 18px;
@@ -159,7 +158,7 @@
 .recent-research__task:focus-visible,
 .recent-research--empty .primary-action:focus-visible,
 .recent-research--error button:focus-visible {
-  outline: 2px solid light-dark(#1c5f89, #7da6bf);
+  outline: 2px solid var(--work-home-focus-ring, var(--focus-ring, var(--accent)));
   outline-offset: -3px;
 }
 
@@ -169,7 +168,20 @@
   }
 }
 
+@media (max-width: 1120px) {
+  .recent-research--empty,
+  .recent-research--error {
+    min-height: 250px;
+  }
+}
+
 @media (max-width: 760px) {
+  .recent-research--empty,
+  .recent-research--error {
+    min-height: 230px;
+    padding: 22px;
+  }
+
   .recent-research__task {
     min-height: 112px;
     padding: 16px;

@@ -637,6 +637,152 @@ describe('AccountSettingsPage', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('会话已撤销')
   })
 
+  it.each([
+    ['zh-CN', '账户设置', '安全', '撤销 Chrome · Windows 会话', '确认撤销', '该设备已不在当前会话列表。'],
+    ['en-US', 'Account settings', 'Security', 'Revoke Chrome · Windows session', 'Revoke session', 'That device is no longer in your active sessions.'],
+  ] as const)('reads only this device list on a stale revoke in %s and does not claim a successful revoke', async (locale, title, security, row, confirm, result) => {
+    const getAccount = vi.fn(async () => ({ ...account, preferences: { ...account.preferences, locale } }))
+    const getCreditSummary = vi.fn(createApi().getCreditSummary)
+    const listSessions = vi.fn(createApi().listSessions)
+      .mockResolvedValueOnce(sessions).mockResolvedValueOnce([sessions[0]])
+    const revokeSession = vi.fn(createApi().revokeSession)
+      .mockRejectedValueOnce(new AccountManagementRequestError('original not found', 404, 'not_found'))
+    const { queryClient } = render(<AccountSettingsPage api={createApi({ getAccount, getCreditSummary, listSessions, revokeSession })} />)
+    await screen.findByRole('heading', { name: title })
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: security }))
+    fireEvent.click(await screen.findByRole('button', { name: row }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: confirm }))
+
+    const notice = await screen.findByText(result)
+    expect(notice).toBeVisible()
+    const activeSessions = screen.getByRole('heading', { name: locale === 'zh-CN' ? '活跃会话' : 'Active sessions' })
+    expect(activeSessions.parentElement?.nextElementSibling).toBe(notice)
+    expect(activeSessions).toHaveFocus()
+    expect(screen.queryByText(/会话已撤销。|Session revoked\./)).not.toBeInTheDocument()
+    expect(screen.queryByText('Chrome · Windows')).not.toBeInTheDocument()
+    expect(screen.getByText('Safari · macOS')).toBeVisible()
+    expect(listSessions).toHaveBeenCalledTimes(2)
+    expect(getAccount).toHaveBeenCalledOnce()
+    expect(getCreditSummary).not.toHaveBeenCalled()
+    expect(revokeSession).toHaveBeenCalledExactlyOnceWith('session-other', { idempotencyKey: expect.any(String) })
+    expect(queryClient.getQueryData([...settingsKey, 'sessions'])).toEqual([sessions[0]])
+  })
+
+  it('switches to an explicit read-only recheck when the post-404 device list read fails', async () => {
+    const listSessions = vi.fn(createApi().listSessions)
+      .mockResolvedValueOnce(sessions)
+      .mockRejectedValueOnce(new AccountManagementRequestError('could not reload', 503))
+      .mockResolvedValueOnce([sessions[0]])
+    const revokeSession = vi.fn(createApi().revokeSession)
+      .mockRejectedValueOnce(new AccountManagementRequestError('original not found', 404, 'not_found'))
+    render(<AccountSettingsPage api={createApi({ listSessions, revokeSession })} />)
+    await screen.findByRole('heading', { name: '账户设置' })
+    openPartition('安全')
+    fireEvent.click(await screen.findByRole('button', { name: '撤销 Chrome · Windows 会话' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认撤销' }))
+
+    expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('未能确认这个设备的当前状态')
+    expect(screen.getByText('Chrome · Windows')).toBeVisible()
+    expect(screen.queryByText('该设备已不在当前会话列表。')).not.toBeInTheDocument()
+    const dialog = screen.getByRole('dialog', { name: '核对这个设备的会话状态？' })
+    expect(dialog).toHaveTextContent('不会再次发送撤销请求')
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    fireEvent.click(screen.getByRole('button', { name: '撤销 Chrome · Windows 会话' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '核对会话列表' }))
+    expect(await screen.findByText('该设备已不在当前会话列表。')).toBeVisible()
+    expect(listSessions).toHaveBeenCalledTimes(3)
+    expect(revokeSession).toHaveBeenCalledOnce()
+  })
+
+  it('reports a genuine session expiry from the one after-404 read only once', async () => {
+    const listSessions = vi.fn(createApi().listSessions)
+      .mockResolvedValueOnce(sessions)
+      .mockRejectedValueOnce(new AccountManagementRequestError('real expiry', 401, 'unauthenticated'))
+    const revokeSession = vi.fn(createApi().revokeSession)
+      .mockRejectedValueOnce(new AccountManagementRequestError('original not found', 404, 'not_found'))
+    const onSessionExpired = vi.fn()
+    render(<AccountSettingsPage api={createApi({ listSessions, revokeSession })} onSessionExpired={onSessionExpired} />)
+    await screen.findByRole('heading', { name: '账户设置' })
+    openPartition('安全')
+    fireEvent.click(await screen.findByRole('button', { name: '撤销 Chrome · Windows 会话' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认撤销' }))
+
+    expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('登录已过期')
+    expect(onSessionExpired).toHaveBeenCalledOnce()
+    expect(listSessions).toHaveBeenCalledTimes(2)
+    expect(revokeSession).toHaveBeenCalledOnce()
+  })
+
+  it.each([false, true])('does not confirm cached-device removal on an inconclusive read (%s other session)', async (otherSession) => {
+    const fresh = otherSession ? [{ ...sessions[0], sessionId: 'new-session', deviceLabel: 'Different session' }] : sessions
+    const listSessions = vi.fn(createApi().listSessions).mockResolvedValueOnce(sessions).mockResolvedValueOnce(fresh)
+    const revokeSession = vi.fn(createApi().revokeSession)
+      .mockRejectedValueOnce(new AccountManagementRequestError('original not found', 404, 'not_found'))
+    const { queryClient } = render(<AccountSettingsPage api={createApi({ listSessions, revokeSession })} />)
+    await screen.findByRole('heading', { name: '账户设置' })
+    openPartition('安全')
+    fireEvent.click(await screen.findByRole('button', { name: '撤销 Chrome · Windows 会话' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认撤销' }))
+
+    expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('未能确认这个设备的当前状态')
+    expect(screen.queryByText('该设备已不在当前会话列表。')).not.toBeInTheDocument()
+    expect(screen.queryByText('Different session')).not.toBeInTheDocument()
+    expect(queryClient.getQueryData([...settingsKey, 'sessions'])).toEqual(sessions)
+    expect(listSessions).toHaveBeenCalledTimes(2)
+    expect(revokeSession).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    [401, 'unauthenticated'], [404, 'unrelated_missing'], [409, 'idempotency_conflict'], [503, 'unavailable'],
+  ] as const)('does not reload on other errors (%i / %s)', async (status, code) => {
+    const listSessions = vi.fn(createApi().listSessions)
+    const revokeSession = vi.fn(createApi().revokeSession)
+      .mockRejectedValueOnce(new AccountManagementRequestError('original failure', status, code))
+    const onSessionExpired = vi.fn()
+    render(<AccountSettingsPage api={createApi({ listSessions, revokeSession })} onSessionExpired={onSessionExpired} />)
+    await screen.findByRole('heading', { name: '账户设置' })
+    openPartition('安全')
+    fireEvent.click(await screen.findByRole('button', { name: '撤销 Chrome · Windows 会话' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认撤销' }))
+
+    expect(await within(screen.getByRole('dialog')).findByRole('alert')).toBeVisible()
+    expect(screen.getByRole('button', { name: '确认撤销' })).toBeEnabled()
+    expect(onSessionExpired).toHaveBeenCalledTimes(status === 401 ? 1 : 0)
+    expect(listSessions).toHaveBeenCalledOnce()
+    expect(revokeSession).toHaveBeenCalledOnce()
+  })
+
+  it.each([false, true])('does not reuse the old owner after session replacement (%s recheck already pending)', async (readPending) => {
+    const post = deferred<void>()
+    const read = deferred<AccountSession[]>()
+    const listSessions = vi.fn(createApi().listSessions).mockResolvedValueOnce(sessions).mockImplementationOnce(() => read.promise)
+    const revokeSession = vi.fn(createApi().revokeSession).mockImplementationOnce(() => post.promise)
+    const getAccount = vi.fn(createApi().getAccount)
+      .mockResolvedValueOnce(account).mockResolvedValueOnce({ ...account, userId: 'another-user', displayName: '另一位研究者' })
+    const { switchSession } = render(<AccountSettingsPage api={createApi({ getAccount, listSessions, revokeSession })} />)
+    await screen.findByRole('heading', { name: '账户设置' })
+    openPartition('安全')
+    fireEvent.click(await screen.findByRole('button', { name: '撤销 Chrome · Windows 会话' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认撤销' }))
+    const stale = new AccountManagementRequestError('original not found', 404, 'not_found')
+    if (readPending) {
+      await act(() => { post.reject(stale) })
+      await waitFor(() => expect(listSessions).toHaveBeenCalledTimes(2))
+    }
+    switchSession('another-session', { ...account, userId: 'another-user' })
+    await screen.findByText('另一位研究者', { selector: '.qs-identity strong' })
+    if (readPending) {
+      expect(listSessions.mock.calls[1][0]?.aborted).toBe(true)
+      await act(() => { read.resolve([sessions[0]]) })
+    } else {
+      await act(() => { post.reject(stale) })
+      expect(listSessions).toHaveBeenCalledOnce()
+    }
+    expect(screen.queryByText('该设备已不在当前会话列表。')).not.toBeInTheDocument()
+    expect(screen.queryByText('Chrome · Windows')).not.toBeInTheDocument()
+    expect(revokeSession).toHaveBeenCalledOnce()
+  })
+
   it('changes the password and removes revoked sessions from the visible ledger', async () => {
     const changePassword = vi.fn(async () => ({ revokedSessionCount: 1 }))
     render(<AccountSettingsPage api={createApi({ changePassword })} />)

@@ -102,6 +102,21 @@ export type ResearchMaterialSearchResult = {
 
 type RawRecord = Record<string, unknown>
 
+// Names read by the decoder. The API adapter checks these against the generated
+// list contract; only older aliases may be looked up outside that contract.
+export type MaterialListCanonicalKey = 'items' | 'task_id'
+export type MaterialMetadataCanonicalKey =
+  | 'material_id' | 'task_id' | 'filename' | 'media_type' | 'size_bytes' | 'status' | 'version'
+  | 'parse_version' | 'segment_count' | 'segments' | 'updated_at' | 'error_code'
+  | 'ingestion_job_id' | 'ingestion_status' | 'unavailable_reason' | 'material_kind'
+
+type CompatibleMaterialList = Partial<Record<MaterialListCanonicalKey | 'taskId', unknown>>
+type CompatibleMaterialMetadata = Partial<Record<MaterialMetadataCanonicalKey |
+  'materialId' | 'taskId' | 'original_filename' | 'originalFilename' | 'mediaType' | 'sizeBytes' |
+  'parseVersion' | 'segmentCount' | 'updatedAt' | 'errorCode' | 'ingestionJobId' | 'ingestionStatus' |
+  'unavailableReason' | 'materialKind', unknown
+>>
+
 function record(value: unknown): RawRecord {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as RawRecord
@@ -199,7 +214,7 @@ export function normalizeResearchMaterialSegment(
 }
 
 function normalizeResearchMaterialRow(value: unknown): ResearchMaterialRow {
-  const raw = record(value)
+  const raw: CompatibleMaterialMetadata = record(value)
   const materialId = stringValue(raw.material_id ?? raw.materialId)
   const status = normalizeStatus(raw.status)
   return {
@@ -231,7 +246,7 @@ export function normalizeResearchMaterial(value: unknown): ResearchMaterial {
 }
 
 function normalizeMaterialList<Item>(value: unknown, fallbackTaskId: string, convert: (item: unknown) => Item) {
-  const raw = record(value)
+  const raw: CompatibleMaterialList = record(value)
   const items = Array.isArray(raw.items)
     ? raw.items.map(convert)
     : Array.isArray(value)
@@ -248,30 +263,31 @@ export function normalizeResearchMaterialRows(value: unknown, fallbackTaskId: st
   return normalizeMaterialList(value, fallbackTaskId, normalizeResearchMaterialRow)
 }
 
+export function normalizeResearchMaterialSearchHit(
+  item: { [Field in keyof ResearchMaterialSearchHit]: unknown },
+): ResearchMaterialSearchHit {
+  return {
+    materialId: stringValue(item.materialId),
+    parseId: stringValue(item.parseId),
+    segmentId: stringValue(item.segmentId),
+    title: stringValue(item.title, '未命名材料'),
+    materialKind: normalizeKind(item.materialKind) ?? 'other',
+    materialFormat: stringValue(item.materialFormat),
+    excerpt: stringValue(item.excerpt),
+    locator: normalizeMaterialLocator(item.locator),
+    score: numberValue(item.score),
+  }
+}
+
 export function normalizeResearchMaterialSearchResult(
-  value: unknown,
+  value: { taskId: unknown; query: unknown; total: unknown; items: ResearchMaterialSearchHit[] },
   fallbackTaskId: string,
 ): ResearchMaterialSearchResult {
-  const raw = record(value)
-  const items = Array.isArray(raw.items) ? raw.items.map((value) => {
-    const item = record(value)
-    return {
-      materialId: stringValue(item.material_id ?? item.materialId),
-      parseId: stringValue(item.parse_id ?? item.parseId),
-      segmentId: stringValue(item.segment_id ?? item.segmentId),
-      title: stringValue(item.title, '未命名材料'),
-      materialKind: normalizeKind(item.material_kind ?? item.materialKind) ?? 'other',
-      materialFormat: stringValue(item.material_format ?? item.materialFormat),
-      excerpt: stringValue(item.excerpt),
-      locator: normalizeMaterialLocator(item.locator),
-      score: numberValue(item.score),
-    }
-  }) : []
   return {
-    taskId: stringValue(raw.task_id ?? raw.taskId, fallbackTaskId),
-    query: stringValue(raw.query),
-    total: numberValue(raw.total, items.length),
-    items,
+    taskId: stringValue(value.taskId, fallbackTaskId),
+    query: stringValue(value.query),
+    total: numberValue(value.total, value.items.length),
+    items: value.items,
   }
 }
 

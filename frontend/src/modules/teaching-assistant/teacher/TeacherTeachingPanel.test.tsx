@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { AppLocaleContext, type AppLocale } from '../../../i18n/appLocale'
 import { PrivateQuerySessionContext } from '../../../query/privateQueryKey'
@@ -18,6 +19,7 @@ afterEach(() => { cleanup(); vi.useRealTimers() })
 const rubric = [{ id: 'a', title: '论点', max_score: 30 }, { id: 'b', title: '证据', max_score: 40 }, { id: 'c', title: '结构', max_score: 30 }]
 const course = { id: 'course', name: '课堂研究', description: '', access: 'owner' as const, sharingEnabled: true, shareToken: null, readyDocumentCount: 0, documents: [] }
 const session = { sessionId: 'teacher-session-a', user: { userId: 'teacher' } }
+let queryClient: QueryClient
 
 function teacherPanel(
   selectedCourse: SharedCourse = course,
@@ -25,14 +27,15 @@ function teacherPanel(
   locale: AppLocale = 'zh-CN',
 ) {
   return (
-    <AppLocaleContext.Provider value={{ locale, setLocale: () => {}, text: (zh, en) => locale === 'en-US' ? en : zh }}>
+    <QueryClientProvider client={queryClient}><AppLocaleContext.Provider value={{ locale, setLocale: () => {}, text: (zh, en) => locale === 'en-US' ? en : zh }}>
       <PrivateQuerySessionContext.Provider value={identity}>
         <TeacherTeachingPanel course={selectedCourse} />
       </PrivateQuerySessionContext.Provider>
-    </AppLocaleContext.Provider>
+    </AppLocaleContext.Provider></QueryClientProvider>
   )
 }
 beforeEach(() => {
+  queryClient = new QueryClient()
   vi.clearAllMocks()
   vi.mocked(api.getTeachingSettings).mockResolvedValue({ course_id: 'course', version: 0, objectives: '', rubric })
   vi.mocked(api.listTeachingActivities).mockResolvedValue([])
@@ -511,4 +514,104 @@ test('an ordinary assignment citation still opens the original tab and anchors t
   expect(screen.getByRole('tab', { name: '作业原文' })).toHaveAttribute('aria-selected', 'true')
   expect(button).toHaveFocus()
   expect(api.getTeachingSource).toHaveBeenCalledTimes(2)
+})
+
+test('the English assignment queue and review translate controls without changing feedback or requests', async () => {
+  const record = citedActivity('assignment', '保留课程作业的标题')
+  vi.mocked(api.listTeachingActivities).mockResolvedValue([record])
+  vi.mocked(api.getTeachingActivity).mockResolvedValue(record)
+  vi.mocked(api.getTeachingSource).mockResolvedValue(sourceBody('证据'))
+  vi.mocked(api.updateTeachingActivity)
+    .mockRejectedValueOnce(new Error('原样显示的后端冲突说明'))
+    .mockResolvedValueOnce({ ...record, version: 2, state: 'reviewed' })
+  vi.mocked(api.publishTeachingActivity).mockResolvedValue({ ...record, version: 3, state: 'published' })
+  render(teacherPanel(course, session, 'en-US'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Assignments' }))
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search assignments' }), { target: { value: 'no matching title' } })
+  expect(screen.getByText('No matching assignments.')).toBeVisible()
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search assignments' }), { target: { value: '保留' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Open assignment' }))
+  expect(await screen.findByRole('heading', { name: '保留课程作业的标题 · Ready for review' })).toBeVisible()
+  expect(screen.getByText('示例反馈', { selector: 'p' })).toBeVisible()
+  expect(screen.getByRole('button', { name: /assignment第一段引文.*Open original/ })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Publish feedback' })).toBeDisabled()
+
+  fireEvent.change(screen.getByLabelText(/^Feedback for the student/), { target: { value: '保留老师手写反馈' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save feedback' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('There was a problem with this assignment: 原样显示的后端冲突说明')
+  expect(screen.getByLabelText(/^Feedback for the student/)).toHaveValue('保留老师手写反馈')
+  expect(screen.queryByText('Feedback saved.')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Publish feedback' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }))
+  expect(await screen.findByText('Review complete. You can publish feedback now.')).toBeVisible()
+  const requestBody = {
+    version: 1, teacher_scores: record.result?.suggested_scores,
+    teacher_feedback: '保留老师手写反馈',
+  }
+  expect(api.updateTeachingActivity).toHaveBeenNthCalledWith(1, record.id, { ...requestBody, reviewed: false })
+  expect(api.updateTeachingActivity).toHaveBeenNthCalledWith(2, record.id, { ...requestBody, reviewed: true })
+  fireEvent.click(screen.getByRole('button', { name: 'Publish feedback' }))
+  expect(await screen.findByRole('heading', { name: '保留课程作业的标题 · Published' })).toBeVisible()
+  expect(api.publishTeachingActivity).toHaveBeenCalledWith(record.id, { version: 2 })
+  expect(screen.getByLabelText(/^Feedback for the student/)).toBeDisabled()
+})
+
+
+test.each(['', '服务器上已保存的旧反馈'])('initializes review fields before the first edit, with saved feedback %j', async (priorFeedback) => {
+  const first = citedActivity('first-review', '第一份作业')
+  const second = citedActivity('second-review', '下一份作业')
+  first.result = { ...first.result, teacher_feedback: priorFeedback }
+  second.result = { ...second.result, teacher_feedback: '这份作业自己的反馈' }
+  const selecting = pendingActivity()
+  const source = pendingSource()
+  const feedback = '保留老师刚开始输入的反馈'
+  const saved = { ...first, version: 2, result: { ...first.result, teacher_feedback: feedback } }
+  const title = first.input.title!
+  vi.mocked(api.listTeachingActivities).mockResolvedValue([first, second])
+  vi.mocked(api.getTeachingActivity).mockReturnValueOnce(selecting.promise).mockResolvedValueOnce(second)
+  vi.mocked(api.getTeachingSource).mockReturnValueOnce(source.promise).mockResolvedValueOnce({ items: [] })
+  vi.mocked(api.updateTeachingActivity).mockRejectedValueOnce(new Error('复核版本已变化')).mockResolvedValueOnce(saved)
+  render(teacherPanel(course, session, 'en-US'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Assignments' }))
+  const openFirst = screen.getAllByRole('button', { name: 'Open assignment' })[0]
+  const label = /^Feedback for the student/
+  let observer!: MutationObserver
+  const firstEdit = new Promise<{ score: string; initialFeedback: string }>((resolve) => {
+    observer = new MutationObserver(() => {
+      const field = screen.queryByLabelText<HTMLTextAreaElement>(label)
+      if (!field) return
+      observer.disconnect()
+      const score = screen.getByRole<HTMLInputElement>('spinbutton').value
+      const initialFeedback = field.value
+      fireEvent.change(field, { target: { value: feedback } })
+      resolve({ score, initialFeedback })
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+  })
+  try {
+    fireEvent.click(openFirst)
+    selecting.resolve(first)
+    expect(await firstEdit).toEqual({ score: '25', initialFeedback: priorFeedback })
+    expect(screen.getByRole('heading', { name: title + ' · Ready for review' })).toBeVisible()
+    expect(screen.getByLabelText(label)).toHaveValue(feedback)
+    const save = screen.getByRole('button', { name: 'Save feedback' })
+    expect(save).toBeDisabled()
+    await act(async () => { source.resolve({ items: [] }) })
+    expect(save).toBeEnabled()
+    fireEvent.click(save)
+    expect(await screen.findByRole('alert')).toHaveTextContent('复核版本已变化')
+    expect(screen.getByLabelText(label)).toHaveValue(feedback)
+    fireEvent.click(save)
+    expect(await screen.findByText('Feedback saved.')).toBeVisible()
+    expect(screen.getByLabelText(label)).toHaveValue(feedback)
+    const payload = { version: 1, teacher_scores: first.result?.suggested_scores, teacher_feedback: feedback, reviewed: false }
+    expect(api.updateTeachingActivity).toHaveBeenNthCalledWith(1, first.id, payload)
+    expect(api.updateTeachingActivity).toHaveBeenNthCalledWith(2, first.id, payload)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Assignments' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open assignment' })[1])
+    expect(await screen.findByRole('heading', { name: '下一份作业 · Ready for review' })).toBeVisible()
+    expect(screen.getByLabelText(label)).toHaveValue('这份作业自己的反馈')
+    expect(api.updateTeachingActivity).toHaveBeenCalledTimes(2)
+  } finally { observer.disconnect() }
 })

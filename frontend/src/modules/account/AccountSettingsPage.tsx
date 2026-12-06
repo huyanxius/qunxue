@@ -200,6 +200,9 @@ const creditPageSize = 10
 type SettingsQueryKey = readonly ['private', string, string, 'account-settings']
 
 type CreditPage = { page: number; summary: CreditSummary }
+type SessionRevocationOutcome = 'revoked' | 'not-listed'
+type SettingsFeedback = string | { activeSessions: string }
+class DeviceSessionRecheckUnconfirmed extends Error {}
 
 const settingsReadOptions = {
   gcTime: 0,
@@ -305,12 +308,15 @@ function AccountSettingsForSession({
     danger: text('账户状态', 'Account status'),
   }
 
-  const [feedback, setFeedback] = useState<string | null>(null)
+  const [feedback, setFeedback] = useState<SettingsFeedback | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [dataExport, setDataExport] = useState<PersonalDataExport | null>(null)
   const [sessionToRevoke, setSessionToRevoke] = useState<AccountSession | null>(
     null,
   )
+  const [sessionsNeedingRecheck, setSessionsNeedingRecheck] =
+    useState<ReadonlySet<string>>(() => new Set())
+  const checkingDevice = sessionToRevoke !== null && sessionsNeedingRecheck.has(sessionToRevoke.sessionId)
   const [modelAuthorizationTarget, setModelAuthorizationTarget] = useState<
     boolean | null
   >(null)
@@ -321,6 +327,14 @@ function AccountSettingsForSession({
   const [deletionPassword, setDeletionPassword] = useState('')
   const [deletionEmail, setDeletionEmail] = useState('')
   const sessionTriggerRef = useRef<HTMLElement | null>(null)
+  const activeSessionsHeadingRef = useRef<HTMLHeadingElement | null>(null)
+  useLayoutEffect(() => {
+    // The old row and its trigger are gone. Keep focus in the same section,
+    // without scrolling the user away from the refreshed devices.
+    if (feedback !== null && typeof feedback !== 'string') {
+      activeSessionsHeadingRef.current?.focus({ preventScroll: true })
+    }
+  }, [feedback])
   const modelTriggerRef = useRef<HTMLElement | null>(null)
   const deactivateTriggerRef = useRef<HTMLElement | null>(null)
   const deleteTriggerRef = useRef<HTMLElement | null>(null)
@@ -383,10 +397,10 @@ function AccountSettingsForSession({
     creditsActive && !creditsRead.data ? creditsRead.error : null,
     sessionsActive ? sessionsRead.error : null,
   ].find((failure) => isAccountManagementRequestError(failure) && failure.status === 401)
-  const lastSessionReadError = useRef<unknown>(null)
+  const lastSessionExpiryError = useRef<unknown>(null)
   useEffect(() => {
-    if (!sessionReadError || sessionReadError === lastSessionReadError.current) return
-    lastSessionReadError.current = sessionReadError
+    if (!sessionReadError || sessionReadError === lastSessionExpiryError.current) return
+    lastSessionExpiryError.current = sessionReadError
     onSessionExpired?.()
   }, [onSessionExpired, sessionReadError])
 
@@ -412,10 +426,94 @@ function AccountSettingsForSession({
     }))
   }
 
+  function ownsDeviceSessionList() {
+    return mounted.current
+      && queryClient.getQueryData<AccountProfile>(keys.profile)?.userId === queryKey[1]
+      && queryClient.getQueryState(keys.sessions) !== undefined
+  }
+
+  async function recheckDeviceSession(sessionId: string): Promise<SessionRevocationOutcome> {
+    try {
+      const filter = { queryKey: keys.sessions, exact: true }
+      if (!ownsDeviceSessionList()) throw new DeviceSessionRecheckUnconfirmed()
+      await queryClient.cancelQueries(filter)
+      if (!ownsDeviceSessionList()) throw new DeviceSessionRecheckUnconfirmed()
+      const refreshed = await queryClient.fetchQuery({
+        ...settingsReadOptions,
+        queryKey: keys.sessions,
+        staleTime: 0,
+        queryFn: ({ signal }) => readForVisit(signal, async () => {
+          const devices = await api.listSessions(signal)
+          // Never cache a response if the browser session changed during the read.
+          if (!ownsDeviceSessionList() || !devices.some((device) => device.current && device.sessionId === queryKey[2])) {
+            throw new DeviceSessionRecheckUnconfirmed()
+          }
+          return devices
+        }),
+      })
+      if (!ownsDeviceSessionList() || refreshed.some((device) => device.sessionId === sessionId))
+        throw new DeviceSessionRecheckUnconfirmed()
+      return 'not-listed'
+    } catch (failure) {
+      if (isAccountManagementRequestError(failure) && failure.status === 401) throw failure
+      throw new DeviceSessionRecheckUnconfirmed()
+    }
+  }
+
+  function submitDeviceRevocation(device: AccountSession) {
+    const { sessionId } = device
+    void perform<SessionRevocationOutcome>(
+      'revoke-session',
+      async () => {
+        if (device.current || !ownsDeviceSessionList()) throw new DeviceSessionRecheckUnconfirmed()
+        if (!sessionsNeedingRecheck.has(sessionId)) {
+          try {
+            await api.revokeSession(sessionId, {
+              idempotencyKey: mutationIntents.current.keyFor('revoke-session', { sessionId }),
+            })
+            return 'revoked'
+          } catch (failure) {
+            if (!isAccountManagementRequestError(failure) || failure.status !== 404 || failure.code !== 'not_found') {
+              throw failure
+            }
+            if (!ownsDeviceSessionList()) throw new DeviceSessionRecheckUnconfirmed()
+            setSessionsNeedingRecheck((current) => new Set(current).add(sessionId))
+          }
+        }
+        return recheckDeviceSession(sessionId)
+      },
+      (outcome) => {
+        if (outcome === 'revoked') {
+          replaceSessions((items) => items.filter((item) => item.sessionId !== sessionId))
+        } else {
+          setSessionsNeedingRecheck((current) => {
+            const remaining = new Set(current)
+            remaining.delete(sessionId)
+            return remaining
+          })
+        }
+        setSessionToRevoke(null)
+      },
+      (outcome) => outcome === 'revoked'
+        ? text('会话已撤销。', 'Session revoked.')
+        : { activeSessions: text('该设备已不在当前会话列表。', 'That device is no longer in your active sessions.') },
+    )
+  }
+
   function failureMessage(failure: unknown) {
+    if (failure instanceof DeviceSessionRecheckUnconfirmed) {
+      return text(
+        '未能确认这个设备的当前状态。可以重新核对列表，不会再次发送撤销请求。',
+        "We couldn't confirm this device's status. Check the list again without sending another revocation.",
+      )
+    }
     if (isAccountManagementRequestError(failure)) {
       if (failure.status === 401) {
-        onSessionExpired?.()
+        // The same recheck failure may also be observed by the sessions query.
+        if (failure !== lastSessionExpiryError.current) {
+          lastSessionExpiryError.current = failure
+          onSessionExpired?.()
+        }
         return text(
           '登录已过期，请重新登录后继续。',
           'Your session expired. Sign in again to continue.',
@@ -435,7 +533,7 @@ function AccountSettingsForSession({
     action: string,
     operation: () => Promise<T>,
     onSuccess: (result: T) => void,
-    successMessage: string | ((result: T) => string),
+    successMessage: string | ((result: T) => SettingsFeedback),
   ) {
     if (pendingActionRef.current) return
     pendingActionRef.current = action
@@ -494,6 +592,10 @@ function AccountSettingsForSession({
     )
   }
 
+  const feedbackText = typeof feedback === 'string' ? feedback : feedback?.activeSessions
+  const feedbackNotice = feedbackText ? (
+    <p className="qs-feedback" role="status" aria-live="polite">{feedbackText}</p>
+  ) : null
   const sessions = sessionsRead.data
   const credits = creditsRead.data?.summary
   const creditPage = creditsRead.data?.page ?? 1
@@ -721,11 +823,7 @@ function AccountSettingsForSession({
         <header className="qs-header">
           <h2 id="qs-section-title">{partitionLabels[activePartition]}</h2>
         </header>
-        {feedback ? (
-          <p className="qs-feedback" role="status" aria-live="polite">
-            {feedback}
-          </p>
-        ) : null}
+        {typeof feedback === 'string' ? feedbackNotice : null}
         {actionError ? (
           <p className="qs-alert" role="alert">
             {actionError}
@@ -1124,8 +1222,9 @@ function AccountSettingsForSession({
             </form>
             </details>
             <div className="qs-subheading">
-              <h3>{text('活跃会话', 'Active sessions')}</h3>
+              <h3 ref={activeSessionsHeadingRef} tabIndex={-1}>{text('活跃会话', 'Active sessions')}</h3>
             </div>
+            {typeof feedback !== 'string' ? feedbackNotice : null}
             {!sessions && (
               <SettingsReadStatus
                 error={sessionsRead.isError}
@@ -1328,39 +1427,22 @@ function AccountSettingsForSession({
       </section>
       {sessionToRevoke ? (
         <AccountConfirmationDialog
-          title={text('撤销这个会话？', 'Revoke this session?')}
-          description={text(
+          title={checkingDevice ? text('核对这个设备的会话状态？', 'Check this device’s session?') : text('撤销这个会话？', 'Revoke this session?')}
+          description={checkingDevice ? text(
+            '只查看这个设备是否还在当前会话列表，不会再次发送撤销请求。',
+            'This only checks whether the device is still listed. It won’t send another revocation.',
+          ) : text(
             `${sessionToRevoke.deviceLabel} 将立即退出，未保存的操作可能丢失。`,
             `${sessionToRevoke.deviceLabel} will be signed out immediately. Unsaved work may be lost.`,
           )}
-          confirmLabel={text('确认撤销', 'Revoke session')}
+          confirmLabel={checkingDevice ? text('核对会话列表', 'Check active sessions') : text('确认撤销', 'Revoke session')}
           cancelLabel={text('取消', 'Cancel')}
-          pendingLabel={text('正在撤销…', 'Revoking…')}
+          pendingLabel={checkingDevice ? text('正在核对…', 'Checking…') : text('正在撤销…', 'Revoking…')}
           pending={pendingAction === 'revoke-session'}
           error={actionError}
           triggerRef={sessionTriggerRef}
           onCancel={() => setSessionToRevoke(null)}
-          onConfirm={() =>
-            void perform(
-              'revoke-session',
-              () =>
-                api.revokeSession(sessionToRevoke.sessionId, {
-                  idempotencyKey: mutationIntents.current.keyFor(
-                    'revoke-session',
-                    { sessionId: sessionToRevoke.sessionId },
-                  ),
-                }),
-              () => {
-                replaceSessions((items) =>
-                  items.filter(
-                    (item) => item.sessionId !== sessionToRevoke.sessionId,
-                  ),
-                )
-                setSessionToRevoke(null)
-              },
-              text('会话已撤销。', 'Session revoked.'),
-            )
-          }
+          onConfirm={() => submitDeviceRevocation(sessionToRevoke)}
         />
       ) : null}
 

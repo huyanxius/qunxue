@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { AppLocaleContext } from '../../i18n/appLocale'
 import { ResearchAnalysisPanel } from './ResearchAnalysisPanel'
 
 afterEach(() => {
@@ -27,6 +28,109 @@ const material = {
 }
 
 describe('ResearchAnalysisPanel', () => {
+  it('updates the analysis-load fallback when language changes without restarting its requests', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(requestOf(input, init).url).pathname
+      if (path.endsWith('/analysis')) return response({}, 503)
+      if (path.endsWith('/research-cycle')) return response({ schema_version: 'research-cycle-v1', gaps: [] })
+      return response({ items: [] })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const draw = (locale: 'en-US' | 'zh-CN') => (
+      <AppLocaleContext.Provider value={{
+        locale, setLocale: () => undefined, text: (zh, en) => locale === 'en-US' ? en : zh,
+      }}>
+        <ResearchAnalysisPanel taskId="task-1" />
+      </AppLocaleContext.Provider>
+    )
+    const { rerender } = render(draw('en-US'))
+    const panel = screen.getByRole('region', { name: 'Analysis' })
+    expect(await within(panel).findByRole('alert')).toHaveTextContent('Analysis records could not be loaded.')
+    const requests = fetchMock.mock.calls.length
+
+    rerender(draw('zh-CN'))
+    expect(within(screen.getByRole('region', { name: '分析' })).getByRole('alert')).toHaveTextContent('质性分析记录暂时无法加载。')
+    expect(fetchMock).toHaveBeenCalledTimes(requests)
+  })
+
+  it('keeps the embedded coding workspace manual entry separate from the standalone localization', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(requestOf(input, init).url).pathname
+      if (path.endsWith('/analysis')) return response({ task_id: 'task-1', annotations: [], codes: [], memos: [], comparisons: [] })
+      if (path.endsWith('/research-cycle')) return response({ schema_version: 'research-cycle-v1', gaps: [] })
+      return response({ items: [] })
+    }))
+    render(
+      <AppLocaleContext.Provider value={{ locale: 'en-US', setLocale: () => undefined, text: (_zh, en) => en }}>
+        <ResearchAnalysisPanel taskId="task-1" embedded />
+      </AppLocaleContext.Provider>,
+    )
+    const panel = screen.getByRole('region', { name: '分析' })
+    fireEvent.click(await within(panel).findByRole('button', { name: '写分析备忘' }))
+    const composer = within(panel).getByRole('form', { name: '写分析备忘' })
+    expect(within(composer).getByRole('option', { name: '方法备忘' })).toHaveValue('methodological')
+  })
+
+  it('keeps original codebook lifecycle requests and localizes the standalone saved receipt', async () => {
+    const initialEntry = {
+      code_id: 'code-1', version: 1, lifecycle: 'active', related_code_ids: [], revision_reason: '',
+      inclusion_rules: ['作者规则'], exclusion_rules: ['作者排除规则'], parent_code_id: null,
+      positive_example_annotation_ids: ['positive-1'], negative_example_annotation_ids: ['negative-1'],
+    }
+    let entry = initialEntry
+    const code = {
+      code_id: 'code-1', task_id: 'task-1', label: '原始条目 · Original', definition: '原始定义',
+      status: 'confirmed', source: 'user', annotation_ids: [], rationale: '原始依据', version: 1,
+    }
+    const writes: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const path = new URL(request.url).pathname
+      if (path.endsWith('/analysis/workspace/codebook/code-1/transition')) {
+        expect(request.method).toBe('POST')
+        expect(request.headers.get('Idempotency-Key')).toMatch(/^research-analysis:/)
+        writes.push(await request.json())
+        entry = { ...initialEntry, lifecycle: 'retired', version: 2, revision_reason: '作者判断 · Retain' }
+        return response(entry)
+      }
+      if (path.endsWith('/analysis')) return response({
+        task_id: 'task-1', annotations: [], codes: [code], memos: [], comparisons: [],
+        method_presets: [{ method: 'thematic_analysis', label: '主题分析', matrix_axes: [], prompts: '', guardrails: '' }],
+        workspace: {
+          method_preset: { method: 'thematic_analysis', version: 1 },
+          codebook_entries: [entry], memo_links: [], case_profiles: [], matrix_cells: [], formal_themes: [], candidate_themes: [],
+        },
+      })
+      if (path.endsWith('/research-cycle')) return response({ schema_version: 'research-cycle-v1', gaps: [] })
+      return response({ items: [] })
+    }))
+
+    const draw = (locale: 'en-US' | 'zh-CN', embedded = false) => (
+      <AppLocaleContext.Provider value={{ locale, setLocale: () => undefined, text: (zh, en) => locale === 'en-US' ? en : zh }}>
+        <ResearchAnalysisPanel taskId="task-1" embedded={embedded} />
+      </AppLocaleContext.Provider>
+    )
+    const { rerender } = render(draw('en-US'))
+    const book = await screen.findByRole('region', { name: 'Codebook' })
+    fireEvent.click(within(book).getByRole('button', { name: 'Merge, split or retire' }))
+    const form = within(book).getByRole('form', { name: 'Change code lifecycle' })
+    expect(within(form).getByRole('combobox', { name: 'Code status' })).toHaveValue('retired')
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Reason for change' }), { target: { value: '作者判断 · Retain' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Save status' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Codebook status updated.'))
+    expect(screen.getByText('v2 · Retired')).toBeVisible()
+    expect(within(screen.getByRole('region', { name: 'Codebook' })).getByText('原始条目 · Original')).toBeVisible()
+    expect(writes).toEqual([{ expected_version: 1, lifecycle: 'retired', related_code_ids: [], reason: '作者判断 · Retain' }])
+    rerender(draw('zh-CN'))
+    expect(screen.getByRole('status')).toHaveTextContent('代码本状态已更新。')
+    expect(screen.getByText('v2 · 已停用')).toBeVisible()
+    rerender(draw('en-US', true))
+    expect(screen.getByRole('region', { name: '代码本' })).toBeVisible()
+    expect(screen.getByText('v2 · 已停用')).toBeVisible()
+    expect(writes).toHaveLength(1)
+  })
+
   it('opens the current evidence-gap loop', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(requestOf(input, init).url).pathname

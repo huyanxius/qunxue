@@ -1,8 +1,14 @@
+import { globSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parse } from 'postcss'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { ResearchMaterialsPage } from './ResearchMaterialsPage'
+
+beforeAll(async () => { await import('./ProjectMaterialDelete') })
 
 afterEach(() => {
   cleanup()
@@ -261,5 +267,57 @@ describe('ResearchMaterialsPage', () => {
     )
 
     expect(await screen.findByText('/research/task-1/workspace/materials?material_id=material-1')).toBeVisible()
+  })
+})
+
+describe('research material style boundaries', () => {
+  const source = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+  const page = 'app/research/ResearchMaterialsPage.tsx'
+  const course = 'app/courses/CoursesPageView.tsx'
+  const compatibility = 'research-materials-page.css'
+  const workbench = 'research-materials-workbench.css'
+  const styles = (name: string) => parse(readFileSync(join(source, 'app/research', name), 'utf8'))
+
+  it('loads the workbench presentation only with the materials route', () => {
+    const importers = (name: string) => globSync(['**/*.tsx', '**/*.ts', '**/*.css'], { cwd: source })
+      .filter((file) => !/\.test\.[^/]+$/.test(file))
+      .filter((file) => {
+        const text = readFileSync(join(source, file), 'utf8')
+        return [...text.matchAll(/(?:import\s*\(?|@import\s+)["']([^"']+)["']/g)]
+          .some((match) => match[1].endsWith('/' + name))
+      })
+      .map((file) => file.replaceAll('\\', '/'))
+      .sort()
+    expect(importers(workbench)).toEqual([page])
+    expect(importers(compatibility)).toEqual([course, page])
+  })
+
+  it('keeps project-only rules out of the course style owner and consumes semantic theme roles', () => {
+    const common = styles(compatibility)
+    const local = styles(workbench)
+    const selectors = (sheet: ReturnType<typeof styles>) => {
+      const values: string[] = []
+      sheet.walkRules((rule) => { values.push(...rule.selectors) })
+      return values
+    }
+    const commonSelectors = selectors(common)
+    const localSelectors = selectors(local)
+    const projectOnly = /research-project-card|research-library-bot|research-hub__(?:tabs|filters)|material-files__(?:upload-anchor|actions)/
+    expect(commonSelectors.filter((selector) => projectOnly.test(selector))).toEqual([])
+    for (const selector of ['.research-project-card', '.research-library-bot', '.research-hub__tabs', '.research-hub__filters', '.material-files__actions button']) {
+      expect(localSelectors).toContain(selector)
+    }
+    for (const selector of ['.research-hub__toolbar', '.research-hub__search', '.research-hub__new', '.research-hub__notice', '.material-files table']) {
+      expect(commonSelectors).toContain(selector)
+      expect(localSelectors).not.toContain(selector)
+    }
+    const localPalette: string[] = []
+    for (const sheet of [common, local]) {
+      sheet.walkDecls((declaration) => {
+        if (/var\(\s*--(?:app-(?!focus\b)|sans\b|serif\b)/.test(declaration.value)) localPalette.push(declaration.value)
+      })
+    }
+    // App-shell focus is the one differently colored legacy role; keep it.
+    expect(localPalette).toEqual([])
   })
 })

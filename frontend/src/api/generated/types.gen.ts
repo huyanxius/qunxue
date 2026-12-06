@@ -343,6 +343,20 @@ export type AdminUserResponse = {
 };
 
 /**
+ * AgentAppliedTheoryPlanReceiptResponse
+ */
+export type AgentAppliedTheoryPlanReceiptResponse = {
+    /**
+     * Receipt Id
+     */
+    receipt_id: string;
+    /**
+     * Theory Plan Id
+     */
+    theory_plan_id: string;
+};
+
+/**
  * AgentCanvasNodeEditRequest
  */
 export type AgentCanvasNodeEditRequest = {
@@ -773,6 +787,108 @@ export type AgentRunStopResponse = {
 };
 
 /**
+ * AgentTheoryPlanConfirmationCapabilityResponse
+ */
+export type AgentTheoryPlanConfirmationCapabilityResponse = {
+    /**
+     * Apply Enabled
+     */
+    apply_enabled?: true | null;
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+};
+
+/**
+ * AgentTheoryPlanConfirmationReceiptResponse
+ */
+export type AgentTheoryPlanConfirmationReceiptResponse = {
+    /**
+     * Confirmed At
+     */
+    confirmed_at: string;
+    /**
+     * Receipt Id
+     */
+    receipt_id: string;
+    /**
+     * Revoked At
+     */
+    revoked_at: string | null;
+};
+
+/**
+ * AgentTheoryPlanConfirmationShownVersion
+ */
+export type AgentTheoryPlanConfirmationShownVersion = {
+    /**
+     * Knowledge Release Id
+     */
+    knowledge_release_id: string;
+    /**
+     * Match Run Id
+     */
+    match_run_id: string;
+    /**
+     * Match Snapshot Version
+     */
+    match_snapshot_version: number;
+    /**
+     * Proposal Hash
+     */
+    proposal_hash: string;
+    /**
+     * Proposal Id
+     */
+    proposal_id: string;
+    /**
+     * Source Run Id
+     */
+    source_run_id: string;
+    /**
+     * Source Turn Id
+     */
+    source_turn_id: string;
+};
+
+/**
+ * AgentTheoryPlanPresentationResponse
+ *
+ * Identity only; rendering a draft does not authorize its confirmation.
+ */
+export type AgentTheoryPlanPresentationResponse = {
+    /**
+     * Knowledge Release Id
+     */
+    knowledge_release_id: string;
+    /**
+     * Match Run Id
+     */
+    match_run_id: string;
+    /**
+     * Match Snapshot Version
+     */
+    match_snapshot_version: number;
+    /**
+     * Proposal Hash
+     */
+    proposal_hash: string;
+    /**
+     * Proposal Id
+     */
+    proposal_id: string;
+    /**
+     * Source Run Id
+     */
+    source_run_id: string;
+    /**
+     * Source Turn Id
+     */
+    source_turn_id: string;
+};
+
+/**
  * AgentToolTraceResponse
  */
 export type AgentToolTraceResponse = {
@@ -887,6 +1003,7 @@ export type AgentTurnResponse = {
      * Knowledge Release Id
      */
     knowledge_release_id?: string | null;
+    theory_plan_presentation?: AgentTheoryPlanPresentationResponse | null;
     /**
      * Tool Traces
      */
@@ -1468,6 +1585,16 @@ export type AnalysisThemeResponse = {
      * Version
      */
     version: number;
+};
+
+/**
+ * ApplyAgentTheoryPlanConfirmationReceiptRequest
+ */
+export type ApplyAgentTheoryPlanConfirmationReceiptRequest = {
+    /**
+     * Task Id
+     */
+    task_id: string;
 };
 
 /**
@@ -3456,7 +3583,10 @@ export type ErrorCode = 'unauthenticated' | 'session_expired' | 'forbidden' | 'n
  * ErrorDetail
  */
 export type ErrorDetail = {
-    code: ErrorCode;
+    /**
+     * Code
+     */
+    code: ErrorCode | 'VALIDATION_ERROR';
     /**
      * Message
      */
@@ -5857,6 +5987,21 @@ export type InferenceLinkContract = {
      * Unresolved
      */
     unresolved: boolean;
+};
+
+/**
+ * IssueAgentTheoryPlanConfirmationReceiptRequest
+ */
+export type IssueAgentTheoryPlanConfirmationReceiptRequest = {
+    /**
+     * Message
+     */
+    message: '确认';
+    shown: AgentTheoryPlanConfirmationShownVersion;
+    /**
+     * Task Id
+     */
+    task_id: string;
 };
 
 /**
@@ -9729,6 +9874,16 @@ export type ReviewMethodPlanRequest = {
 };
 
 /**
+ * RevokeAgentTheoryPlanConfirmationReceiptRequest
+ */
+export type RevokeAgentTheoryPlanConfirmationReceiptRequest = {
+    /**
+     * Task Id
+     */
+    task_id: string;
+};
+
+/**
  * RevokeCodingPlanRequest
  */
 export type RevokeCodingPlanRequest = {
@@ -12864,6 +13019,233 @@ export type GetAgentResearchStartProposalResponses = {
 };
 
 export type GetAgentResearchStartProposalResponse = GetAgentResearchStartProposalResponses[keyof GetAgentResearchStartProposalResponses];
+
+export type IssueAgentTheoryPlanConfirmationReceiptData = {
+    body: IssueAgentTheoryPlanConfirmationReceiptRequest;
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Conversation Id
+         */
+        conversation_id: string;
+    };
+    query?: never;
+    url: '/api/agent/conversations/{conversation_id}/theory-plan-confirmation-receipts';
+};
+
+export type IssueAgentTheoryPlanConfirmationReceiptErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * Not Found
+     */
+    404: ErrorResponse;
+    /**
+     * Conflict
+     */
+    409: ErrorResponse;
+    /**
+     * Unsupported Media Type
+     */
+    415: ErrorResponse;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorResponse;
+};
+
+export type IssueAgentTheoryPlanConfirmationReceiptError = IssueAgentTheoryPlanConfirmationReceiptErrors[keyof IssueAgentTheoryPlanConfirmationReceiptErrors];
+
+export type IssueAgentTheoryPlanConfirmationReceiptResponses = {
+    /**
+     * OK
+     */
+    200: AgentTheoryPlanConfirmationReceiptResponse;
+    /**
+     * Successful Response
+     */
+    201: AgentTheoryPlanConfirmationReceiptResponse;
+};
+
+export type IssueAgentTheoryPlanConfirmationReceiptResponse = IssueAgentTheoryPlanConfirmationReceiptResponses[keyof IssueAgentTheoryPlanConfirmationReceiptResponses];
+
+export type GetAgentTheoryPlanConfirmationCapabilityData = {
+    body?: never;
+    path: {
+        /**
+         * Conversation Id
+         */
+        conversation_id: string;
+    };
+    query: {
+        /**
+         * Task Id
+         */
+        task_id: string;
+    };
+    url: '/api/agent/conversations/{conversation_id}/theory-plan-confirmation-receipts/capability';
+};
+
+export type GetAgentTheoryPlanConfirmationCapabilityErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Not Found
+     */
+    404: ErrorResponse;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorResponse;
+};
+
+export type GetAgentTheoryPlanConfirmationCapabilityError = GetAgentTheoryPlanConfirmationCapabilityErrors[keyof GetAgentTheoryPlanConfirmationCapabilityErrors];
+
+export type GetAgentTheoryPlanConfirmationCapabilityResponses = {
+    /**
+     * Successful Response
+     */
+    200: AgentTheoryPlanConfirmationCapabilityResponse;
+};
+
+export type GetAgentTheoryPlanConfirmationCapabilityResponse = GetAgentTheoryPlanConfirmationCapabilityResponses[keyof GetAgentTheoryPlanConfirmationCapabilityResponses];
+
+export type ApplyAgentTheoryPlanConfirmationReceiptData = {
+    body: ApplyAgentTheoryPlanConfirmationReceiptRequest;
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Conversation Id
+         */
+        conversation_id: string;
+        /**
+         * Receipt Id
+         */
+        receipt_id: string;
+    };
+    query?: never;
+    url: '/api/agent/conversations/{conversation_id}/theory-plan-confirmation-receipts/{receipt_id}/apply';
+};
+
+export type ApplyAgentTheoryPlanConfirmationReceiptErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * Not Found
+     */
+    404: ErrorResponse;
+    /**
+     * Conflict
+     */
+    409: ErrorResponse;
+    /**
+     * Unsupported Media Type
+     */
+    415: ErrorResponse;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorResponse;
+};
+
+export type ApplyAgentTheoryPlanConfirmationReceiptError = ApplyAgentTheoryPlanConfirmationReceiptErrors[keyof ApplyAgentTheoryPlanConfirmationReceiptErrors];
+
+export type ApplyAgentTheoryPlanConfirmationReceiptResponses = {
+    /**
+     * OK
+     */
+    200: AgentAppliedTheoryPlanReceiptResponse;
+    /**
+     * Successful Response
+     */
+    201: AgentAppliedTheoryPlanReceiptResponse;
+};
+
+export type ApplyAgentTheoryPlanConfirmationReceiptResponse = ApplyAgentTheoryPlanConfirmationReceiptResponses[keyof ApplyAgentTheoryPlanConfirmationReceiptResponses];
+
+export type RevokeAgentTheoryPlanConfirmationReceiptData = {
+    body: RevokeAgentTheoryPlanConfirmationReceiptRequest;
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Conversation Id
+         */
+        conversation_id: string;
+        /**
+         * Receipt Id
+         */
+        receipt_id: string;
+    };
+    query?: never;
+    url: '/api/agent/conversations/{conversation_id}/theory-plan-confirmation-receipts/{receipt_id}/revoke';
+};
+
+export type RevokeAgentTheoryPlanConfirmationReceiptErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * Not Found
+     */
+    404: ErrorResponse;
+    /**
+     * Conflict
+     */
+    409: ErrorResponse;
+    /**
+     * Unsupported Media Type
+     */
+    415: ErrorResponse;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorResponse;
+};
+
+export type RevokeAgentTheoryPlanConfirmationReceiptError = RevokeAgentTheoryPlanConfirmationReceiptErrors[keyof RevokeAgentTheoryPlanConfirmationReceiptErrors];
+
+export type RevokeAgentTheoryPlanConfirmationReceiptResponses = {
+    /**
+     * Successful Response
+     */
+    200: AgentTheoryPlanConfirmationReceiptResponse;
+};
+
+export type RevokeAgentTheoryPlanConfirmationReceiptResponse = RevokeAgentTheoryPlanConfirmationReceiptResponses[keyof RevokeAgentTheoryPlanConfirmationReceiptResponses];
 
 export type PrepareAgentMaterialContextData = {
     body: AgentMaterialContextRequest;
@@ -16251,6 +16633,10 @@ export type CreateResearchAnalysisCodeErrors = {
      */
     404: ErrorResponse;
     /**
+     * Conflict
+     */
+    409: ErrorResponse;
+    /**
      * Unprocessable Entity
      */
     422: ErrorResponse;
@@ -16298,6 +16684,10 @@ export type DecideResearchAnalysisCodeErrors = {
      * Not Found
      */
     404: ErrorResponse;
+    /**
+     * Conflict
+     */
+    409: ErrorResponse;
     /**
      * Unprocessable Entity
      */
@@ -19940,6 +20330,10 @@ export type CreateTeachingActivityData = {
 
 export type CreateTeachingActivityErrors = {
     /**
+     * Conflict
+     */
+    409: ErrorResponse;
+    /**
      * Unprocessable Entity
      */
     422: ErrorResponse;
@@ -20005,6 +20399,10 @@ export type UpdateTeachingSettingsData = {
 };
 
 export type UpdateTeachingSettingsErrors = {
+    /**
+     * Conflict
+     */
+    409: ErrorResponse;
     /**
      * Unprocessable Entity
      */
@@ -20072,6 +20470,10 @@ export type UpdateTeachingActivityData = {
 
 export type UpdateTeachingActivityErrors = {
     /**
+     * Conflict
+     */
+    409: ErrorResponse;
+    /**
      * Unprocessable Entity
      */
     422: ErrorResponse;
@@ -20108,6 +20510,10 @@ export type PublishTeachingActivityData = {
 
 export type PublishTeachingActivityErrors = {
     /**
+     * Conflict
+     */
+    409: ErrorResponse;
+    /**
      * Unprocessable Entity
      */
     422: ErrorResponse;
@@ -20143,6 +20549,10 @@ export type RunTeachingActivityData = {
 };
 
 export type RunTeachingActivityErrors = {
+    /**
+     * Conflict
+     */
+    409: ErrorResponse;
     /**
      * Unprocessable Entity
      */

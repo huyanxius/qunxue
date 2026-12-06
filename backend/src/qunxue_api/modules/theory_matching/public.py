@@ -478,7 +478,9 @@ class TheoryCandidateJudge(Protocol):
     ) -> TheoryJudgementBatchResult: ...
 
 
-class TheoryMatching(Protocol):
+class TheoryMatchingExecution(Protocol):
+    """Matching operations used by the mounted application and its callers."""
+
     def start(
         self,
         *,
@@ -557,6 +559,8 @@ class TheoryMatching(Protocol):
         request_hash: str | None = None,
     ) -> TheoryDecisionSetSnapshot: ...
 
+    def list_decision_sets(self, match_run_id: UUID) -> tuple[TheoryDecisionSetSnapshot, ...]: ...
+
     def get_decision_set(self, decision_set_id: UUID) -> TheoryDecisionSetSnapshot: ...
 
     def get_decision_set_for_match_run(
@@ -573,6 +577,10 @@ class TheoryMatching(Protocol):
         idempotency_key: str | None = None,
         request_hash: str | None = None,
     ) -> ConfirmedTheoryPlanSnapshot: ...
+
+
+class TheoryMatching(TheoryMatchingExecution, Protocol):
+    """The wider journey port also accepts a plan deferral provider."""
 
     def defer_plan(
         self,

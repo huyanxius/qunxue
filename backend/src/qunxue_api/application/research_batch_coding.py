@@ -5,59 +5,37 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import cached_property
 from typing import Protocol
 from uuid import UUID
 
+from qunxue_api.application.research_analysis import (
+    AnalysisMaterialReader,
+    ResearchAnalysisApplication,
+)
 from qunxue_api.modules.research_analysis import (
+    AnalysisAnnotation,
     AnalysisAnnotationKind,
+    AnalysisCode,
     BatchCodingRepository,
     BatchCodingRun,
     BatchCodingStatus,
     ResearchAnalysisIdempotencyConflict,
     ResearchAnalysisService,
 )
-from qunxue_api.modules.research_materials import MaterialBlock, MaterialStatus, ResearchMaterial
+from qunxue_api.modules.research_intake import ResearchTaskRepository
+from qunxue_api.modules.research_materials import (
+    MaterialBlock,
+    MaterialParseVersion,
+    MaterialStatus,
+    ResearchMaterial,
+)
 
 
-class BatchMaterialReader(Protocol):
-    def get(
-        self, material_id: UUID, *, user_id: UUID, task_id: UUID, include_deleted: bool = False
-    ) -> ResearchMaterial | None: ...
-    def current_segments(
-        self, *, user_id: UUID, task_id: UUID, material_id: UUID, parse_id: UUID | None = None
-    ): ...
-
-
-class _MemoryBatchRepository:
-    def __init__(self) -> None:
-        self.values: dict[UUID, BatchCodingRun] = {}
-
-    def add(self, value: BatchCodingRun) -> BatchCodingRun:
-        self.values[value.run_id] = value
-        return value
-
-    def get(self, run_id: UUID, *, user_id: UUID, task_id: UUID) -> BatchCodingRun | None:
-        value = self.values.get(run_id)
-        return value if value and value.user_id == user_id and value.task_id == task_id else None
-
-    def get_by_idempotency(
-        self, *, user_id: UUID, task_id: UUID, material_id: UUID, idempotency_key: str
-    ) -> BatchCodingRun | None:
-        return next(
-            (
-                value
-                for value in self.values.values()
-                if value.user_id == user_id
-                and value.task_id == task_id
-                and value.material_id == material_id
-                and value.idempotency_key == idempotency_key
-            ),
-            None,
-        )
-
-    def save(self, value: BatchCodingRun) -> BatchCodingRun:
-        self.values[value.run_id] = value
-        return value
+class BatchMaterialReader(AnalysisMaterialReader, Protocol):
+    def get_parse(
+        self, material_id: UUID, parse_id: UUID, *, user_id: UUID, task_id: UUID
+    ) -> MaterialParseVersion | None: ...
 
 
 class ResearchBatchCodingApplication:
@@ -66,15 +44,28 @@ class ResearchBatchCodingApplication:
         *,
         analysis: ResearchAnalysisService,
         materials: BatchMaterialReader,
-        research_tasks,
-        batches: BatchCodingRepository | None = None,
+        research_tasks: ResearchTaskRepository,
+        batches: BatchCodingRepository,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
-        self.analysis = analysis
+        if batches is None:
+            raise TypeError("batch coding requires an explicit batch repository")
+        self._analysis_service = analysis
         self._materials = materials
         self._research_tasks = research_tasks
-        self._batches = batches or _MemoryBatchRepository()
+        self._batches = batches
         self._clock = clock or (lambda: datetime.now(UTC))
+
+    @cached_property
+    def _analysis(self) -> ResearchAnalysisApplication:
+        # Gates and writes use the usual analysis application, but only the
+        # outer batch request may commit the shared transaction.
+        return ResearchAnalysisApplication(
+            analysis=self._analysis_service,
+            materials=self._materials,
+            research_tasks=self._research_tasks,
+            clock=self._clock,
+        )
 
     def start(
         self, *, user_id: UUID, task_id: UUID, material_id: UUID, idempotency_key: str
@@ -108,7 +99,12 @@ class ResearchBatchCodingApplication:
             total_segments=len(segments),
             now=self._clock(),
         )
-        return self._process(self._batches.add(run), segments=segments)
+        claimed = self._batches.add(run)
+        if claimed.run_id != run.run_id or claimed.status is not BatchCodingStatus.QUEUED:
+            # The request that claimed this intent already recorded its result.
+            # Return that receipt, even if failed, without starting a second attempt.
+            return claimed
+        return self._process(claimed, segments=segments)
 
     def retry(self, *, user_id: UUID, task_id: UUID, run_id: UUID) -> BatchCodingRun:
         self._require_task(user_id, task_id)
@@ -123,22 +119,6 @@ class ResearchBatchCodingApplication:
         if value is None:
             raise LookupError(run_id)
         return value
-
-    def list_for_material(
-        self, *, user_id: UUID, task_id: UUID, material_id: UUID
-    ) -> tuple[BatchCodingRun, ...]:
-        self._require_task(user_id, task_id)
-        values = getattr(self._batches, "values", {})
-        return tuple(
-            value
-            for value in values.values()
-            if value.user_id == user_id
-            and value.task_id == task_id
-            and value.material_id == material_id
-        )
-
-    def analysis_snapshot(self, *, user_id: UUID, task_id: UUID):
-        return self.analysis.snapshot(user_id=user_id, task_id=task_id)
 
     def _process(
         self, run: BatchCodingRun, *, segments: tuple[MaterialBlock, ...] | None = None
@@ -194,16 +174,10 @@ class ResearchBatchCodingApplication:
         except Exception as error:
             return self._batches.save(run.fail(error_code=type(error).__name__, now=self._clock()))
 
-    def _create_annotation(self, run, block, low_confidence):
-        from qunxue_api.application.research_analysis import ResearchAnalysisApplication
-
-        analysis_app = ResearchAnalysisApplication(
-            analysis=self.analysis,
-            materials=self._materials,
-            research_tasks=self._research_tasks,
-            clock=self._clock,
-        )
-        return analysis_app.create_annotation(
+    def _create_annotation(
+        self, run: BatchCodingRun, block: MaterialBlock, low_confidence: bool
+    ) -> AnalysisAnnotation:
+        return self._analysis.create_annotation(
             user_id=run.user_id,
             task_id=run.task_id,
             idempotency_key=f"batch-annotation:{run.run_id}:{block.segment_id}",
@@ -220,16 +194,10 @@ class ResearchBatchCodingApplication:
             ),
         )
 
-    def _propose_code(self, run, label, annotation_ids):
-        from qunxue_api.application.research_analysis import ResearchAnalysisApplication
-
-        analysis_app = ResearchAnalysisApplication(
-            analysis=self.analysis,
-            materials=self._materials,
-            research_tasks=self._research_tasks,
-            clock=self._clock,
-        )
-        return analysis_app.propose_code_from_agent(
+    def _propose_code(
+        self, run: BatchCodingRun, label: str, annotation_ids: list[UUID]
+    ) -> AnalysisCode:
+        return self._analysis.propose_code_from_agent(
             user_id=run.user_id,
             task_id=run.task_id,
             label=label,
@@ -242,27 +210,27 @@ class ResearchBatchCodingApplication:
             tool_call_id=f"batch-code:{run.run_id}:{label}",
         )
 
-    def _require_task(self, user_id, task_id):
+    def _require_task(self, user_id: UUID, task_id: UUID) -> None:
         if self._research_tasks.get(task_id, user_id) is None:
             raise LookupError("Research task not found")
 
-    def _segments(self, material, *, user_id, task_id, parse_id=None):
+    def _segments(
+        self,
+        material: ResearchMaterial,
+        *,
+        user_id: UUID,
+        task_id: UUID,
+        parse_id: UUID | None = None,
+    ) -> tuple[MaterialBlock, ...]:
         resolved_parse_id = parse_id or material.current_parse_id
-        if hasattr(self._materials, "current_segments"):
-            return tuple(
-                self._materials.current_segments(
-                    user_id=user_id,
-                    task_id=task_id,
-                    material_id=material.material_id,
-                    parse_id=resolved_parse_id,
-                )
-            )
+        if resolved_parse_id is None:
+            raise LookupError(resolved_parse_id)
         parsed = self._materials.get_parse(
             material.material_id, resolved_parse_id, user_id=user_id, task_id=task_id
         )
         if parsed is None:
             raise LookupError(resolved_parse_id)
-        return tuple(parsed.blocks)
+        return parsed.blocks
 
 
 def _open_label(text: str) -> str:

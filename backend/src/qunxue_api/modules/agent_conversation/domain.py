@@ -67,6 +67,46 @@ class AgentMessage:
 
 
 @dataclass(frozen=True, slots=True)
+class AgentTheoryPlanPresentation:
+    """Historical identity of a draft the server rendered, not an approval."""
+
+    proposal_id: UUID
+    proposal_hash: str
+    source_run_id: UUID
+    source_turn_id: UUID
+    match_run_id: UUID
+    match_snapshot_version: int
+    knowledge_release_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class TheoryPlanConfirmationScope:
+    user_id: UUID
+    conversation_id: UUID
+    task_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class TheoryPlanPresentationEvidence:
+    presentation: AgentTheoryPlanPresentation
+    release_hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class TheoryPlanReceipt:
+    receipt_id: UUID
+    confirmed_at: datetime
+    revoked_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TheoryPlanReceiptRecord:
+    receipt: TheoryPlanReceipt
+    evidence: TheoryPlanPresentationEvidence
+    request_hash: str
+
+
+@dataclass(frozen=True, slots=True)
 class AgentTurn:
     turn_id: UUID
     user_message: AgentMessage
@@ -74,6 +114,7 @@ class AgentTurn:
     evidence_ids: frozenset[str]
     tool_summary: tuple[dict[str, object], ...] = ()
     canvas_patches: tuple[dict[str, object], ...] = ()
+    theory_plan_presentation: AgentTheoryPlanPresentation | None = None
 
     @classmethod
     def create(

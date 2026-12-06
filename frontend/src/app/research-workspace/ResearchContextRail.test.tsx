@@ -34,15 +34,18 @@ const citation: ResearchCitation = {
 }
 
 describe('ResearchContextRail', () => {
-  it('shows one direct panel without a second set of navigation controls', () => {
+  it('has a single research panel containing four sections, without a tab bar', () => {
     const onClose = vi.fn()
 
     render(<ResearchContextRail activeTab="activity" onClose={onClose} />)
 
     expect(screen.queryByRole('tab')).not.toBeInTheDocument()
-    expect(screen.getByRole('region', { name: '活动' })).toBeVisible()
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+    const panel = screen.getByRole('region', { name: '研究面板' })
+    expect(within(panel).getAllByRole('group').map((group) => group.getAttribute('aria-label')))
+      .toEqual(['知识库', '网页', '用户文件', '工作流程'])
 
-    fireEvent.click(screen.getByRole('button', { name: '关闭上下文栏' }))
+    fireEvent.click(screen.getByRole('button', { name: '返回对话' }))
     expect(onClose).toHaveBeenCalledOnce()
   })
 
@@ -57,7 +60,7 @@ describe('ResearchContextRail', () => {
       />,
     )
 
-    const panel = screen.getByRole('region', { name: '活动' })
+    const panel = screen.getByRole('group', { name: '工作流程' })
     expect(panel).toHaveTextContent('检索知识库')
     expect(panel).toHaveTextContent('检索完成，返回 1 条结果。')
     expect(panel).toHaveTextContent('社会行动四类型')
@@ -79,7 +82,7 @@ describe('ResearchContextRail', () => {
       />,
     )
 
-    const panel = screen.getByRole('region', { name: '来源' })
+    const panel = screen.getByRole('group', { name: '知识库' })
     expect(panel).toHaveTextContent('知识条目 · D1:C029')
     expect(panel.querySelector(`[data-citation-id="${citation.id}"]`)).toHaveAttribute(
       'aria-current',
@@ -90,7 +93,7 @@ describe('ResearchContextRail', () => {
     expect(onCitationSelect).toHaveBeenCalledWith(citation)
   })
 
-  it('splits knowledge, web and workflow into one stacked panel', () => {
+  it('groups every source and preserves the citation numbers from the conversation', () => {
     const webCitation: ResearchCitation = {
       id: 'citation-web-1',
       title: '高校毕业生就业政策',
@@ -101,10 +104,9 @@ describe('ResearchContextRail', () => {
 
     render(
       <ResearchContextRail
-        variant="sections"
         activeTab="sources"
         activities={[activity]}
-        citations={[{ ...citation, group: 'knowledge' }, webCitation]}
+        citations={[webCitation, { id: 'citation-file-1', title: '合成的用户文件', kind: 'material', group: 'material' }, citation]}
         elapsedSeconds={39}
       />,
     )
@@ -112,6 +114,10 @@ describe('ResearchContextRail', () => {
     const panel = screen.getByRole('region', { name: '研究面板' })
     expect(within(panel).getByRole('group', { name: '知识库' })).toHaveTextContent('知识条目 · D1:C029')
     expect(within(panel).getByRole('group', { name: '网页' })).toHaveTextContent('高校毕业生就业政策')
+    expect(within(panel).getByRole('group', { name: '用户文件' })).toHaveTextContent('合成的用户文件')
+    expect(within(panel).getByRole('button', { name: /^3.*社会行动四类型/ })).toBeVisible()
+    expect(within(panel).getByRole('button', { name: /^1.*高校毕业生就业政策/ })).toBeVisible()
+    expect(within(panel).getByRole('button', { name: /^2.*合成的用户文件/ })).toBeVisible()
     expect(within(panel).getByRole('group', { name: '知识库' })).not.toHaveTextContent('高校毕业生就业政策')
     const workflow = within(panel).getByRole('group', { name: '工作流程' })
     expect(workflow).toHaveTextContent('检索知识库')
@@ -119,11 +125,11 @@ describe('ResearchContextRail', () => {
   })
 
   it('says what is still missing instead of hiding an empty section', () => {
-    render(<ResearchContextRail variant="sections" activeTab="sources" />)
+    render(<ResearchContextRail activeTab="sources" />)
 
     const panel = screen.getByRole('region', { name: '研究面板' })
     expect(within(panel).getByRole('group', { name: '网页' })).toHaveTextContent('这次回答还没有读取网页。')
-    expect(within(panel).queryByRole('group', { name: '研究材料' })).not.toBeInTheDocument()
+    expect(within(panel).getByRole('group', { name: '用户文件' })).toHaveTextContent('这次回答还没有引用你选择的文件。')
   })
 
   it('returns from a basis view to the stacked panel', () => {
@@ -131,7 +137,6 @@ describe('ResearchContextRail', () => {
 
     render(
       <ResearchContextRail
-        variant="sections"
         activeTab="basis"
         basisContent={<p>来自当前条目的证据正文。</p>}
         onBack={onBack}
@@ -141,6 +146,22 @@ describe('ResearchContextRail', () => {
     expect(screen.getByRole('region', { name: '依据' })).toHaveTextContent('来自当前条目的证据正文。')
     fireEvent.click(screen.getByRole('button', { name: '依据' }))
     expect(onBack).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a collapsed section while the owning conversation refreshes data', () => {
+    const { rerender } = render(<ResearchContextRail />)
+    const web = screen.getByRole('button', { name: /^网页/ })
+    const bodyId = web.getAttribute('aria-controls')
+    fireEvent.click(web)
+    expect(web).toHaveAttribute('aria-expanded', 'false')
+    expect(document.getElementById(bodyId!)).toHaveAttribute('hidden')
+
+    rerender(<ResearchContextRail citations={[{ id: 'web', title: '后来的来源', kind: 'source', group: 'web' }]} />)
+    expect(web).toHaveAttribute('aria-expanded', 'false')
+    expect(web).toHaveAttribute('aria-controls', bodyId)
+    expect(document.getElementById(bodyId!)).toHaveAttribute('hidden')
+    fireEvent.click(web)
+    expect(screen.getByRole('group', { name: '网页' })).toHaveTextContent('后来的来源')
   })
 
   it('uses host-provided basis content and keeps the empty state honest', () => {
@@ -161,7 +182,7 @@ describe('ResearchContextRail', () => {
 
 it.each(['sources', 'basis'] as const)('can close the sections rail from %s', (activeTab) => {
   const onClose = vi.fn()
-  render(<ResearchContextRail variant="sections" activeTab={activeTab} citations={[citation]} onClose={onClose} />)
+  render(<ResearchContextRail activeTab={activeTab} citations={[citation]} onClose={onClose} />)
   fireEvent.click(screen.getByRole('button', { name: '返回对话' }))
   expect(onClose).toHaveBeenCalledOnce()
 })

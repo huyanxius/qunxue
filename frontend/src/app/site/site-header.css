@@ -1,6 +1,53 @@
+@import "./public-site-focus.css";
+@import "./public-site-ink.css";
+
+.public-header {
+  position: absolute;
+  z-index: 20;
+  top: 0;
+  right: 0;
+  left: 0;
+}
+
+.public-header {
+  position: fixed;
+  z-index: 50;
+  top: 0;
+  right: 0;
+  left: 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.public-site.is-agent-scrolling .public-header {
+  background: transparent;
+}
+
+.public-site.is-agent-scrolling:not(.is-agent-header-inverted) .public-header {
+  border-bottom: 1px solid light-dark(rgb(21 21 21 / 8%), rgb(158 158 158 / 0.08));
+  background: light-dark(rgb(246 247 247 / 96%), rgb(26 27 27 / 0.96));
+  box-shadow: 0 8px 24px rgb(32 48 56 / 5%);
+}
+
+.public-header,
+.public-site.is-agent-scrolling:not(.is-agent-header-inverted) .public-header {
+  border-bottom: 0;
+  background: light-dark(rgb(246 247 247 / 28%), rgb(26 27 27 / 0.28));
+  box-shadow: none;
+  -webkit-backdrop-filter: blur(18px) saturate(0.82);
+  backdrop-filter: blur(18px) saturate(0.82);
+}
+
+.public-site.is-agent-header-inverted .public-header {
+  border-bottom: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
 .site-header {
-  --site-ink: light-dark(#25343e, #e2e5e7);
-  --site-muted: light-dark(#60717c, #a8b2b9);
+  --site-ink: var(--qx-public-site-ink);
+  --site-muted: var(--qx-public-site-muted);
   --site-glass: light-dark(rgb(247 250 251 / 91%), rgb(27 30 32 / 93%));
   --site-line: light-dark(rgb(44 65 79 / 14%), rgb(225 231 235 / 15%));
   position: absolute; z-index: 40; inset: 0 0 auto;
@@ -22,7 +69,7 @@
 .site-login { color: inherit; padding: 0 12px; }
 .site-account .site-start { color: var(--qx-color-on-accent); background: var(--qx-color-accent); padding: 0 20px; border-radius: 28px; gap: 6px; }
 .site-account .site-start:hover { background: var(--qx-color-accent-hover); }
-.site-header :is(a,button):focus-visible { outline: 2px solid light-dark(#356b95, #b1cee3); outline-offset: 5px; }
+.site-header :is(a,button):focus-visible { outline: var(--qx-public-site-focus-outline); outline-offset: var(--qx-public-site-focus-offset); }
 .site-header--open { background: var(--site-glass); backdrop-filter: blur(24px) saturate(115%); -webkit-backdrop-filter: blur(24px) saturate(115%); }
 .site-menu { position: relative; z-index: 2; background: var(--site-glass); border-bottom: 1px solid var(--site-line); box-shadow: 0 24px 50px rgb(0 0 0 / 10%); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); animation: site-menu-in 180ms ease-out; }
 .site-menu__inner { width: min(1280px, calc(100% - 2 * clamp(24px, 5vw, 76px))); margin: auto; display: grid; grid-template-columns: 1fr 1.75fr; gap: 72px; padding: 42px 0 52px; }

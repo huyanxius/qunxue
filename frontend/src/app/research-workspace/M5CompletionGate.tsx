@@ -1,5 +1,5 @@
 import { CheckCircleIcon, CircleNotchIcon, WarningCircleIcon } from '@phosphor-icons/react'
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import { useAppLocale } from '../../i18n/appLocale'
 import { getM5CompletionGateCopy } from './m5CompletionGateCopy'
@@ -33,9 +33,12 @@ type Props = {
 export function M5CompletionGate({ gate, saveState, busy = false, error, version, completed = false, verification, onRetryVerification, onConfirm }: Props) {
   const copy = getM5CompletionGateCopy(useAppLocale().locale)
   const [localBusy, setLocalBusy] = useState(false)
-  const [localError, setLocalError] = useState<{ detail: string | null; version: Props['version'] } | null>(null)
-  const [locallyCompleted, setLocallyCompleted] = useState(completed)
+  const [confirmationResult, setConfirmationResult] = useState<
+    { kind: 'confirmed' } | { kind: 'failed'; detail: string | null } | null
+  >(null)
+  const presentationOwner = useRef<symbol | null>(null)
   const lockRef = useRef(false)
+  const locallyCompleted = confirmationResult?.kind === 'confirmed'
   const isBusy = busy || localBusy || verification === 'checking'
   const isCompleted = completed || locallyCompleted
   const canConfirm = gate.ready && saveState === 'saved' && !isBusy && !isCompleted && !verification
@@ -44,9 +47,9 @@ export function M5CompletionGate({ gate, saveState, busy = false, error, version
     : saveState === 'saving'
       ? copy.saving
       : copy.unsaved
-  const failureMessage = localError && localError.version === version ? localError.detail ?? copy.failed : null
+  const failureMessage = confirmationResult?.kind === 'failed' ? confirmationResult.detail ?? copy.failed : null
   const verificationMessage = verification === 'checking' ? copy.checking
-    : verification === 'failed' ? copy.verificationFailed
+    : verification === 'failed' ? (completed ? copy.verificationFailed : copy.verificationDraftFailed)
       : verification === 'outdated' ? copy.verificationOutdated : null
   const feedback = verificationMessage ?? saveMessage ?? failureMessage ?? error ?? null
   const awaitingGate = isBusy || (!completed && locallyCompleted) || (completed && version == null)
@@ -56,23 +59,30 @@ export function M5CompletionGate({ gate, saveState, busy = false, error, version
     : completed ? canAnnounceExport ? copy.done : copy.confirmedBlocked : ''
   const completedLabel = canAnnounceExport ? copy.completed : completed ? copy.versionConfirmed : copy.waitingForChecks
 
-  useEffect(() => {
-    setLocallyCompleted(completed)
+  useLayoutEffect(() => {
+    // Retire the previous version's presentation before the new one becomes interactive.
+    presentationOwner.current = Symbol()
+    setConfirmationResult(null)
+    return () => { presentationOwner.current = null }
   }, [completed, version])
 
   async function confirm() {
-    if (!canConfirm || lockRef.current) return
+    const owner = presentationOwner.current
+    if (!canConfirm || lockRef.current || owner === null) return
     lockRef.current = true
     setLocalBusy(true)
-    setLocalError(null)
+    setConfirmationResult(null)
     try {
       await onConfirm()
-      setLocallyCompleted(true)
+      if (presentationOwner.current === owner) setConfirmationResult({ kind: 'confirmed' })
     } catch (reason: unknown) {
-      setLocalError({ detail: reason instanceof Error ? reason.message : null, version })
+      if (presentationOwner.current === owner) {
+        setConfirmationResult({ kind: 'failed', detail: reason instanceof Error ? reason.message : null })
+      }
     } finally {
+      // A replaced version still waits for the in-flight confirmation to settle.
       lockRef.current = false
-      setLocalBusy(false)
+      if (presentationOwner.current !== null) setLocalBusy(false)
     }
   }
 

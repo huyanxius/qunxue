@@ -4,18 +4,21 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from uuid import UUID
 
+import pytest
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
 from qunxue_api.api.contracts.agent import AgentTurnRequest
 from qunxue_api.api.dependencies import get_current_session
+from qunxue_api.api.private_cache import PrivateResponseCacheMiddleware
 from qunxue_api.api.routes.agent import router, stream_agent_turn
 from qunxue_api.modules.agent_conversation import AgentInterrupted, ConversationNotFound
 from qunxue_api.settings import Settings
 
 
-def test_asgi_disconnect_cancels_worker_without_waiting_for_another_model_event():
+@pytest.mark.parametrize("private_cache", [False, True])
+def test_asgi_disconnect_cancels_worker_without_waiting_for_another_model_event(private_cache):
     """A silent model must stop when the response connection disappears."""
     stopped = threading.Event()
     cleanup = threading.Event()
@@ -58,12 +61,16 @@ def test_asgi_disconnect_cancels_worker_without_waiting_for_another_model_event(
             return {"type": "http.disconnect"}
 
         async def send(message):
+            if private_cache and message["type"] == "http.response.start":
+                assert (b"cache-control", b"no-store") in message["headers"]
             if b"turn_started" in message.get("body", b""):
                 disconnect.set()
 
         try:
-            await asyncio.wait_for(response(
-                {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.0"}},
+            app = PrivateResponseCacheMiddleware(response) if private_cache else response
+            await asyncio.wait_for(app(
+                {"type": "http", "path": "/api/agent/turns",
+                 "asgi": {"version": "3.0", "spec_version": "2.0"}},
                 receive,
                 send,
             ), timeout=1)

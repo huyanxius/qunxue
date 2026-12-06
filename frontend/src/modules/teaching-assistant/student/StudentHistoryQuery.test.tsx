@@ -58,16 +58,67 @@ it('maps the generated GET through its scoped adapter and caches only student hi
   expect(JSON.stringify(stored)).not.toMatch(/私密内容|private-task|owner_user_id|course_id|submission_text|result/)
 })
 
-it('shows the server error once without automatic retry, and preserves manual refresh and empty state', async () => {
-  const http = vi.fn().mockResolvedValueOnce(json({ error: { message: '课程访问已关闭' } }, 403)).mockResolvedValueOnce(json({ items: [] }))
+it('does not show an empty history while its first result is pending', async () => {
+  const response = deferredResponse()
+  const http = vi.fn().mockReturnValueOnce(response.promise)
   vi.stubGlobal('fetch', http)
   renderPanel()
-  expect(await screen.findByRole('alert')).toHaveTextContent('课程访问已关闭')
+  await waitFor(() => expect(http).toHaveBeenCalledTimes(1))
+  expect(screen.getByText('正在读取学习记录…')).toBeVisible()
+  expect(historyArea().getByText('—')).toBeVisible()
+  expect(historyArea().queryByText('0 条')).not.toBeInTheDocument()
+  expect(historyArea().queryByText('还没有学习或作业记录。')).not.toBeInTheDocument()
+  expect(historyArea().queryByText('学习记录未能读取。')).not.toBeInTheDocument()
+
+  await act(async () => response.resolve(json({ items: [] })))
+  expect(await historyArea().findByText('还没有学习或作业记录。')).toBeVisible()
+  expect(historyArea().getByText('0 条')).toBeVisible()
   expect(http).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  [403, '课程访问已关闭'],
+  [503, '学习记录暂时无法读取'],
+] as const)('distinguishes failed (%s) from confirmed empty history without retrying automatically', async (status, message) => {
+  const http = vi.fn().mockResolvedValueOnce(json({ error: { message } }, status))
+    .mockResolvedValueOnce(json({ items: [] }))
+  vi.stubGlobal('fetch', http)
+  renderPanel()
+  expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  expect(screen.getAllByRole('alert')).toHaveLength(1)
+  expect(historyArea().getByText('学习记录未能读取。')).toBeVisible()
+  expect(historyArea().getByText('—')).toBeVisible()
+  expect(historyArea().queryByText('0 条')).not.toBeInTheDocument()
+  expect(historyArea().queryByText('还没有学习或作业记录。')).not.toBeInTheDocument()
+  expect(http).toHaveBeenCalledTimes(1)
+
   fireEvent.click(screen.getByRole('button', { name: '刷新记录' }))
-  await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
-  expect(historyArea().getByText('还没有学习或作业记录。')).toBeVisible()
+  expect(await historyArea().findByText('还没有学习或作业记录。')).toBeVisible()
+  expect(historyArea().getByText('0 条')).toBeVisible()
+  expect(historyArea().queryByText('学习记录未能读取。')).not.toBeInTheDocument()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   expect(http).toHaveBeenCalledTimes(2)
+})
+
+it('retains already read history after a 503 and replaces it on manual refresh', async () => {
+  const http = vi.fn().mockResolvedValueOnce(json({ items: [activity('已读记录')] }))
+    .mockResolvedValueOnce(json({ error: { message: '学习记录暂时无法读取' } }, 503))
+    .mockResolvedValueOnce(json({ items: [activity('重试后记录')] }))
+  vi.stubGlobal('fetch', http)
+  const { client } = renderPanel()
+  expect(await historyArea().findByRole('button', { name: /已读记录/ })).toBeVisible()
+
+  await act(async () => { await client.refetchQueries({ queryKey: historyKey, exact: true }) })
+  expect(await screen.findByRole('alert')).toHaveTextContent('学习记录暂时无法读取')
+  expect(historyArea().getByRole('button', { name: /已读记录/ })).toBeVisible()
+  expect(historyArea().getByText('1 条')).toBeVisible()
+  expect(historyArea().queryByText('还没有学习或作业记录。')).not.toBeInTheDocument()
+  expect(http).toHaveBeenCalledTimes(2)
+
+  fireEvent.click(screen.getByRole('button', { name: '刷新记录' }))
+  expect(await historyArea().findByRole('button', { name: /重试后记录/ })).toBeVisible()
+  expect(historyArea().queryByRole('button', { name: /已读记录/ })).not.toBeInTheDocument()
+  expect(http).toHaveBeenCalledTimes(3)
 })
 
 it.each([
@@ -158,11 +209,108 @@ it('does not start an abandoned course GET after a delayed detail refresh', asyn
   expect(await screen.findByRole('alert')).toHaveTextContent('分享操作未完成')
   fireEvent.click(screen.getByRole('button', { name: '刷新记录' }))
   await waitFor(() => expect(detailReads).toBe(2))
+  const refresh = http.mock.calls.at(-1)![0]
+  expect(refresh.signal.aborted).toBe(false)
   switchScope(session, { ...course, id: 'course-b' })
+  expect(refresh.signal.aborted).toBe(true)
   expect(await historyArea().findByText('还没有学习或作业记录。')).toBeVisible()
   await act(async () => deferred.resolve(json(row)))
   expect(http.mock.calls.filter(([request]) => request.url.endsWith('/course-a/teaching-activities'))).toHaveLength(1)
   expect(historyArea().queryByText('上一门课的记录')).not.toBeInTheDocument()
+})
+
+it.each(['右侧历史', '上一版'] as const)('cancels a delayed legitimate detail read from %s when leaving its course', async (entry) => {
+  const deferred = deferredResponse()
+  const prior = activity('previous-assignment', { kind: 'assignment_review', state: 'published', input: { title: '旧课与先前记录' } })
+  const active = activity('revised-assignment', { kind: 'assignment_review', state: 'published', source_activity_id: prior.id, input: { title: '打开当前修改记录' } })
+  const other = activity('new-course', { course_id: 'course-b', input: { title: '新课记录' } })
+  const priorPath = '/api/teaching-activities/' + prior.id
+  const http = vi.fn(async (request: Request) => {
+    const path = new URL(request.url).pathname
+    if (path.endsWith('/course-a/teaching-activities')) return json({ items: [prior, active] })
+    if (path.endsWith('/course-b/teaching-activities')) return json({ items: [other] })
+    if (path === '/api/teaching-activities/' + active.id) return json(active)
+    if (path === priorPath) return deferred.promise
+    throw Error('unexpected detail request: ' + path)
+  })
+  vi.stubGlobal('fetch', http)
+  const { switchScope } = renderPanel()
+  if (entry === '上一版') {
+    await openStudentRecord(active.input.title)
+    fireEvent.click(screen.getByRole('button', { name: '查看上一版及反馈' }))
+  } else {
+    fireEvent.click(await historyArea().findByRole('button', { name: new RegExp(prior.input.title) }))
+  }
+  await waitFor(() => expect(http.mock.calls.some(([req]) => new URL(req.url).pathname === priorPath)).toBe(true))
+  const stale = http.mock.calls.find(([req]) => new URL(req.url).pathname === priorPath)![0]
+  expect(stale.signal.aborted).toBe(false)
+  switchScope(session, { ...course, id: 'course-b' })
+  expect(stale.signal.aborted).toBe(true)
+  expect(await historyArea().findByText(other.input.title)).toBeVisible()
+  await act(async () => deferred.resolve(json(prior)))
+  expect(historyArea().queryByText(prior.input.title)).not.toBeInTheDocument()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(http.mock.calls.filter(([req]) => new URL(req.url).pathname === priorPath)).toHaveLength(1)
+})
+
+it('refreshes the owned current detail and its history exactly once when the user retries', async () => {
+  const id = 'refresh-current'
+  const row = activity(id, { input: { title: '当前待刷新详情', objectives: '旧目标' } })
+  const updated = { ...row, version: 2, input: { ...row.input, objectives: '已刷新为当前目标' } }
+  let detailReads = 0
+  const http = vi.fn(async (request: Request) => {
+    const url = new URL(request.url).pathname
+    if (url.endsWith('/teaching-activities')) return json({ items: [row] })
+    if (request.method === 'PATCH') return json({ error: { message: '分享未完成' } }, 403)
+    if (url === '/api/teaching-activities/' + id) return json(++detailReads === 1 ? row : updated)
+    throw Error('unexpected detail refresh: ' + url)
+  })
+  vi.stubGlobal('fetch', http)
+  renderPanel()
+  await openStudentRecord(row.input.title)
+  fireEvent.click(screen.getByLabelText(/仅分享本次学习记录/))
+  expect(await screen.findByRole('alert')).toHaveTextContent('分享未完成')
+  fireEvent.click(screen.getByRole('button', { name: '刷新记录' }))
+  await waitFor(() => expect(screen.getByLabelText('学习目标')).toHaveValue('已刷新为当前目标'))
+  await waitFor(() => expect(http.mock.calls.filter(([req]) => req.url.endsWith('/teaching-activities'))).toHaveLength(2))
+  expect(detailReads).toBe(2)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it('keeps current detail expiry visible and reports it to the established session handler', async () => {
+  const row = activity('current-active-record')
+  const http = vi.fn(async (request: Request) => {
+    if (new URL(request.url).pathname.endsWith('/teaching-activities')) return json({ items: [row] })
+    return json({ error: { message: '当前会话已经失效' } }, 401)
+  })
+  vi.stubGlobal('fetch', http)
+  renderPanel()
+  fireEvent.click(await historyArea().findByRole('button', { name: /current-active-record/ }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('当前会话已经失效')
+  expect(notifySessionRejected).toHaveBeenCalledOnce()
+  expect(http.mock.calls.map(([request]) => request.method)).toEqual(['GET', 'GET'])
+})
+
+it('does not fetch a different detail when the user keeps an unsaved draft', async () => {
+  const a = activity('keep-draft', { input: { title: '保留本地草稿', objectives: '原教学目标' } })
+  const b = activity('其他学习记录')
+  const http = vi.fn(async (request: Request) => {
+    const path = new URL(request.url).pathname
+    if (path.endsWith('/teaching-activities')) return json({ items: [a, b] })
+    if (path.endsWith('/keep-draft')) return json(a)
+    return json(b)
+  })
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  try {
+    vi.stubGlobal('fetch', http)
+    renderPanel()
+    await openStudentRecord(a.input.title)
+    fireEvent.change(screen.getByLabelText('学习目标'), { target: { value: '请保留我未保存的修改' } })
+    fireEvent.click(historyArea().getByRole('button', { name: /其他学习记录/ }))
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(screen.getByLabelText('学习目标')).toHaveValue('请保留我未保存的修改')
+    expect(http).toHaveBeenCalledTimes(2)
+  } finally { confirm.mockRestore() }
 })
 
 const sourcePath = (id: string) => '/api/teaching-activities/' + id + '/source'

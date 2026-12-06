@@ -1,5 +1,3 @@
-import { FrontierPage, readFrontierState, writeFrontierState } from '../modules/frontier'
-import { CourseKnowledgePage } from './courses/CourseKnowledgePage'
 import { CourseInvitationRoute } from './courses/CourseInvitationRoute'
 import { CoursesPage } from './courses/CoursesPage'
 import {
@@ -10,9 +8,8 @@ import {
   useLocation,
   useNavigate,
   useParams,
-  useSearchParams,
 } from 'react-router'
-import { lazy, useCallback, useState, type ReactNode } from 'react'
+import { lazy, type ReactNode } from 'react'
 
 import {
   AccountSettingsPage,
@@ -25,19 +22,10 @@ import {
   useAccount,
 } from '../modules/account'
 import {
-  KnowledgeEntryPage,
-  KnowledgeExplorerPage,
-  type KnowledgeEntrySummary,
-  readKnowledgeGraphReturnTo,
-  saveKnowledgeListScroll,
-  readKnowledgeUrlState,
-  writeKnowledgeUrlState,
-} from '../modules/knowledge-explorer'
-import {
-  FullscreenKnowledgeGraphPage,
-  type FullscreenKnowledgeGraphState,
-} from '../modules/knowledge-graph'
-import { KnowledgeGraphIntegration } from './KnowledgeGraphIntegration'
+  KnowledgeEntryRoute,
+  KnowledgeExplorerRoute,
+  KnowledgeGraphRoute,
+} from './KnowledgeRoutes'
 import { ResearchTaskNavigationRoute } from './ResearchTaskNavigationRoute'
 import { ResearchAgentPage } from './agent/ResearchAgentPage'
 import { NewResearchWorkspacePage } from './agent/NewResearchWorkspacePage'
@@ -51,7 +39,7 @@ import { AppHomePage } from './home/AppHomePage'
 import { PageContent, PageShell, RailStateProvider } from './ui/PageShell'
 import { BrandLoading } from '../ui/BrandLoading'
 import { ErrorState } from '../ui/FeedbackStates'
-import { NotFoundRoute, ResearchRouteBoundary } from './RouteFeedback'
+import { NotFoundRoute, ResearchRouteBoundary, SessionRecoveryState } from './RouteFeedback'
 import { RouteMotionSurface } from './route-motion'
 import { SettingsModal } from './ui/SettingsModal'
 
@@ -67,166 +55,6 @@ export type SessionState =
 
 type AppRoutesProps = {
   sessionState?: SessionState
-}
-
-function KnowledgeExplorerRoute() {
-  const navigate = useNavigate()
-  const [searchParams, setSearchParams] = useSearchParams()
-  const state = readKnowledgeUrlState(searchParams)
-  const [graphOpen, setGraphOpen] = useState(false)
-  const [focusEntry, setFocusEntry] = useState<KnowledgeEntrySummary>()
-
-  const updateState = useCallback((nextState: typeof state) => {
-    setSearchParams(writeKnowledgeUrlState(nextState))
-  }, [setSearchParams])
-  const resolveRelease = useCallback((releaseId: string) => {
-    setSearchParams((current) => writeKnowledgeUrlState({
-      ...readKnowledgeUrlState(current),
-      releaseId,
-    }))
-  }, [setSearchParams])
-
-  if (searchParams.get('scope') === 'courses') return <CourseKnowledgePage />
-  if (searchParams.get('scope') === 'frontier') return (
-    <PageShell workspace defaultRailCollapsed><PageContent>
-      <FrontierPage state={readFrontierState(searchParams)}
-        onStateChange={(next) => setSearchParams(writeFrontierState(next))}
-        onOpenLibrary={() => navigate('/knowledge')} />
-    </PageContent></PageShell>
-  )
-
-  return (
-    <PageShell workspace defaultRailCollapsed>
-      <PageContent>
-        <KnowledgeExplorerPage
-          state={state}
-          onStateChange={updateState}
-          onReleaseResolved={resolveRelease}
-          onOpenEntry={(knowledgeId) => {
-            saveKnowledgeListScroll(state, window.scrollY)
-            const query = writeKnowledgeUrlState(state).toString()
-            navigate(`/knowledge/${encodeURIComponent(knowledgeId)}${query ? `?${query}` : ''}`)
-          }}
-          onLocateEntry={(entry) => {
-            setFocusEntry(entry)
-            setGraphOpen(true)
-          }}
-          onOpenGraph={() => setGraphOpen(true)}
-        />
-        {state.releaseId ? (
-          <>
-            {graphOpen ? (
-              <KnowledgeGraphIntegration
-                releaseId={state.releaseId}
-                focusEntry={focusEntry}
-                onSelectKnowledge={(knowledgeId) => {
-                  const query = writeKnowledgeUrlState(state).toString()
-                  navigate(`/knowledge/${encodeURIComponent(knowledgeId)}${query ? `?${query}` : ''}`)
-                }}
-              />
-            ) : null}
-          </>
-        ) : null}
-      </PageContent>
-    </PageShell>
-  )
-}
-
-function KnowledgeEntryRoute() {
-  const { knowledge_id: knowledgeId } = useParams<{ knowledge_id: string }>()
-  const navigate = useNavigate()
-  const [searchParams, setSearchParams] = useSearchParams()
-  const state = readKnowledgeUrlState(searchParams)
-  const graphReturnTo = readKnowledgeGraphReturnTo(searchParams)
-  const resolveRelease = useCallback((releaseId: string) => {
-    setSearchParams((current) => writeKnowledgeUrlState({
-      ...readKnowledgeUrlState(current),
-      releaseId,
-    }))
-  }, [setSearchParams])
-
-  if (!knowledgeId) {
-    return (
-      <PageShell>
-        <PageContent><ErrorState detail="知识条目地址无效。" /></PageContent>
-      </PageShell>
-    )
-  }
-
-  return (
-    <PageShell workspace defaultRailCollapsed>
-      <PageContent>
-        <KnowledgeEntryPage
-          knowledgeId={knowledgeId}
-          releaseId={state.releaseId}
-          onReleaseResolved={resolveRelease}
-          onReturnToResearch={state.returnTo ? () => navigate(state.returnTo) : undefined}
-          onReturnToKnowledge={() => {
-            if (graphReturnTo) {
-              navigate(graphReturnTo)
-              return
-            }
-            const query = writeKnowledgeUrlState({ ...state, returnTo: undefined }).toString()
-            navigate(`/knowledge${query ? `?${query}` : ''}`)
-          }}
-          returnToKnowledgeLabel={graphReturnTo ? '返回知识图谱' : '返回知识库'}
-          onStartResearch={({ theoryId, theoryName }) => {
-            navigate(
-              `/research/new?seed_theory_id=${encodeURIComponent(theoryId)}`,
-              { state: { seedTheoryName: theoryName } },
-            )
-          }}
-        />
-      </PageContent>
-    </PageShell>
-  )
-}
-
-function KnowledgeGraphRoute() {
-  const [searchParams, setSearchParams] = useSearchParams()
-  const state: FullscreenKnowledgeGraphState = {
-    releaseId: searchParams.get('knowledge_release_id') ?? undefined,
-    query: searchParams.get('query') ?? undefined,
-    centerId: searchParams.get('center') ?? undefined,
-    pendingEnabled: searchParams.get('pending') === '1',
-  }
-  const updateState = useCallback((changes: Partial<FullscreenKnowledgeGraphState>) => {
-    setSearchParams((current) => {
-      const next = new URLSearchParams(current)
-      const keys: Record<keyof FullscreenKnowledgeGraphState, string> = {
-        releaseId: 'knowledge_release_id',
-        query: 'query',
-        centerId: 'center',
-        pendingEnabled: 'pending',
-      }
-      for (const [stateKey, value] of Object.entries(changes)) {
-        const queryKey = keys[stateKey as keyof FullscreenKnowledgeGraphState]
-        if (stateKey === 'pendingEnabled') {
-          if (value) next.set(queryKey, '1')
-          else next.delete(queryKey)
-        } else if (value) next.set(queryKey, String(value))
-        else next.delete(queryKey)
-      }
-      return next
-    })
-  }, [setSearchParams])
-  const entryHref = useCallback((knowledgeId: string) => {
-    const returnTo = `/knowledge/graph?${searchParams.toString()}`
-    const detailParams = new URLSearchParams({
-      knowledge_release_id: state.releaseId ?? '',
-      return_to: returnTo,
-    })
-    return `/knowledge/${encodeURIComponent(knowledgeId)}?${detailParams}`
-  }, [searchParams, state.releaseId])
-  return (
-    <PageShell workspace>
-      <FullscreenKnowledgeGraphPage
-        state={state}
-        onStateChange={updateState}
-        entryHref={entryHref}
-      />
-    </PageShell>
-  )
 }
 
 function loginRedirect(value: string | null) {
@@ -385,6 +213,7 @@ function ProtectedRoute({
   sessionState: SessionState
   children: ReactNode
 }) {
+  const { retrySession } = useAccount()
   const location = useLocation()
 
   if (sessionState.status === 'loading') {
@@ -392,7 +221,7 @@ function ProtectedRoute({
   }
   if (sessionState.status === 'authenticated') return children
   if (sessionState.status === 'error') {
-    return <ErrorState detail="暂时无法确认登录状态，请稍后重试。" />
+    return <SessionRecoveryState onRetry={retrySession} />
   }
 
   const redirect = `${location.pathname}${location.search}${location.hash}`
@@ -416,6 +245,8 @@ export function AppRoutes({
   const authenticatedSessionId = account.sessionState.status === 'authenticated'
     ? account.sessionState.session.sessionId
     : null
+  // Query eviction does not clear component-local drafts, passwords or export links.
+  const pageSessionKey = JSON.stringify([authenticatedUserId, authenticatedSessionId])
   const protectedRoute = (element: ReactNode) => (
     <ProtectedRoute sessionState={resolvedSessionState}>{element}</ProtectedRoute>
   )
@@ -424,7 +255,7 @@ export function AppRoutes({
   )
 
   return (
-    <RailStateProvider>
+    <RailStateProvider key={pageSessionKey}>
       <RouteMotionSurface>
         <Routes location={settingsOpen ? settingsBackground ?? { pathname: '/app' } : location}>
       <Route

@@ -135,6 +135,87 @@ describe('research materials API boundary', () => {
     expect(url.searchParams.get('q')).toBe('照护安排')
   })
 
+  it('retains legacy hit aliases and defaults malformed search fields without coercing them', async () => {
+    const fetchMock = vi.fn(async () => response({
+      task_id: null,
+      taskId: 'legacy-task',
+      query: 17,
+      total: '7',
+      items: [
+        {
+          material_id: null, materialId: 'legacy-material',
+          parse_id: null, parseId: 'legacy-parse', segmentId: 'legacy-segment',
+          title: '旧版访谈', materialKind: 'observation', materialFormat: 'txt',
+          excerpt: '旧版原文', locator: { lineStart: 4 }, score: 0.4,
+        },
+        {
+          material_id: 42, materialId: 'ignored-material',
+          parse_id: false, parseId: 'ignored-parse', segment_id: [],
+          title: null, material_kind: 'not-a-kind', materialKind: 'paper',
+          material_format: 42, excerpt: false, locator: 'not-a-locator', score: '4',
+        },
+        null,
+        [],
+      ],
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const defaultLocator = {
+      page: null, headingPath: [], paragraph: null, lineStart: null, lineEnd: null,
+      charStart: null, charEnd: null,
+    }
+    const defaultHit = {
+      materialId: '', parseId: '', segmentId: '', title: '未命名材料', materialKind: 'other',
+      materialFormat: '', excerpt: '', locator: defaultLocator, score: 0,
+    }
+    await expect(searchResearchMaterials('task-1', '测试')).resolves.toEqual({
+      taskId: 'legacy-task',
+      query: '',
+      total: 4,
+      items: [
+        {
+          materialId: 'legacy-material', parseId: 'legacy-parse', segmentId: 'legacy-segment',
+          title: '旧版访谈', materialKind: 'observation_record', materialFormat: 'txt',
+          excerpt: '旧版原文', locator: { ...defaultLocator, lineStart: 4 }, score: 0.4,
+        },
+        defaultHit,
+        defaultHit,
+        defaultHit,
+      ],
+    })
+  })
+
+  it.each([[[]], [{ items: {} }], [false]])('retains empty search defaults for an invalid envelope: %j', async (payload) => {
+    vi.stubGlobal('fetch', vi.fn(async () => response(payload)))
+    await expect(searchResearchMaterials('task-1', '测试')).resolves.toEqual({
+      taskId: 'task-1', query: '', total: 0, items: [],
+    })
+  })
+
+  it('keeps the generated search request and cancels it without rewriting AbortError', async () => {
+    const controller = new AbortController()
+    const requests: Request[] = []
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const pending = requestOf(input, init)
+      requests.push(pending)
+      return new Promise<Response>((_resolve, reject) => {
+        pending.signal.addEventListener('abort', () => reject(pending.signal.reason), { once: true })
+      })
+    }))
+    const searching = searchResearchMaterials('task-1', '照护', controller.signal)
+    const rejected = expect(searching).rejects.toMatchObject({ name: 'AbortError' })
+    await vi.waitFor(() => expect(requests).toHaveLength(1))
+    const [request] = requests
+    const url = new URL(request.url)
+    expect([request.method, request.credentials, url.pathname]).toEqual([
+      'GET', 'include', '/api/research-tasks/task-1/materials/search',
+    ])
+    expect(Object.fromEntries(url.searchParams)).toEqual({ q: '照护', limit: '50', offset: '0' })
+    controller.abort()
+    await rejected
+    expect(request.signal.aborted).toBe(true)
+  })
+
   it('preserves generated API status and error details for callers', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => response({
       error: { code: 'research_material_not_found', message: '研究材料不存在。', trace_id: 'trace-1' },

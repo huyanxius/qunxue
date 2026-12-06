@@ -10,6 +10,11 @@ from datetime import UTC, datetime
 from typing import Protocol, cast
 from uuid import UUID, uuid4
 
+from qunxue_api.application.analysis_annotation_sources import (
+    annotation_anchor,
+    annotation_source_matches,
+    project_annotation_source,
+)
 from qunxue_api.modules.research_analysis import (
     AnalysisAnnotation,
     AnalysisAnnotationKind,
@@ -810,9 +815,7 @@ class ResearchAnalysisApplication:
         snapshot = self._analysis.snapshot(user_id=user_id, task_id=task_id)
         annotations = cast(tuple[AnalysisAnnotation, ...], snapshot["annotations"])
         workspace = self._analysis.qualitative_workspace_snapshot(user_id=user_id, task_id=task_id)
-        keys = tuple(
-            (item.material_id, item.parse_id, item.segment_id) for item in annotations
-        )
+        keys = tuple(annotation_anchor(item) for item in annotations)
         sources = self._materials.read_analysis_anchor_sources(
             keys, user_id=user_id, task_id=task_id
         )
@@ -820,7 +823,7 @@ class ResearchAnalysisApplication:
             **snapshot,
             "workspace": workspace,
             "annotations": tuple(
-                self._annotation_with_source(annotation, sources.get(key))
+                project_annotation_source(annotation, sources.get(key))
                 for annotation, key in zip(annotations, keys, strict=True)
             ),
         }
@@ -885,16 +888,14 @@ class ResearchAnalysisApplication:
         eligible_annotations = tuple(
             item for item in rows.annotations if item.material_id in allowed_materials
         )
-        keys = tuple(
-            (item.material_id, item.parse_id, item.segment_id) for item in eligible_annotations
-        )
+        keys = tuple(annotation_anchor(item) for item in eligible_annotations)
         sources = self._materials.read_analysis_anchor_sources(
             keys, user_id=user_id, task_id=task_id
         )
         allowed_annotations = tuple(
             item
             for item, key in zip(eligible_annotations, keys, strict=True)
-            if _matches_annotation_source(item, sources.get(key))
+            if annotation_source_matches(item, sources.get(key))
         )
         annotation_ids = {item.annotation_id for item in allowed_annotations}
         codes = tuple(
@@ -1738,12 +1739,15 @@ class ResearchAnalysisApplication:
         task_id: UUID,
     ) -> ResearchAnalysisHandoff:
         self._require_task(user_id=user_id, task_id=task_id)
-        snapshot = self._analysis.snapshot(user_id=user_id, task_id=task_id)
-        annotations = cast(tuple[AnalysisAnnotation, ...], snapshot["annotations"])
+        annotations = self._analysis.list_annotations(user_id=user_id, task_id=task_id)
+        anchors = tuple(annotation_anchor(annotation) for annotation in annotations)
+        sources = self._materials.read_analysis_anchor_sources(
+            anchors, user_id=user_id, task_id=task_id
+        )
         unavailable = tuple(
             annotation.annotation_id
-            for annotation in annotations
-            if not self._annotation_is_readable(annotation)
+            for annotation, anchor in zip(annotations, anchors, strict=True)
+            if not annotation_source_matches(annotation, sources.get(anchor))
         )
         return self._analysis.formal_handoff(
             user_id=user_id,
@@ -1811,16 +1815,6 @@ class ResearchAnalysisApplication:
             and block.content_hash == annotation.segment_content_hash
             and block.text[annotation.quote_start : annotation.quote_end] == annotation.quote
         )
-
-    @staticmethod
-    def _annotation_with_source(
-        annotation: AnalysisAnnotation, source: MaterialAnchorSource | None
-    ) -> AnalysisAnnotation:
-        if source is None or source.material_status in (None, MaterialStatus.DELETED):
-            return annotation.source_tombstone(reason="source_deleted")
-        if _matches_annotation_source(annotation, source):
-            return annotation
-        return annotation.source_tombstone(reason="source_unavailable")
 
     def _reserve_agent_write(
         self,
@@ -1989,18 +1983,6 @@ class ResearchAnalysisApplication:
     def _require_task(self, *, user_id: UUID, task_id: UUID) -> None:
         if self._research_tasks.get(task_id, user_id) is None:
             raise ResearchTaskNotFound(str(task_id))
-
-
-def _matches_annotation_source(
-    annotation: AnalysisAnnotation, source: MaterialAnchorSource | None
-) -> bool:
-    return (
-        source is not None
-        and source.material_status is MaterialStatus.READY
-        and source.segment_content_hash == annotation.segment_content_hash
-        and source.segment_text is not None
-        and source.segment_text[annotation.quote_start : annotation.quote_end] == annotation.quote
-    )
 
 
 def _request_hash(payload: dict[str, object]) -> str:

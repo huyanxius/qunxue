@@ -366,6 +366,7 @@ function AssistantActions({ content, onRegenerate }: { content: string; onRegene
 export function AssistantTurn({
   question,
   answer,
+  answerMarkdownRef,
   citations,
   toolSteps,
   conversationId,
@@ -386,6 +387,7 @@ export function AssistantTurn({
 }: {
   question: string
   answer: string
+  answerMarkdownRef?: (element: HTMLDivElement | null) => void
   citations: AgentCitation[]
   toolSteps: ResearchToolStep[]
   conversationId: string | null
@@ -422,7 +424,7 @@ export function AssistantTurn({
         </div>
         {streaming && streamingStatus ? <StreamingRunStatus status={streamingStatus} steps={toolSteps} /> : null}
         <ToolTraceTimeline steps={toolSteps} onOpenActivity={onOpenActivity} />
-        {answer ? <div className="new-research__markdown">
+        {answer ? <div className="new-research__markdown" ref={answerMarkdownRef}>
           {progressEnd > 0 ? <ReactMarkdown remarkPlugins={[remarkGfm, remarkProgressParagraphs]}>{displayAgentText(answer.slice(0, progressEnd))}</ReactMarkdown> : null}
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{displayAgentText(answer.slice(progressEnd))}</ReactMarkdown>
         </div> : null}

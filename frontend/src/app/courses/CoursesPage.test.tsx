@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterAll, beforeAll, afterEach, expect, it, vi } from 'vitest'
@@ -5,7 +6,8 @@ import { COURSE_INVITATION_KEY } from './CourseInvitationRoute'
 import { CoursesPage } from './CoursesPage'
 
 const dialogMethods = Object.getOwnPropertyDescriptors(HTMLDialogElement.prototype)
-beforeAll(() => {
+beforeAll(async () => {
+  await import('./CoursesPageView')
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.setAttribute('open', '') } })
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value(this: HTMLDialogElement) { this.removeAttribute('open') } })
 })
@@ -181,7 +183,9 @@ it('keeps an unsaved lesson form when leaving the classroom tools is cancelled',
   })
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
   try {
-    render(<MemoryRouter initialEntries={['/courses?kb_id=kb-1&teaching=1']}><CoursesPage /></MemoryRouter>)
+    render(<QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={['/courses?kb_id=kb-1&teaching=1']}><CoursesPage /></MemoryRouter>
+    </QueryClientProvider>)
     fireEvent.click(await screen.findByRole('button', { name: '新建备课' }, { timeout: 15000 }))
     fireEvent.change(screen.getByRole('textbox', { name: /^主题$/ }), { target: { value: '未保存的相关与因果教案' } })
     fireEvent.click(screen.getByRole('button', { name: /^课程资料$/ }))

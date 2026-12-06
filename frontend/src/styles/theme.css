@@ -6,9 +6,10 @@
  */
 @import 'tailwindcss/theme.css' layer(theme) theme(static);
 @import 'tailwindcss/utilities.css' layer(utilities);
+@import '../ui/workspace-controls.css';
 
 /*
- * 全站视觉令牌的唯一取值源。先冻结已有视觉，再逐页把局部写法收回这套语义。
+ * Tailwind 与共享控件的兼容入口。字阶和动效的语义取值由 tokens.css 持有。
  *
  * 圆角只借鉴 Windup 的微观几何：8px 紧凑元素、12px 控件、16px 普通表面。群学致知自己的
  * 中性灰、阅读字体和 24px 特征容器保留，不搬 Windup 的颜色和纸张风格。
@@ -44,40 +45,33 @@
   --font-ui: var(--sans);
   --font-reading: var(--serif);
 
-  --text-locator: 0.625rem;
-  --text-meta: 0.75rem;
-  --text-body: 0.875rem;
-  --text-reading: 1rem;
-  --text-title: 1.125rem;
-  --text-section: 1.5rem;
+  /* The semantic sheet owns values; Tailwind names project these roles without
+     conflating the denser workbench scale with ordinary interface text. */
+  --text-locator: var(--qx-text-dense-locator);
+  --text-meta: var(--qx-text-meta);
+  --text-body: var(--qx-text-workbench-body);
+  --text-reading: var(--qx-text-reading);
+  --text-title: var(--qx-text-title);
+  --text-section: var(--qx-text-section);
+  --text-heading: var(--qx-text-heading);
+  --text-eyebrow: var(--qx-text-eyebrow);
 
-  --text-locator--line-height: 1.45;
-  --text-meta--line-height: 1.5;
-  --text-body--line-height: 1.6;
-  --text-reading--line-height: 1.9;
-  --text-title--line-height: 1.45;
-  --text-section--line-height: 1.3;
+  --text-locator--line-height: var(--qx-text-dense-locator--line-height);
+  --text-meta--line-height: var(--qx-text-meta--line-height);
+  --text-body--line-height: var(--qx-text-workbench-body--line-height);
+  --text-reading--line-height: var(--qx-text-reading--line-height);
+  --text-title--line-height: var(--qx-text-title--line-height);
+  --text-section--line-height: var(--qx-text-section--line-height);
+  --text-heading--line-height: var(--qx-text-heading--line-height);
+  --text-eyebrow--line-height: var(--qx-text-eyebrow--line-height);
 
-  --text-heading: 0.9375rem;
-  --text-heading--line-height: 1.5;
-  --text-eyebrow: 0.6875rem;
-  --text-eyebrow--line-height: 1.45;
-
-  --radius-compact: 8px;
-  --radius-field: 12px;
-  --radius-surface: 16px;
+  --radius-compact: var(--qx-radius-compact);
+  --radius-field: var(--qx-radius-control);
+  --radius-surface: var(--qx-radius-surface);
   --radius-feature: var(--qx-radius-feature);
   --radius-pill: 999px;
 
   --shadow-surface: var(--shadow-sm);
-}
-
-:root {
-  --qx-motion-fast: 140ms;
-  --qx-motion-base: 240ms;
-  --qx-motion-slow: 420ms;
-  --qx-ease: cubic-bezier(0.16, 1, 0.3, 1);
-  --qx-ease-standard: cubic-bezier(0.65, 0, 0.35, 1);
 }
 
 /* 共享控件只统一几何和字阶；颜色仍由页面 shader 与状态语义决定。 */
@@ -106,11 +100,4 @@
   border-radius: var(--radius-field);
   background: color-mix(in srgb, var(--qx-color-surface-raised) 96%, transparent);
   box-shadow: var(--qx-shadow-menu);
-}
-
-/* 状态强调只改变圆角背景和语义色，不再用左竖线制造另一套层级。 */
-.qx-notice-surface {
-  border: 0;
-  border-radius: var(--radius-field);
-  background: var(--qx-color-notice-soft);
 }

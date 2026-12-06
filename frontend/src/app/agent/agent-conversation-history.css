@@ -1,0 +1,573 @@
+/* Shared Agent history: project list, portaled actions, and mobile record search. */
+
+.project-conversation-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.project-conversation-list__heading {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 8px;
+}
+
+.project-conversation-list__heading[data-current] {
+  background: var(--app-surface-strong);
+}
+
+.project-conversation-list__heading button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 8px 4px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.project-conversation-list__heading button:first-child {
+  flex: 1;
+  text-align: left;
+}
+
+.project-conversation-list__heading button svg {
+  flex-shrink: 0;
+}
+
+.project-conversation-list__heading button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.project-conversation-list__heading .project-conversation-list__actions,
+.project-conversation-list__heading .project-conversation-list__new {
+  flex-shrink: 0;
+  padding: 8px;
+  color: var(--app-muted);
+  border-radius: 7px;
+}
+
+.project-conversation-list__heading .project-conversation-list__actions:hover,
+.project-conversation-list__heading .project-conversation-list__new:hover {
+  color: var(--app-ink);
+  background: var(--app-surface-strong);
+}
+
+.project-conversation-list__children {
+  padding: 3px 0 0 20px;
+}
+
+.project-conversation-list__resources {
+  display: flex;
+  gap: 12px;
+  padding: 7px 8px 9px;
+  font-size: 11px;
+  opacity: .7;
+}
+
+.project-conversation-list__resources a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.project-conversation-list__resources a:hover {
+  text-decoration: underline;
+}
+
+.project-conversation-list h3 {
+  margin: 8px 8px 5px;
+  font-size: 11px;
+  font-weight: 500;
+  opacity: .6;
+}
+
+.project-conversation-list__independent-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.project-conversation-list__independent-heading button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--app-muted);
+  cursor: pointer;
+}
+
+.project-conversation-list__independent-heading button:hover {
+  color: var(--app-ink);
+  background: var(--app-surface-strong);
+}
+
+@media (max-width: 700px) {
+  .project-conversation-list__heading button {
+    min-height: 44px;
+  }
+
+  .project-conversation-list__resources a {
+    padding: 8px 0;
+  }
+}
+
+.project-conversation-list p {
+  margin: 4px 8px;
+  font-size: 11px;
+  color: var(--app-muted);
+  line-height: 1.55;
+}
+
+.agent-conversation-history__heading h2 {
+  flex: 1;
+}
+
+.project-conversation-list__delete-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-conversation-list__delete-description {
+  margin: 0;
+  color: var(--app-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .project-conversation-list__heading :is(.project-conversation-list__actions, .project-conversation-list__new) {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .project-conversation-list__heading:hover :is(.project-conversation-list__actions, .project-conversation-list__new),
+  .project-conversation-list__heading:has(:focus-visible) :is(.project-conversation-list__actions, .project-conversation-list__new),
+  .project-conversation-list__heading:has(.project-conversation-list__actions[aria-expanded='true']) :is(.project-conversation-list__actions, .project-conversation-list__new) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+/* Conversation rows, states and keyboard focus. */
+.agent-conversation-history {
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--app-border);
+}
+
+.agent-conversation-history__heading {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 6px 9px 10px;
+}
+
+.agent-conversation-history h2 {
+  margin: 0;
+  color: var(--app-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.agent-conversation-history__new {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--app-muted);
+  background: transparent;
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease;
+}
+
+.agent-conversation-history__new:hover {
+  color: var(--app-ink);
+  background: var(--app-surface);
+}
+
+.agent-conversation-history__new:focus-visible {
+  outline: 2px solid var(--app-accent, light-dark(#5e5a4f, #a3a099));
+  outline-offset: 2px;
+}
+
+.agent-conversation-history > p {
+  margin: 0 10px;
+  color: var(--app-muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.agent-conversation-history__item {
+  min-width: 0;
+}
+
+.agent-conversation-history__row {
+  min-width: 0;
+  min-height: 38px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 30px;
+  align-items: center;
+  border-radius: 8px;
+}
+
+.agent-conversation-history__row:hover,
+.agent-conversation-history__row[data-current='true'] {
+  background: var(--app-surface-strong);
+}
+
+.agent-conversation-history__open,
+.agent-conversation-history__actions {
+  border: 0;
+  color: var(--app-ink-soft);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+
+.agent-conversation-history__open {
+  min-width: 0;
+  height: 38px;
+  padding: 0 4px 0 10px;
+  font-size: 13px;
+  text-align: left;
+}
+
+.agent-conversation-history__open:hover,
+.agent-conversation-history__open[aria-current='true'] {
+  color: var(--app-ink);
+}
+
+.agent-conversation-history__open span {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-conversation-history__actions {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--app-muted);
+}
+
+.agent-conversation-history__actions:hover,
+.agent-conversation-history__actions[aria-expanded='true'] {
+  color: var(--app-ink);
+  background: var(--app-surface);
+}
+
+/* Portaled menu, rename form and delete confirmation. */
+.agent-conversation-history__popover {
+  position: fixed;
+  z-index: 80;
+  width: 148px;
+  padding: 5px;
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+  background: var(--app-canvas);
+  box-shadow: 0 8px 28px rgb(23 23 22 / 10%);
+  animation: agent-conversation-popover-in 120ms ease-out;
+}
+
+.agent-conversation-history__popover.is-rename,
+.agent-conversation-history__popover.is-delete {
+  width: 244px;
+  padding: 10px;
+}
+
+.agent-conversation-history__popover [role='menu'] > button {
+  width: 100%;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--app-ink-soft);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+}
+
+.agent-conversation-history__popover [role='menu'] > button:hover {
+  background: var(--app-surface);
+}
+
+.agent-conversation-history__popover [role='menu'] > button:focus-visible {
+  outline: 0;
+  background: var(--app-surface);
+}
+
+.agent-conversation-history__popover [role='menu'] > button.is-danger {
+  color: var(--app-danger);
+}
+
+.agent-conversation-history__popover form,
+.agent-conversation-history__popover [role='dialog'] {
+  display: grid;
+  gap: 10px;
+}
+
+.agent-conversation-history__popover input {
+  width: 100%;
+  height: 34px;
+  padding: 0 9px;
+  border: 1px solid var(--app-border-strong);
+  border-radius: 7px;
+  color: var(--app-ink);
+  background: var(--app-canvas);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.agent-conversation-history__popover input:focus {
+  border-color: var(--app-ink-soft);
+}
+
+.agent-conversation-history__popover input:focus-visible {
+  outline: 2px solid light-dark(rgb(17 17 17 / 12%), rgb(158 158 158 / 0.12));
+  outline-offset: 1px;
+}
+
+.agent-conversation-history__popover form > div,
+.agent-conversation-history__popover [role='dialog'] > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.agent-conversation-history__popover form button,
+.agent-conversation-history__popover [role='dialog'] button {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--app-border);
+  border-radius: 7px;
+  color: var(--app-ink-soft);
+  background: var(--app-canvas);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.agent-conversation-history__popover form button:hover,
+.agent-conversation-history__popover [role='dialog'] button:hover {
+  background: var(--app-surface);
+}
+
+.agent-conversation-history__popover form button:focus-visible,
+.agent-conversation-history__popover [role='dialog'] button:focus-visible {
+  outline: 0;
+  background: var(--app-surface);
+}
+
+.agent-conversation-history__popover form button.is-primary {
+  border-color: var(--app-ink);
+  color: var(--app-canvas);
+  background: var(--app-ink);
+}
+
+.agent-conversation-history__popover [role='dialog'] button.is-danger {
+  border-color: var(--app-danger);
+  color: var(--app-danger);
+}
+
+.agent-conversation-history__popover button:disabled {
+  cursor: default;
+  opacity: 0.48;
+}
+
+.agent-conversation-history__popover strong {
+  color: var(--app-ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.agent-conversation-history__popover > p {
+  margin: 8px 2px 0;
+  color: var(--app-danger);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+@keyframes agent-conversation-popover-in {
+  from {
+    opacity: 0;
+    transform: translateX(-3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-conversation-history__popover {
+    animation: none;
+  }
+}
+
+/* History drawer in the main and embedded Agent views. */
+.research-agent-conversation .new-research__history {
+  inset: 0 0 0 auto;
+  width: min(430px, 100%);
+  border-left: 1px solid var(--app-border);
+  box-shadow: -34px 0 70px rgb(31 28 25 / 12%), -100vw 0 0 100vw rgb(31 28 25 / 7%);
+}
+
+.research-agent-conversation--embedded>.new-research__history {
+  border: 1px solid var(--app-border);
+  border-radius: 12px;
+  background: light-dark(#fff, #212121);
+  box-shadow: 0 12px 34px rgb(31 28 25 / 9%);
+}
+
+.research-agent-conversation--embedded>.new-research__history>header {
+  min-height: 56px;
+  padding: 0 14px 0 16px;
+  border-bottom: 1px solid var(--app-border);
+}
+
+.research-agent-conversation--embedded>.new-research__history>header button {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+
+.research-agent-conversation--embedded > .new-research__history {
+  inset: 8px;
+  width: auto;
+  overflow: hidden;
+}
+
+.new-research__history {
+  position: absolute;
+  z-index: 10;
+  inset: 0;
+  display: grid;
+  grid-template-rows: 58px auto minmax(0, 1fr);
+  background: light-dark(rgb(255 255 255 / 97%), rgb(33 33 33 / 0.97));
+  animation: new-research-history-in 180ms cubic-bezier(.16,1,.3,1) both;
+}
+
+.new-research__history > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--research-rule);
+}
+
+.new-research__history > header div {
+  display: grid;
+  gap: 2px;
+}
+
+.new-research__history > header span {
+  color: var(--research-muted);
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+
+.new-research__history > header strong {
+  font-size: 12px;
+  font-weight: 620;
+}
+
+.new-research__history > header button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: var(--research-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.new-research__history > header button:hover {
+  color: var(--research-ink);
+  background: light-dark(#f3f1ed, #1b1b1a);
+}
+
+.new-research__history-search {
+  display: grid;
+  grid-template-columns: 17px minmax(0, 1fr);
+  gap: 7px;
+  align-items: center;
+  margin: 14px 16px 8px;
+  padding: 0 10px;
+  border: 1px solid var(--research-rule);
+  border-radius: 8px;
+  color: var(--research-muted);
+}
+
+.new-research__history-search input {
+  min-height: 34px;
+  border: 0;
+  outline: 0;
+  color: var(--research-ink);
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+}
+
+.new-research__history-list {
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 16px 20px;
+}
+
+@keyframes new-research-history-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .new-research__history {
+    animation: none;
+  }
+}

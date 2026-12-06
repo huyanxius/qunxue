@@ -120,6 +120,9 @@ class Settings(BaseSettings):
     runtime_mode: Literal["mock", "base", "sft"] = "mock"
     database_url: str = DEFAULT_DATABASE_URL
     memory_learning_enabled: bool = True
+    # Offline B-only canary: even when true, only mock + loopback may use the new ingress.
+    agent_theory_plan_confirmation_receipts_enabled: bool = False
+    agent_theory_plan_receipt_application_enabled: bool = False
     memory_learning_idle_seconds: int = Field(default=600, ge=60)
     memory_learning_daily_calls: int = Field(default=8, ge=0, le=32)
     memory_learning_daily_tokens: int = Field(default=64000, ge=0, le=256000)
@@ -185,6 +188,8 @@ class Settings(BaseSettings):
     resend_api_key: SecretStr | None = None
     email_from: str = "群学致知 <noreply@qunxue.qiyuankaiwu.com>"
     password_reset_origin: str = "https://qunxue.xyz"
+    # Browser-facing origins stay explicit when TLS terminates at a reverse proxy.
+    request_allowed_origins: tuple[str, ...] = ("https://qunxue.xyz",)
     cors_allowed_origins: tuple[str, ...] = (
         "http://127.0.0.1:5173",
         "http://127.0.0.1:5178",
@@ -272,6 +277,16 @@ class Settings(BaseSettings):
     @classmethod
     def validate_model_name(cls, value: str | None) -> str | None:
         return _normalize_model_name(value) if value is not None else None
+
+    @property
+    def theory_plan_receipt_application_canary(self) -> bool:
+        # The Agent writer fence and request gate must agree on the actual runtime.
+        return (
+            self.agent_theory_plan_receipt_application_enabled
+            and self.agent_theory_plan_confirmation_receipts_enabled
+            and self.runtime_mode == "mock"
+            and not self.has_model_api_key
+        )
 
     @property
     def has_model_api_key(self) -> bool:
