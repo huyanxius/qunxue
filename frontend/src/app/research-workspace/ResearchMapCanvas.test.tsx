@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ComponentType, ReactNode } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { ResearchMapCanvas } from './ResearchMapCanvas'
 import type { ResearchCanvasProjection } from '../../modules/research-workspace'
@@ -40,6 +40,8 @@ vi.mock('@xyflow/react', () => ({
     return <div data-testid="react-flow" aria-label={ariaLabel}>{nodes.map((node) => <div key={node.id}><button type="button" onClick={() => onNodeClick?.({}, node)}>{node.data.node.title}</button>{ArgumentNode ? <ArgumentNode data={node.data as never} selected={false} /> : null}</div>)}{children}</div>
   },
 }))
+
+beforeAll(async () => { await import('./ResearchMapGraph') })
 
 afterEach(() => {
   cleanup()
@@ -117,7 +119,7 @@ describe('ResearchMapCanvas', () => {
   it('keeps the grouped node directory inside the canvas and closes it with Escape', async () => {
     render(<ResearchMapCanvas projection={projection} />)
 
-    fireEvent.click(screen.getByRole('button', { name: '打开节点目录' }))
+    fireEvent.click(await screen.findByRole('button', { name: '打开节点目录' }))
     const list = screen.getByRole('region', { name: '研究节点目录' })
     expect(within(list).getByText('理论视角')).toBeVisible()
     expect(within(list).getByText('证据缺口')).toBeVisible()
@@ -139,10 +141,10 @@ describe('ResearchMapCanvas', () => {
   })
 })
 
-it('keeps evidence inspection available when a manuscript card shares the canvas', () => {
+it('keeps evidence inspection available when a manuscript card shares the canvas', async () => {
   const onOpenCitation = vi.fn()
   render(<ResearchMapCanvas projection={{ ...projection, nodes: [...projection.nodes, { id: 'manuscript', kind: 'document', title: '研究方案文稿', status: 'developing', provenance: 'user', citationIds: [] }] }} selectedNodeId="claim" onOpenCitation={onOpenCitation} />)
-  fireEvent.click(screen.getByRole('button', { name: '依据 1' }))
+  fireEvent.click(await screen.findByRole('button', { name: '依据 1' }))
   expect(onOpenCitation).toHaveBeenCalledWith('knowledge:time')
 })
 
@@ -181,7 +183,7 @@ it('uses the current reduced-motion setting only when locating the same director
 })
 
 
-it('reads motion preference when the initial or manually queued fit runs', () => {
+it('reads motion preference when the initial or manually queued fit runs', async () => {
   let reducedMotion = true
   const motion = new EventTarget()
   Object.defineProperty(motion, 'matches', { get: () => reducedMotion })
@@ -191,7 +193,7 @@ it('reads motion preference when the initial or manually queued fit runs', () =>
   const queuedFrames: FrameRequestCallback[] = []
   vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => queuedFrames.push(frame))
   render(<ResearchMapCanvas projection={projection} />)
-  const reset = screen.getByRole('button', { name: '重新整理画布' })
+  const reset = await screen.findByRole('button', { name: '重新整理画布' })
   const bounds = { padding: 0.15, maxZoom: 0.9 }
 
   function flushFit(duration: number, count: number) {
