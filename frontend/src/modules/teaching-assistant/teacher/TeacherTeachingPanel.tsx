@@ -2,7 +2,7 @@ import { BrandLoading } from '../../../ui/BrandLoading'
 import lessonArtwork from '../../../assets/classroom/humanist-seminar.webp'
 import assignmentArtwork from '../../../assets/classroom/civic-observation.webp'
 import { ArrowUpRightIcon, BookOpenIcon, FilesIcon, SlidersHorizontalIcon, ClipboardTextIcon, ChartBarIcon, ClockIcon, CheckCircleIcon } from '@phosphor-icons/react'
-import { isCancelledError, useQueryClient, type QueryKey } from '@tanstack/react-query'
+import { isCancelledError, type QueryKey } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useAppLocale } from '../../../i18n/appLocale'
 import { usePrivateQueryKey } from '../../../query/privateQueryKey'
@@ -20,6 +20,7 @@ import { TeacherSources } from './TeacherSources'
 import { teacherAssignmentCopy } from './teacherAssignmentCopy'
 import { teacherPreparationCopy } from './teacherPreparationCopy'
 import { teacherSettingsCopy, type TeacherSettingsRubricCopy } from './teacherSettingsCopy'
+import { readWhileWorkspaceOpen, useTeacherWorkspaceSession, waitForAttachmentStatus, type TeacherWorkspaceLease } from './useTeacherWorkspaceSession'
 import './teacher-teaching.css'
 import '../classroom-workspace.css'
 
@@ -35,8 +36,7 @@ type TeacherActionError = string | { origin: 'course-settings'; detail: string }
 type PanelProps = { course: SharedCourse; onDirtyChange?: (dirty: boolean) => void }
 type ActivityCursor = Pick<TeachingActivity, 'id' | 'state' | 'version'>
 type RecordEntry = 'history' | 'revision' | 'evidence'
-type RecordOpening = { id: string; controller: AbortController }
-type SourceRead = { id: string; controller: AbortController }
+type RecordLease = { id: string } & TeacherWorkspaceLease
 type SourceIntent = { entry: RecordEntry } | { segmentId: string; showSourceTab: boolean }
 type ActivitySource = { id: string; segmentId: string | null } & (
   { state: 'idle' | 'loading' | 'error' } | { state: 'ready'; content: TeachingSource }
@@ -50,7 +50,6 @@ type SettingsRead =
   | { state: 'loading' }
   | { state: 'ready'; data: TeachingSettings }
   | { state: 'error'; detail: string }
-type PollLease = { id: string; signal: AbortSignal; cancel: () => void }
 type MaterialRead = { state: 'idle' | 'loading' | 'ready' } | { state: 'error'; message: string }
 
 export function TeacherTeachingPanel(props: PanelProps) {
@@ -103,36 +102,25 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
   const [workspaceView, setWorkspaceView] = useState<'overview' | 'lessons' | 'assignments' | 'shared'>('overview')
   const [recordQuery, setRecordQuery] = useState('')
   const requestKey = useRef(crypto.randomUUID())
-  const generation = useRef(0)
-  const queryClient = useQueryClient()
-  const [overviewKey] = useState(() => [...scope, 'overview', crypto.randomUUID()])
-  const [overviewEntryKey] = useState(() => [...overviewKey, 'entry'])
+  const { queryClient, key: overviewKey, entryKey: overviewEntryKey, signal: workspaceSignal, lease: startRead } =
+    useTeacherWorkspaceSession(scope)
   const [settingsKey] = useState(() => [...overviewKey, 'settings'])
-  // AccountProvider removes the entry before React commits a new session.
-  const ownsOverview = useCallback(() => queryClient.getQueryState(overviewEntryKey) !== undefined, [queryClient, overviewEntryKey])
-  useLayoutEffect(() => () => {
-    const filters = { queryKey: overviewKey }
-    void queryClient.cancelQueries(filters)
-    queryClient.removeQueries(filters)
-  }, [queryClient, overviewKey])
   const overviewReadVersion = useRef(0)
   const invalidateOverviewRead = useCallback(() => { ++overviewReadVersion.current }, [])
   // Request ownership here is synchronous: React may batch a new selection and an old poll result.
-  const record = useRef<{ active: ActivityCursor | null; opening: RecordOpening | null; poll: PollLease | null; sourceRead: SourceRead | null }>({
+  const record = useRef<{ active: ActivityCursor | null; opening: RecordLease | null; poll: RecordLease | null; sourceRead: RecordLease | null }>({
     active: null, opening: null, poll: null, sourceRead: null,
   })
-  const cancelSourceRead = useCallback((resetPending = true) => {
+  const cancelSourceRead = useCallback(() => {
     const work = record.current
     const previous = work.sourceRead
     work.sourceRead = null
-    previous?.controller.abort()
-    if (previous && resetPending) {
+    previous?.cancel()
+    if (previous) {
       setSource((value) => value?.id === previous.id && value.state === 'loading'
         ? { ...value, state: 'idle' } : value)
     }
   }, [])
-  // Stop scoped reads on the commit that removes the course/account, before passive cleanup.
-  useLayoutEffect(() => () => cancelSourceRead(false), [cancelSourceRead])
   const setActive = useCallback((next: TeachingActivity | null) => {
     const work = record.current
     if (next?.id !== work.active?.id) {
@@ -141,7 +129,7 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
       setSource(null)
     }
     if (!next && work.opening) {
-      work.opening.controller.abort()
+      work.opening.cancel()
       work.opening = null
       setActionBusy(false)
     }
@@ -156,9 +144,9 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
   }, [cancelSourceRead])
   const canManage = course.access === 'owner'
   const readSettings = useCallback(async (entrySignal?: AbortSignal) => {
-    if (!ownsOverview()) return
-    const current = generation.current
-    const isCurrent = () => ownsOverview() && generation.current === current && !entrySignal?.aborted
+    const workspace = workspaceSignal()
+    if (!workspace) return
+    const isCurrent = () => !workspace.aborted && !entrySignal?.aborted
     setSettingsRead({ state: 'loading' })
     const consume = async (signal: AbortSignal) => {
       const data = await getTeachingSettings(course.id, signal)
@@ -168,16 +156,17 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
     try {
       if (entrySignal) await consume(entrySignal)
       else await queryClient.fetchQuery({
-        ...overviewQueryOptions, queryKey: settingsKey, queryFn: ({ signal }) => consume(signal),
+        ...overviewQueryOptions, queryKey: settingsKey, queryFn: ({ signal }) => readWhileWorkspaceOpen(workspace, signal, consume),
       })
     } catch (reason) {
       if (isCurrent() && !isCancelledError(reason)) setSettingsRead({ state: 'error', detail: message(reason) })
     }
-  }, [course.id, ownsOverview, queryClient, settingsKey])
+  }, [course.id, queryClient, settingsKey, workspaceSignal])
   const reload = useCallback(async (showAsOverviewError = false, entrySignal?: AbortSignal) => {
-    if (!ownsOverview()) return
+    const workspace = workspaceSignal()
+    if (!workspace) return
     const version = ++overviewReadVersion.current
-    const isCurrent = () => ownsOverview() && !entrySignal?.aborted && overviewReadVersion.current === version
+    const isCurrent = () => !workspace.aborted && !entrySignal?.aborted && overviewReadVersion.current === version
     // Each section owns its result, while the same scope/version fences a superseded refresh.
     setActivitiesRead((read) => ({ state: 'loading', data: read.state === 'error' ? undefined : read.data }))
     setSummaryRead((read) => ({ state: 'loading', data: read.state === 'error' ? undefined : read.data }))
@@ -189,7 +178,8 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
       }
       // A refresh failure must not release ownership of its still-pending sibling.
       const read = entrySignal ? consume(entrySignal) : queryClient.fetchQuery({
-        ...overviewQueryOptions, queryKey: [...overviewKey, version, slot], queryFn: ({ signal }) => consume(signal),
+        ...overviewQueryOptions, queryKey: [...overviewKey, version, slot],
+        queryFn: ({ signal }) => readWhileWorkspaceOpen(workspace, signal, consume),
       })
       return read.catch((reason: unknown) => {
         if (!isCurrent() || isCancelledError(reason)) return
@@ -202,37 +192,31 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
       read('activities', (signal) => listTeachingActivities(course.id, signal), setActivitiesRead),
       read('summary', (signal) => getLearningSummary(course.id, signal), setSummaryRead),
     ])
-  }, [course.id, overviewKey, ownsOverview, queryClient])
+  }, [course.id, overviewKey, queryClient, workspaceSignal])
   useEffect(() => {
-    if (!canManage) return
-    const work = record.current
-    const current = ++generation.current
+    const workspace = workspaceSignal()
+    if (!canManage || !workspace) return
     setLoading(true); setError(''); setActive(null); setForm(false); setDirty(false)
-    const isCurrent = () => generation.current === current && ownsOverview()
+    const isCurrent = () => !workspace.aborted
     void queryClient.fetchQuery({
       ...overviewQueryOptions,
       queryKey: overviewEntryKey,
       // Keep the entry as the scope's liveness check until cleanup, without caching any course data.
       gcTime: Infinity,
-      queryFn: async ({ signal }) => {
-        await Promise.allSettled([readSettings(signal), reload(true, signal)])
+      queryFn: ({ signal }) => readWhileWorkspaceOpen(workspace, signal, async (entrySignal) => {
+        await Promise.allSettled([readSettings(entrySignal), reload(true, entrySignal)])
         return null
-      },
+      }),
     }).catch((reason: unknown) => {
       if (isCurrent() && !isCancelledError(reason)) setError(message(reason))
     })
       .finally(() => { if (isCurrent()) setLoading(false) })
-    return () => {
-      generation.current = current + 1
-      invalidateOverviewRead()
-      work.opening?.controller.abort()
-      work.opening = null
-    }
-  }, [course.id, canManage, invalidateOverviewRead, overviewEntryKey, ownsOverview, queryClient, readSettings, reload, setActive])
+  }, [canManage, overviewEntryKey, queryClient, readSettings, reload, setActive, workspaceSignal])
   useEffect(() => {
     if (!form || !canPoll || materialsLoaded.current) return
-    const controller = new AbortController()
-    const { signal } = controller
+    const read = startRead()
+    if (!read) return
+    const { signal } = read
     setMaterialRead({ state: 'loading' })
     void listAgentMaterials(signal).then((next) => {
       if (signal.aborted) return
@@ -246,9 +230,9 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
       setMaterialRead({ state: 'ready' })
     }).catch((reason) => {
       if (!signal.aborted) setMaterialRead({ state: 'error', message: message(reason) })
-    })
-    return () => controller.abort()
-  }, [form, canPoll, materialRetry])
+    }).finally(read.release)
+    return read.cancel
+  }, [form, canPoll, materialRetry, startRead])
   useEffect(() => {
     const prevent = (event: BeforeUnloadEvent) => { if (dirty) { event.preventDefault(); event.returnValue = '' } }
     window.addEventListener('beforeunload', prevent)
@@ -262,14 +246,16 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
     const work = record.current
     const activity = work.active
     if (activity?.id !== activeId || (work.opening && work.opening.id !== activeId)) return
-    const current = generation.current
-    const controller = new AbortController()
-    const { signal } = controller
+    const workspace = workspaceSignal()
+    const read = startRead()
+    if (!workspace || !read) return
+    const { signal } = read
     let timer: ReturnType<typeof setTimeout>
-    const lease: PollLease = { id: activeId, signal, cancel: () => { clearTimeout(timer); controller.abort() } }
+    signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
+    const lease: RecordLease = { id: activeId, ...read }
     work.poll = lease
 
-    const stillSelected = () => generation.current === current && work.active === activity
+    const stillSelected = () => !workspace.aborted && work.active === activity
       && (!work.opening || work.opening.id === activity.id)
     const schedule = () => { timer = setTimeout(() => { void poll() }, 2000) }
     async function poll() {
@@ -298,7 +284,7 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
       lease.cancel()
       if (work.poll === lease) work.poll = null
     }
-  }, [activeId, activeState, canPoll, pollRevision, reload, setActive])
+  }, [activeId, activeState, canPoll, pollRevision, reload, setActive, startRead, workspaceSignal])
   // Hydrate the selected record before its controls can receive input.
   useLayoutEffect(() => {
     const result = activeResult
@@ -325,26 +311,32 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
   function change<K extends keyof TeachingInput>(name: K, value: TeachingInput[K]) {
     setInput((old) => ({ ...old, [name]: value })); setDirty(true)
   }
-  async function action(operation: () => Promise<void>, origin?: 'course-settings') {
+  async function action(operation: (signal: AbortSignal) => Promise<void>, origin?: 'course-settings') {
+    const signal = workspaceSignal()
+    if (!signal) return
     setActionBusy(true); setError(''); setNotice('')
-    try { await operation() } catch (reason) {
-      const detail = message(reason)
-      setError(origin ? { origin, detail } : detail)
-    } finally { setActionBusy(false) }
+    try { await operation(signal) } catch (reason) {
+      if (!signal.aborted) {
+        const detail = message(reason)
+        setError(origin ? { origin, detail } : detail)
+      }
+    } finally {
+      if (!signal.aborted) setActionBusy(false)
+    }
   }
   async function readActivitySource(id: string, intent: SourceIntent) {
     const work = record.current
     const activity = work.active
     // A visible older record may remain in place while a different one opens.
     if (!activity || activity.id !== id || (work.opening && work.opening.id !== id)) return
+    const lease = startRead()
+    if (!lease) return
     cancelSourceRead()
-    const read: SourceRead = { id, controller: new AbortController() }
-    const { signal } = read.controller
-    const current = generation.current
+    const read: RecordLease = { id, ...lease }
+    const { signal } = read
     work.sourceRead = read
     const isCitation = 'segmentId' in intent
-    const stillSelected = () => generation.current === current && work.sourceRead === read
-      && work.active === activity && !signal.aborted
+    const stillSelected = () => !signal.aborted && work.sourceRead === read && work.active === activity
     const sourceSelection = (previous: ActivitySource | null) => isCitation ? intent.segmentId
       : intent.entry !== 'history' && previous?.id === id ? previous.segmentId : null
     setSource((previous) => ({ id, state: 'loading', segmentId: sourceSelection(previous) }))
@@ -365,21 +357,23 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
         work.sourceRead = null
         if (isCitation) setCitationBusy(false)
       }
+      read.release()
     }
   }
   async function openRecord(id: string, entry: RecordEntry) {
     if (entry === 'history' && !leave()) return
     const work = record.current
     if (work.opening?.id === id) return
+    const lease = startRead()
+    if (!lease) return
     cancelSourceRead()
     setCitationBusy(false)
-    work.opening?.controller.abort()
-    const opening: RecordOpening = { id, controller: new AbortController() }
-    const { signal } = opening.controller
-    const current = generation.current
+    work.opening?.cancel()
+    const opening: RecordLease = { id, ...lease }
+    const { signal } = opening
     work.opening = opening
     if (work.poll?.id !== id) work.poll?.cancel()
-    const stillOpening = () => generation.current === current && work.opening === opening && !signal.aborted
+    const stillOpening = () => !signal.aborted && work.opening === opening
     setActionBusy(true); setError(''); setNotice('')
     try {
       const next = await getTeachingActivity(id, signal)
@@ -402,25 +396,25 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
           resumePolling((revision) => revision + 1)
         }
       }
+      opening.release()
     }
   }
   async function saveDraft(run: boolean) {
     if (waitingForRubric) return
-    await action(async () => {
-      const current = generation.current
+    await action(async (signal) => {
       const draftInput = inheritsRubric ? { ...input, rubric } : input
       const next = await createTeachingActivity(course.id, { kind, input: draftInput, source_activity_id: sourceId, shared_with_teacher: false }, requestKey.current)
-      if (generation.current !== current) return
+      if (signal.aborted) return
       // The draft is already persisted even if generation is still pending or fails.
       invalidateOverviewRead()
       setActive(next); setForm(false); setDirty(false); setNotice(kind === 'lesson_plan' ? prep.form.draftSaved : '草稿已保存')
       if (run) {
         try {
           const started = await runTeachingActivity(next.id, { version: next.version })
-          if (generation.current !== current) return
+          if (signal.aborted) return
           setActive(started)
         } catch (reason) {
-          if (generation.current === current) void reload(true)
+          if (!signal.aborted) void reload(true)
           throw reason
         }
       }
@@ -429,31 +423,60 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
   }
   async function runActive() {
     if (!active) return
-    await action(async () => { setActive(await runTeachingActivity(active.id, { version: active.version })); await reload() })
+    await action(async (signal) => {
+      const started = await runTeachingActivity(active.id, { version: active.version })
+      if (signal.aborted) return
+      setActive(started); await reload()
+    })
   }
   async function saveReview(reviewed: boolean) {
     if (!active) return
-    await action(async () => {
-      setActive(await updateTeachingActivity(active.id, { version: active.version, teacher_scores: scores, teacher_feedback: feedback, reviewed }))
+    await action(async (signal) => {
+      const updated = await updateTeachingActivity(active.id, { version: active.version, teacher_scores: scores, teacher_feedback: feedback, reviewed })
+      if (signal.aborted) return
+      setActive(updated)
       setDirty(false); setNotice(reviewed ? assignment.reviewed : assignment.saved); await reload()
     })
   }
+  async function saveLesson(activity: TeachingActivity, markdown: string, revision?: { instruction: string; selected: string }) {
+    const signal = workspaceSignal()
+    if (!signal) return
+    try {
+      const updated = await updateTeachingActivity(activity.id, {
+        version: activity.version, document_markdown: markdown,
+        ...(revision && { revision_instruction: revision.instruction, selected_text: revision.selected }),
+      })
+      if (signal.aborted) return
+      const next = revision ? await runTeachingActivity(updated.id, { version: updated.version }) : updated
+      if (signal.aborted) return
+      setActive(next); setDirty(false)
+      if (!revision) await reload()
+    } catch (reason) {
+      if (!signal.aborted) throw reason // Preserve the editor's own error feedback.
+    }
+  }
   async function upload(file: File) {
+    const signal = workspaceSignal()
+    if (!signal) return
     setUploading(true); setError('')
-    const current = generation.current
     try {
       const context = await prepareAgentMaterialContext(null, crypto.randomUUID())
-      let material = await addResearchLibraryMaterial(context.task_id, file)
-      for (let attempt = 0; material.status !== 'ready' && material.status !== 'failed' && attempt < 90; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 1000))
-        if (current !== generation.current) return
-        material = await getAgentAttachmentMaterial(material.taskId, material.materialId)
+      if (signal.aborted) return
+      let material = await addResearchLibraryMaterial(context.task_id, file, signal)
+      for (let attempt = 0; !signal.aborted && material.status !== 'ready' && material.status !== 'failed' && attempt < 90; attempt++) {
+        await waitForAttachmentStatus(signal)
+        if (signal.aborted) return
+        material = await getAgentAttachmentMaterial(material.taskId, material.materialId, signal)
       }
-      if (current !== generation.current) return
+      if (signal.aborted) return
       if (material.status !== 'ready') throw new Error(material.status === 'failed' ? '资料解析失败，请到个人资料重试。' : '资料仍在解析，稍后从个人材料选择。')
       setMaterials((old) => [material, ...old.filter((m) => m.materialId !== material.materialId)])
       setInput((old) => ({ ...old, material_ids: [...(old.material_ids ?? []), material.materialId] })); setDirty(true)
-    } catch (reason) { setError(message(reason)) } finally { setUploading(false) }
+    } catch (reason) {
+      if (!signal.aborted) setError(message(reason))
+    } finally {
+      if (!signal.aborted) setUploading(false)
+    }
   }
   const review = active?.kind === 'assignment_review'
   const lesson = active?.kind === 'lesson_plan' ? prep.lesson : null
@@ -490,11 +513,12 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
     {activitiesRead.state === 'error' && activitiesRead.overviewMessage && <p role="alert">{activitiesRead.overviewMessage}</p>}
     {summaryRead.state === 'error' && summaryRead.overviewMessage && <p role="alert">{summaryRead.overviewMessage}</p>}
     {actionError && <p role="alert">{actionError}</p>}{notice && <p role="status">{notice}</p>}
-    {showSettings && editableSettings && <form className="courses-page__form" onSubmit={(e) => { e.preventDefault(); void action(async () => {
+    {showSettings && editableSettings && <form className="courses-page__form" onSubmit={(e) => { e.preventDefault(); void action(async (signal) => {
       const data = await updateTeachingSettings(course.id, {
         version: editableSettings.version, objectives: editableSettings.objectives,
         rubric: editableSettings.rubric.length ? editableSettings.rubric : defaultRubric,
       })
+      if (signal.aborted) return
       setSettingsRead({ state: 'ready', data }); setSettingsDraft(null); setDirty(false); setNotice(courseSettings.saved)
     }, 'course-settings') }}>
       <h3>{courseSettings.title}</h3>
@@ -544,10 +568,11 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
     {active && <section className="classroom-activity" aria-label={review ? assignment.activity : lesson?.activityName ?? '当前教学活动'}>
       <h3>{active.input.title || (review ? assignment.assignment : active.kind === 'learning_check' ? '学生分享的学习记录' : lesson?.defaultTitle ?? '课堂教案')} · {activityState(active)}</h3>
       {active.source_activity_id && <p>{review ? assignment.revision : lesson?.revision ?? '修订自记录'} <button className="courses-page__text-button" onClick={() => void openRecord(active.source_activity_id!, 'revision')}>{review ? assignment.previous : lesson?.previous ?? '查看上一版'}</button></p>}
-      {active.state === 'running' && <div><BrandLoading compact message={review ? assignment.running : lesson?.running ?? '助手正在执行，刷新后可继续查看。'} />{active.agent_run_id && <button type="button" className="courses-page__text-button" onClick={() => void action(async () => { await stopAgentRun(active.agent_run_id!); setNotice(review ? assignment.stopped : lesson?.stopped ?? '已请求停止，等待执行器保存终态。') })}>{review ? assignment.stop : lesson?.stop ?? '停止生成'}</button>}</div>}
+      {active.state === 'running' && <div><BrandLoading compact message={review ? assignment.running : lesson?.running ?? '助手正在执行，刷新后可继续查看。'} />{active.agent_run_id && <button type="button" className="courses-page__text-button" onClick={() => void action(async (signal) => { await stopAgentRun(active.agent_run_id!); if (!signal.aborted) setNotice(review ? assignment.stopped : lesson?.stopped ?? '已请求停止，等待执行器保存终态。') })}>{review ? assignment.stop : lesson?.stop ?? '停止生成'}</button>}</div>}
       {active.state === 'failed' && <p role="alert">{active.error_message}</p>}
-      {review && ['draft', 'failed'].includes(active.state) && <form className="courses-page__form" onSubmit={(e) => { e.preventDefault(); void action(async () => {
+      {review && ['draft', 'failed'].includes(active.state) && <form className="courses-page__form" onSubmit={(e) => { e.preventDefault(); void action(async (signal) => {
         const next = await updateTeachingActivity(active.id, { version: active.version, input: { ...active.input, requirements: input.requirements ?? active.input.requirements, rubric: input.rubric ?? active.input.rubric } })
+        if (signal.aborted) return
         setActive(next); setInput(next.input); setDirty(false); setNotice(assignment.savedCriteria); await reload()
       }) }}>
         <label>{assignment.requirements}<textarea value={input.requirements ?? active.input.requirements ?? ''} onChange={(e) => change('requirements', e.target.value)} /></label>
@@ -556,8 +581,8 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
       </form>}
       {['draft', 'failed'].includes(active.state) && active.kind !== 'learning_check' && <div className="courses-page__actions"><button className="research-hub__new" disabled={busy || dirty} onClick={() => void runActive()}>{(review ? (active.state === 'failed' ? assignment.retry : assignment.start) : (active.state === 'failed' ? prep.lesson.retry : prep.lesson.start))}</button>{!review && <button className="qx-button" onClick={() => newForm(active.kind as 'lesson_plan' | 'assignment_review', active)}>{prep.lesson.reviseInputs}</button>}</div>}
       {active.kind === 'lesson_plan' && active.result?.markdown && active.state !== 'running' && <LessonEditor activity={active} busy={busy} onDirty={setDirty}
-        onSave={async (markdown) => { const next = await updateTeachingActivity(active.id, { version: active.version, document_markdown: markdown }); setActive(next); setDirty(false); await reload() }}
-        onRevise={async (markdown, instruction, selected) => { const next = await updateTeachingActivity(active.id, { version: active.version, document_markdown: markdown, revision_instruction: instruction, selected_text: selected }); setActive(await runTeachingActivity(next.id, { version: next.version })); setDirty(false) }} />}
+        onSave={(markdown) => saveLesson(active, markdown)}
+        onRevise={(markdown, instruction, selected) => saveLesson(active, markdown, { instruction, selected })} />}
       {active.kind === 'lesson_plan' && !!active.result?.citations?.length && <section aria-label={prep.lesson.source}>
         <h4>{prep.lesson.evidence}</h4>{active.result.citations.map((cite, i) => <button key={i} className="courses-page__text-button" onClick={() => void readActivitySource(active.id, { segmentId: cite.segment_id, showSourceTab: false })}>{cite.title} · {cite.quote}</button>)}
         {currentSource?.segmentId && <TeacherSources source={currentSource.state === 'ready' ? currentSource.content : null}
@@ -580,7 +605,7 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
               </article>
             })}
             <label>{assignment.feedback}<textarea disabled={active.state === 'published'} value={feedback} onChange={(e) => { setFeedback(e.target.value); setDirty(true) }} /></label>
-            {active.state !== 'published' && <div className="courses-page__actions"><button className="qx-button" disabled={busy} onClick={() => void saveReview(false)}>{assignment.save}</button><button className="qx-button" disabled={busy} onClick={() => void saveReview(true)}>{assignment.markReviewed}</button><button className="research-hub__new" disabled={busy || dirty || active.state !== 'reviewed'} onClick={() => void action(async () => { setActive(await publishTeachingActivity(active.id, { version: active.version })); await reload() })}>{assignment.publish}</button></div>}
+            {active.state !== 'published' && <div className="courses-page__actions"><button className="qx-button" disabled={busy} onClick={() => void saveReview(false)}>{assignment.save}</button><button className="qx-button" disabled={busy} onClick={() => void saveReview(true)}>{assignment.markReviewed}</button><button className="research-hub__new" disabled={busy || dirty || active.state !== 'reviewed'} onClick={() => void action(async (signal) => { const next = await publishTeachingActivity(active.id, { version: active.version }); if (!signal.aborted) { setActive(next); await reload() } })}>{assignment.publish}</button></div>}
             <button className="qx-button" disabled={busy || dirty} onClick={() => void action(() => downloadTeachingDocument(active.input.title || '作业反馈', `${active.result?.teacher_feedback ?? ''}\n\n${(active.result?.teacher_scores ?? []).map((s) => `${active.input.rubric?.find((d) => d.id === s.dimension_id)?.title}：${s.score ?? '待判断'}\n${s.rationale}`).join('\n\n')}`))}>{assignment.exportWord}</button>
           </div>
         </div>
