@@ -167,6 +167,18 @@ class ResearchMaterialRepository(Protocol):
         now: datetime,
     ) -> MaterialReparseRequest: ...
 
+    def reserve_and_begin_transcription(
+        self,
+        material_id: UUID,
+        *,
+        user_id: UUID,
+        task_id: UUID,
+        idempotency_key: str,
+        parse_id: UUID,
+        now: datetime,
+        expected_current_version: int | None,
+    ) -> MaterialReparseRequest: ...
+
     def save_parse(self, parsed: MaterialParseVersion) -> MaterialParseVersion: ...
 
     def delete(
