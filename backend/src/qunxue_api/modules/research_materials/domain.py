@@ -39,6 +39,13 @@ class MaterialIngestionStatus(StrEnum):
     FAILED = "failed"
 
 
+class MaterialIngestionClaimKind(StrEnum):
+    INITIAL = "initial"
+    DEFERRED_RETRY = "deferred_retry"
+    EXPIRED_LEASE = "expired_lease"
+    EXPIRED_FINAL = "expired_final"
+
+
 @dataclass(frozen=True, slots=True)
 class ParsedMaterial:
     """Stable parser output consumed by the application boundary.
@@ -502,6 +509,15 @@ class MaterialIngestionJob:
     created_at: datetime
     updated_at: datetime
     completed_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class MaterialIngestionClaim:
+    """Winning transition plus its eligible time before the CAS overwrote it."""
+
+    job: MaterialIngestionJob
+    kind: MaterialIngestionClaimKind
+    eligible_at: datetime
 
 
 def _validate_blocks(

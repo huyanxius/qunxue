@@ -3,6 +3,8 @@
 from qunxue_api.modules.research_materials.domain import (
     MaterialBlock,
     MaterialFormat,
+    MaterialIngestionClaim,
+    MaterialIngestionClaimKind,
     MaterialIngestionJob,
     MaterialIngestionStatus,
     MaterialKind,
@@ -82,6 +84,8 @@ __all__ = [
     "MaterialFormat",
     "MaterialIdempotencyConflict",
     "MaterialKind",
+    "MaterialIngestionClaim",
+    "MaterialIngestionClaimKind",
     "MaterialIngestionJob",
     "MaterialIngestionStatus",
     "MaterialListBoundary",
