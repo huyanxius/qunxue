@@ -181,23 +181,35 @@
   text-decoration: none;
 }
 
-.delete-dialog-backdrop {
+.my-research-empty {
+  display: contents;
+}
+
+[data-slot='alert-dialog-overlay']:has(+ .delete-dialog) {
   position: fixed;
   z-index: 100;
   inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 20px;
   background: light-dark(rgb(23 23 22 / 24%), rgb(228 228 226 / 0.24));
   backdrop-filter: blur(2px);
 }
 
 .delete-dialog {
-  width: min(420px, 100%);
+  position: fixed;
+  z-index: 101;
+  top: 50%;
+  left: 50%;
+  /* Shared utility CSS may already be loaded by the materials workspace. */
+  translate: -50% -50%;
+  display: block;
+  gap: normal;
+  width: min(420px, calc(100% - 40px));
+  max-height: calc(100% - 40px);
+  overflow: auto;
   padding: 22px;
-  border: 1px solid var(--app-border);
+  border: 1px solid var(--qx-color-rule);
   border-radius: 14px;
-  background: var(--app-canvas);
+  color: var(--work-home-ink, var(--qx-color-ink-soft));
+  background: var(--qx-color-surface-raised);
   box-shadow: 0 20px 60px rgb(23 23 22 / 18%);
 }
 
@@ -207,57 +219,80 @@
   display: grid;
   place-items: center;
   border-radius: 50%;
-  color: var(--app-danger);
+  color: var(--qx-color-danger);
   background: light-dark(#fff1f0, #1e1818);
 }
 
 .delete-dialog h2 {
   margin: 16px 0 0;
-  color: var(--app-ink);
+  color: var(--qx-color-ink);
   font-size: 17px;
   font-weight: 500;
+  line-height: normal;
 }
 
 .delete-dialog p {
   margin: 7px 0 0;
-  color: var(--app-muted);
+  color: var(--qx-color-muted);
   font-size: 13px;
   line-height: 1.5;
 }
 
 .delete-dialog .delete-dialog__question {
   overflow: hidden;
-  color: var(--app-ink-soft);
+  color: var(--qx-color-ink-soft);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .delete-dialog .delete-dialog__error {
-  color: var(--app-danger);
+  color: var(--qx-color-danger);
 }
 
 .delete-dialog__actions {
   display: flex;
+  flex-direction: row;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 22px;
 }
 
 .delete-dialog__actions button {
+  display: block;
+  height: auto;
   min-height: 36px;
+  gap: normal;
   padding: 0 14px;
-  border: 1px solid var(--app-border-strong);
+  border: 1px solid var(--qx-color-rule-strong);
   border-radius: 999px;
-  color: var(--app-ink);
-  background: var(--app-canvas);
+  color: var(--qx-color-ink);
+  background: var(--qx-color-surface-raised);
   cursor: pointer;
   font-size: 13px;
 }
 
+.delete-dialog__actions button:focus-visible {
+  outline-color: var(--qx-color-accent);
+}
+
+.delete-dialog__actions button[aria-disabled='true'] {
+  cursor: wait;
+}
+
+.delete-dialog-load {
+  padding: 12px 18px;
+  color: var(--qx-color-muted);
+  font-size: var(--qx-text-body);
+}
+
+.delete-dialog-load button {
+  margin-top: 8px;
+}
+
 .delete-dialog__actions .delete-dialog__confirm {
-  border-color: var(--app-danger);
+  border-color: var(--qx-color-danger);
   color: light-dark(#fff, #212121);
-  background: var(--app-danger);
+  background: var(--qx-color-danger);
 }
 
 @media (max-width: 980px) {
@@ -268,6 +303,14 @@
 }
 
 @media (max-width: 760px) {
+  .delete-dialog {
+    max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+
+  .delete-dialog__actions button {
+    min-height: 44px;
+  }
+
   .research-row__actions {
     align-self: start;
   }
