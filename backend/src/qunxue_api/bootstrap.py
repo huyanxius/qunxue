@@ -274,6 +274,28 @@ def _build_transcription_provider(settings: Settings) -> TranscriptionProvider:
     )
 
 
+def _build_research_document_proposal_service(
+    *,
+    session: Session,
+    repository: SqliteResearchDocumentProposalRepository,
+    documents: ResearchDocumentService,
+    document_application: ResearchDocumentApplication,
+) -> ResearchDocumentProposalService:
+    """Bind validation and a savepoint to the caller's request session."""
+
+    @contextmanager
+    def request_savepoint() -> Iterator[None]:
+        with session.begin_nested():
+            yield
+
+    return ResearchDocumentProposalService(
+        repository=repository,
+        documents=documents,
+        atomic=request_savepoint,
+        validate_proposal=document_application.validate_proposal,
+    )
+
+
 def create_app(
     *,
     settings: Settings | None = None,
@@ -1039,11 +1061,11 @@ def create_app(
                 ),
             )
             yield ResearchDocumentProposalApplication(
-                ResearchDocumentProposalService(
+                _build_research_document_proposal_service(
+                    session=session,
                     repository=proposal_repository,
                     documents=documents,
-                    atomic=session.begin_nested,
-                    validate_proposal=document_application.validate_proposal,
+                    document_application=document_application,
                 ),
                 research_tasks=SqliteResearchTaskRepository(session),
                 mutations=SqliteResearchDocumentMutationRepository(session),
@@ -1129,11 +1151,11 @@ def create_app(
                     method_plan_service=method_plan_service,
                 ),
             )
-            proposal_service = ResearchDocumentProposalService(
+            proposal_service = _build_research_document_proposal_service(
+                session=session,
                 repository=proposal_repository,
                 documents=document_service,
-                atomic=session.begin_nested,
-                validate_proposal=document_application.validate_proposal,
+                document_application=document_application,
             )
             # A key in the local .env opts the independent Agent into a real
             # OpenAI-compatible runtime while keeping the deterministic runner
