@@ -11,6 +11,7 @@ import { documentBundleBudget } from './document-bundle-budget.ts'
 const require = createRequire(import.meta.url)
 
 type Case = 'optional' | 'eager' | 'oversize'
+type Renderer = 'citeproc' | '@xyflow/react'
 
 function workbenchSource(scenario: Case) {
   if (scenario === 'optional') return "export const open = () => import('../../renderer').then(({ show }) => show())"
@@ -21,7 +22,7 @@ function workbenchSource(scenario: Case) {
   return `export const open = () => console.log(${JSON.stringify(payload)})`
 }
 
-async function buildDocumentFixture(scenario: Case) {
+async function buildDocumentFixture(scenario: Case, renderer: Renderer = 'citeproc') {
   const root = await mkdtemp(join(tmpdir(), 'document-bundle-budget-'))
   const workbench = 'src/app/research-workspace/ResearchDocumentWorkbench.tsx'
   try {
@@ -29,14 +30,14 @@ async function buildDocumentFixture(scenario: Case) {
     await Promise.all([
       writeFile(join(root, 'index.html'), '<script type="module" src="/src/index.ts"></script>'),
       writeFile(join(root, 'src/index.ts'), `void import('./app/research-workspace/ResearchDocumentWorkbench').then(({ open }) => open())`),
-      writeFile(join(root, 'src/renderer.ts'), "import CSL from 'citeproc'\nexport const show = () => console.log(CSL.Engine)"),
+      writeFile(join(root, 'src/renderer.ts'), `import * as renderer from '${renderer}'\nexport const show = () => console.log(renderer.${renderer === 'citeproc' ? 'default.Engine' : 'ReactFlow'})`),
       writeFile(join(root, workbench), workbenchSource(scenario)),
     ])
     return await build({
       configFile: false,
       root,
       plugins: [documentBundleBudget()],
-      resolve: { alias: { citeproc: require.resolve('citeproc') } },
+      resolve: { alias: { [renderer]: require.resolve(renderer) } },
       logLevel: 'silent',
       build: { write: false, reportCompressedSize: false },
     })
@@ -53,6 +54,13 @@ describe('document production bundle budget', () => {
   it('rejects the same renderer in the ordinary editor static closure', async () => {
     await expect(buildDocumentFixture('eager')).rejects.toThrow(
       'Bundle budget (ordinary research document): export-only citeproc entered the static dependency graph',
+    )
+  })
+
+  it('leaves the interactive graph out of the static editor, but allows loading it on demand', async () => {
+    await expect(buildDocumentFixture('optional', '@xyflow/react')).resolves.toBeDefined()
+    await expect(buildDocumentFixture('eager', '@xyflow/react')).rejects.toThrow(
+      /Bundle budget \(ordinary research document\): graph-only @xyflow\/(?:react|system) entered the static dependency graph/,
     )
   })
 
