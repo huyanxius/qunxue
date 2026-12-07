@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { BrandLoading } from './BrandLoading'
 
 type ActionStateProps = {
@@ -33,7 +33,8 @@ export function ErrorState({
   retryLabel = '重试',
 }: ActionStateProps & { onRetry?: () => void; focusRetry?: boolean; retryLabel?: string }) {
   const retry = useRef<HTMLButtonElement>(null)
-  useEffect(() => { if (focusRetry) retry.current?.focus() }, [focusRetry])
+  // An opted-in retry must accept keyboard input as soon as its error state is shown.
+  useLayoutEffect(() => { if (focusRetry) retry.current?.focus() }, [focusRetry])
   return (
     <section className="state-panel" role="alert">
       <h2>{title}</h2>
