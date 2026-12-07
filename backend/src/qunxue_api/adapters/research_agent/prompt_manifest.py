@@ -76,3 +76,23 @@ def static_prompt_manifest(recipes: Sequence[StaticPromptRecipe]) -> AgentPrompt
         separators=(",", ":"),
     ).encode("utf-8")
     return AgentPromptManifest(hashlib.sha256(encoded).hexdigest())
+
+
+def classroom_prompt_manifest(
+    runner: AgentPromptManifest | None,
+    authored_fragments: tuple[str, ...],
+) -> AgentPromptManifest | None:
+    """Bind the exact static classroom compiler output to a known runner recipe."""
+    if runner is None:
+        return None
+    encoded = json.dumps(
+        {
+            "recipe": "classroom-execution-v1",
+            "runner": runner.sha256,
+            "fragments": authored_fragments,
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    return AgentPromptManifest(hashlib.sha256(encoded).hexdigest())
