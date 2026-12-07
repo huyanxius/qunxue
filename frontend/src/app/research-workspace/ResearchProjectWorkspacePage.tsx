@@ -10,7 +10,6 @@ import {
 } from '@phosphor-icons/react'
 import { useQuery } from '@tanstack/react-query'
 import {
-  lazy,
   useCallback,
   useEffect,
   useRef,
@@ -33,6 +32,7 @@ import { PageContent, PageShell } from '../ui/PageShell'
 import { ErrorState, LoadingState } from '../../ui/FeedbackStates'
 import { ResearchDocumentCenter } from './ResearchDocumentCenter'
 import type { ResearchDocumentWorkspaceContext } from './ResearchDocumentWorkbench'
+import { SharedMaterialsEntry as SharedMaterialsPilot } from './SharedMaterialsEntry'
 import { getResearchProjectWorkspaceCopy } from './researchProjectWorkspaceCopy'
 import {
   readResearchWorkspaceResumePath,
@@ -43,8 +43,6 @@ import {
   type ResearchWorkspaceTool,
 } from './researchProjectWorkspaceModel'
 import './research-project-workspace.css'
-
-const SharedMaterialsPilot = lazy(() => import('./SharedMaterialsPilot'))
 
 const MIN_AGENT_WIDTH = 320
 const MAX_AGENT_WIDTH = 680
