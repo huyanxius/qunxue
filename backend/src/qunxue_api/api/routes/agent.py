@@ -51,6 +51,7 @@ from qunxue_api.modules.agent_conversation import (
     ConversationTaskBindingConflict,
     ResearchMaterialCitationUnavailable,
     RunAlreadyActive,
+    agent_request_scope,
 )
 from qunxue_api.modules.billing import BillingFailure, CreditRunInProgress, CreditsDepleted
 from qunxue_api.modules.knowledge_catalog import RetrievalPipelineUnavailable
@@ -396,6 +397,18 @@ def confirm_agent_research_start(
         )
 
 
+def _agent_request_id(request: Request) -> UUID | None:
+    # Only the server's middleware state can supply a request identifier.
+    value = getattr(getattr(request, "state", None), "request_id", None)
+    if not isinstance(value, str):
+        return None
+    try:
+        request_id = UUID(value)
+    except ValueError:
+        return None
+    return request_id if request_id.version == 4 and str(request_id) == value else None
+
+
 @router.post(
     "/turns",
     status_code=status.HTTP_200_OK,
@@ -415,6 +428,7 @@ def stream_agent_turn(
     idempotency_key: IdempotencyKey,
 ) -> StreamingResponse:
     cancel_event = threading.Event()
+    request_id = _agent_request_id(request)
 
     async def events() -> AsyncIterator[str]:
         event_queue: queue.Queue[tuple[str, object]] = queue.Queue()
@@ -515,7 +529,11 @@ def stream_agent_turn(
                 if registered_run_id is not None:
                     _release_active_run(user_id, registered_run_id, cancel_event)
 
-        worker = threading.Thread(target=run_agent, daemon=True)
+        def run_scoped_agent() -> None:
+            with agent_request_scope(request_id):
+                run_agent()
+
+        worker = threading.Thread(target=run_scoped_agent, daemon=True)
         worker.start()
         streamed_answer = False
         try:
