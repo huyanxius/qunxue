@@ -8,6 +8,7 @@ from uuid import UUID
 
 from qunxue_api.modules.research_materials.domain import (
     MaterialBlock,
+    MaterialIngestionClaim,
     MaterialIngestionJob,
     MaterialKind,
     MaterialParseVersion,
@@ -195,7 +196,7 @@ class ResearchMaterialRepository(Protocol):
 
     def claim_ingestion(
         self, job_id: UUID, *, now: datetime, lease_expires_at: datetime
-    ) -> MaterialIngestionJob | None: ...
+    ) -> MaterialIngestionClaim | None: ...
 
     def complete_ingestion(
         self,
