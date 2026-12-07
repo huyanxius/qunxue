@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from uuid import UUID
 
@@ -115,7 +115,7 @@ class ReportingCoverageHint:
     blocking: bool = False
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, init=False)
 class ResearchCycleSnapshot:
     schema_version: str
     task_id: UUID
@@ -128,7 +128,54 @@ class ResearchCycleSnapshot:
     gaps: tuple[EvidenceGapSuggestion, ...]
     project_facts: ProjectResearchFacts
     reporting_hints: tuple[ReportingCoverageHint, ...]
-    research_map_patch: dict[str, list[dict[str, object]]]
+    _map_patch_json: str = field(repr=False)
+
+    def __init__(
+        self,
+        schema_version: str,
+        task_id: UUID,
+        version: int,
+        content_hash: str,
+        analysis_content_hash: str,
+        theory_plan_id: UUID | None,
+        theory_plan_version: int | None,
+        evidence: tuple[CycleEvidence, ...],
+        gaps: tuple[EvidenceGapSuggestion, ...],
+        project_facts: ProjectResearchFacts,
+        reporting_hints: tuple[ReportingCoverageHint, ...],
+        research_map_patch: dict[str, list[dict[str, object]]] | None = None,
+        *,
+        _map_patch_json: str | None = None,
+    ) -> None:
+        # The public constructor accepts a patch, while dataclasses.replace
+        # carries the already-encoded value when assigning a stored version.
+        if research_map_patch is not None:
+            _map_patch_json = json.dumps(research_map_patch, ensure_ascii=False, default=str)
+        if _map_patch_json is None:
+            raise TypeError("research_map_patch is required")
+        object.__setattr__(self, "schema_version", schema_version)
+        object.__setattr__(self, "task_id", task_id)
+        object.__setattr__(self, "version", version)
+        object.__setattr__(self, "content_hash", content_hash)
+        object.__setattr__(self, "analysis_content_hash", analysis_content_hash)
+        object.__setattr__(self, "theory_plan_id", theory_plan_id)
+        object.__setattr__(self, "theory_plan_version", theory_plan_version)
+        object.__setattr__(self, "evidence", evidence)
+        object.__setattr__(self, "gaps", gaps)
+        object.__setattr__(self, "project_facts", project_facts)
+        object.__setattr__(self, "reporting_hints", reporting_hints)
+        object.__setattr__(self, "_map_patch_json", _map_patch_json)
+
+    @property
+    def research_map_patch(self) -> dict[str, list[dict[str, object]]]:
+        """Return detached plain JSON for API, storage and archive consumers."""
+        return json.loads(self._map_patch_json)
+
+    def archive_fields(self) -> dict[str, object]:
+        fields = asdict(self)
+        del fields["_map_patch_json"]
+        fields["research_map_patch"] = self.research_map_patch
+        return fields
 
 
 class ResearchCycleService:

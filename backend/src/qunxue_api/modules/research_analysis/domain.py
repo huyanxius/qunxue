@@ -7,7 +7,8 @@ cannot silently move a code or memo to different text.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, replace
+import json
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import UUID, uuid4
@@ -807,7 +808,7 @@ class ConfirmedComparisonEvidence:
     observed_at: str | None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, init=False)
 class ConfirmedComparisonProjection:
     """Owner-scoped, confirmed-only boundary for downstream research stages."""
 
@@ -816,7 +817,36 @@ class ConfirmedComparisonProjection:
     content_hash: str
     comparisons: tuple[CaseComparison, ...]
     evidence_items: tuple[ConfirmedComparisonEvidence, ...]
-    research_map_patch: dict[str, list[dict[str, object]]]
+    _map_patch_json: str = field(repr=False)
+
+    def __init__(
+        self,
+        schema_version: str,
+        task_id: UUID,
+        content_hash: str,
+        comparisons: tuple[CaseComparison, ...],
+        evidence_items: tuple[ConfirmedComparisonEvidence, ...],
+        research_map_patch: dict[str, list[dict[str, object]]] | None = None,
+        *,
+        _map_patch_json: str | None = None,
+    ) -> None:
+        if research_map_patch is not None:
+            _map_patch_json = json.dumps(
+                research_map_patch, ensure_ascii=False, default=_handoff_json
+            )
+        if _map_patch_json is None:
+            raise TypeError("research_map_patch is required")
+        object.__setattr__(self, "schema_version", schema_version)
+        object.__setattr__(self, "task_id", task_id)
+        object.__setattr__(self, "content_hash", content_hash)
+        object.__setattr__(self, "comparisons", comparisons)
+        object.__setattr__(self, "evidence_items", evidence_items)
+        object.__setattr__(self, "_map_patch_json", _map_patch_json)
+
+    @property
+    def research_map_patch(self) -> dict[str, list[dict[str, object]]]:
+        """Return a plain JSON copy without exposing the confirmed projection."""
+        return json.loads(self._map_patch_json)
 
     @classmethod
     def create(
@@ -828,14 +858,15 @@ class ConfirmedComparisonProjection:
         research_map_patch: dict[str, list[dict[str, object]]],
     ) -> ConfirmedComparisonProjection:
         import hashlib
-        import json
 
+        # Hash a materialization of the same captured value we retain.
+        patch_json = json.dumps(research_map_patch, ensure_ascii=False, default=_handoff_json)
         payload = {
             "schema_version": "research-comparison-projection-v1",
             "task_id": str(task_id),
             "comparisons": [asdict(item) for item in comparisons],
             "evidence_items": [asdict(item) for item in evidence_items],
-            "research_map_patch": research_map_patch,
+            "research_map_patch": json.loads(patch_json),
         }
         canonical = json.dumps(
             payload,
@@ -850,7 +881,7 @@ class ConfirmedComparisonProjection:
             content_hash=hashlib.sha256(canonical.encode()).hexdigest(),
             comparisons=comparisons,
             evidence_items=evidence_items,
-            research_map_patch=research_map_patch,
+            _map_patch_json=patch_json,
         )
 
 
@@ -879,7 +910,6 @@ class ResearchAnalysisHandoff:
         unavailable_annotation_ids: tuple[UUID, ...] = (),
     ) -> ResearchAnalysisHandoff:
         import hashlib
-        import json
 
         payload = {
             "schema_version": "research-analysis-v1",

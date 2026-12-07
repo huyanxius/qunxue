@@ -14,6 +14,7 @@ from qunxue_api.modules.research_cycle import (
     ProjectResearchFacts,
     ReportingCoverageHint,
     ReportingCoverageStatus,
+    ResearchCycleReplayConflict,
     ResearchCycleSnapshot,
 )
 
@@ -30,6 +31,14 @@ class SqliteResearchCycleRepository:
             )
         )
         if existing is not None:
+            # Keep the historical row untouched. A same-hash replay may reuse
+            # it only if its stored contents still agree with the current basis.
+            expected = _payload(snapshot)
+            expected["version"] = existing.version
+            if existing.payload != expected:
+                raise ResearchCycleReplayConflict(
+                    "Stored research-cycle snapshot contents conflict."
+                )
             return _from_row(existing)
         latest_version = self._session.scalar(
             select(func.max(ResearchCycleSnapshotRow.version)).where(
