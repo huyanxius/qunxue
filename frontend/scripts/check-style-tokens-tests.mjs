@@ -176,3 +176,87 @@ test('keeps the role and target when the canonical token is deliberately renamed
   assert.equal(failures.length, 1)
   assert.match(failures[0], /text\.supporting.+expected var\(--supporting-copy-color\)/)
 })
+
+function sharedRootFailures({ project, brand = '', components = '' }) {
+  const fixtureDir = mkdtempSync(join(tmpdir(), 'qunxue-shared-root-tokens-'))
+  try {
+    const projectFile = join(fixtureDir, 'tokens.css')
+    const brandFile = join(fixtureDir, 'qunxue.css')
+    const componentFile = join(fixtureDir, 'components.css')
+    writeFileSync(projectFile, project)
+    writeFileSync(brandFile, brand)
+    writeFileSync(componentFile, components)
+    return findStyleViolations([projectFile, componentFile], {
+      structuralFiles: [], definitionFiles: [brandFile], relativeTo: fixtureDir,
+      rootThemeFiles: [brandFile, projectFile],
+    }).filter((failure) => failure.requiredRootToken).map((failure) => failure.message)
+  } finally {
+    rmSync(fixtureDir, { recursive: true, force: true })
+  }
+}
+
+test('R27 rejects a cycle across the pinned theme, semantic token and legacy alias', () => {
+  const failures = sharedRootFailures({
+    brand: ":root[data-ui-theme='qunxue'] { --ui-radius: var(--legacy-radius); }",
+    project: ':root { --qx-radius: var(--ui-radius); --legacy-radius: var(--qx-radius); }',
+  })
+  assert.equal(failures.length, 1)
+  assert.match(failures[0], /shared root token cycle: --ui-radius -> --legacy-radius -> --qx-radius -> --ui-radius/)
+})
+
+test('R27 follows an active fallback and recognizes escaped custom property names', () => {
+  const failures = sharedRootFailures({
+    project: String.raw`:root {
+      --qx-radius: var(--not-set, var(--\6c egacy-radius));
+      --legacy-radius: calc(1px + var(--qx-radius));
+      --usable: var(--qx-radius, 4px);
+    }`,
+  })
+  assert.equal(failures.length, 1)
+  assert.match(failures[0], /shared root token cycle: --qx-radius -> --legacy-radius -> --qx-radius/)
+})
+
+test('R27 does not follow a fallback when the selected theme provides the primary value', () => {
+  assert.deepEqual(sharedRootFailures({
+    brand: ':root[data-ui-theme="qunxue"] { --ui-radius: 12px; }',
+    project: ':root { --qx-radius: var(--ui-radius, var(--legacy-radius)); --legacy-radius: var(--qx-radius); }',
+  }), [])
+})
+
+test('R27 rejects root aliases to component-only variables but leaves scoped uses and fallbacks alone', () => {
+  const failures = sharedRootFailures({
+    project: ':root { --qx-broken: var(--component-radius); --qx-safe: var(--component-radius, 8px); }',
+    components: '.dialog { --component-radius: 4px; border-radius: var(--component-radius); }',
+  })
+  assert.equal(failures.length, 1)
+  assert.match(failures[0], /shared root token --qx-broken references --component-radius, defined only in a component/)
+})
+
+test('R27 respects a winning root override instead of unioning every declared dependency', () => {
+  assert.deepEqual(sharedRootFailures({
+    brand: ":root[data-ui-theme='qunxue'] { --qx-radius: 12px; }",
+    project: `
+      :root { --qx-radius: var(--legacy-radius); --legacy-radius: var(--qx-radius); }
+      :root { --legacy-angle: var(--qx-angle); --qx-angle: 1deg !important; }
+      :root { --qx-angle: var(--legacy-angle); }
+    `,
+  }), [])
+})
+
+test('R27 does not merge unrelated themes, media branches or registered properties', () => {
+  assert.deepEqual(sharedRootFailures({
+    brand: ":root[data-ui-theme='qunxue'] { --ui-radius: 12px; }",
+    project: `
+      :root { --legacy-radius: var(--ui-radius); --legacy-gap: var(--qx-gap); --qx-gap: 1px; }
+      :root[data-ui-theme='inkpaw'] { --ui-radius: var(--legacy-radius); }
+      @media (prefers-color-scheme: dark) {
+        :root { --legacy-gap: 6px; --qx-gap: var(--legacy-gap); }
+      }
+      :root { --qx-registered: var(--runtime-token); }
+    `,
+    components: `
+      @property --runtime-token { syntax: '<length>'; inherits: false; initial-value: 3px; }
+      .dialog { --runtime-token: 4px; }
+    `,
+  }), [])
+})
