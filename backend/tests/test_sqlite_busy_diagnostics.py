@@ -32,6 +32,17 @@ def handles(tmp_path: Path) -> Iterator[tuple[Database, Database]]:
         contender.engine.dispose()
 
 
+@pytest.fixture
+def busy_log(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> pytest.LogCaptureFixture:
+    # In-process Alembic tests use fileConfig and disable this existing logger.
+    # The API normally starts in a separate process; isolate that state here.
+    monkeypatch.setattr(database_adapter.logger, "disabled", False)
+    caplog.set_level(logging.WARNING, logger=database_adapter.__name__)
+    return caplog
+
+
 def _busy_warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
     return [record for record in caplog.records if record.name == database_adapter.__name__]
 
@@ -41,7 +52,7 @@ def _try_insert(database: Database, value: str = _VALUE) -> None:
         session.connection().exec_driver_sql(_INSERT, (value,))
 
 
-def test_write_contention_is_reported_without_replacing_or_retrying_sqlite_error(handles, caplog):
+def test_write_contention_is_reported_without_replacing_or_retrying_sqlite_error(handles, busy_log):
     writer, contender = handles
     attempted = []
 
@@ -70,16 +81,16 @@ def test_write_contention_is_reported_without_replacing_or_retrying_sqlite_error
             "SELECT value FROM private_rows ORDER BY value"
         ).scalars().all() == [_VALUE, "writer"]
 
-    (record,) = _busy_warnings(caplog)
+    (record,) = _busy_warnings(busy_log)
     assert record.levelno == logging.WARNING
     assert record.exc_info is None and record.stack_info is None
     assert logging.Formatter().format(record) == 'sqlite_busy {"suppressed_since_last_report":0}'
-    assert _VALUE not in caplog.text
-    assert "private_rows" not in caplog.text
-    assert "synthetic-private-database.sqlite3" not in caplog.text
+    assert _VALUE not in busy_log.text
+    assert "private_rows" not in busy_log.text
+    assert "synthetic-private-database.sqlite3" not in busy_log.text
 
 
-def test_wal_snapshot_upgrade_has_the_same_busy_signal(handles, caplog):
+def test_wal_snapshot_upgrade_has_the_same_busy_signal(handles, busy_log):
     writer, reader = handles
     with pytest.raises(OperationalError) as caught, reader.session() as session:
         connection = session.connection()
@@ -89,13 +100,13 @@ def test_wal_snapshot_upgrade_has_the_same_busy_signal(handles, caplog):
         connection.exec_driver_sql(_INSERT, (_VALUE,))
 
     assert caught.value.orig.sqlite_errorcode == sqlite3.SQLITE_BUSY_SNAPSHOT
-    assert [r.getMessage() for r in _busy_warnings(caplog)] == [
+    assert [r.getMessage() for r in _busy_warnings(busy_log)] == [
         'sqlite_busy {"suppressed_since_last_report":0}'
     ]
     _try_insert(reader)
 
 
-def test_locked_and_constraint_failures_do_not_count_as_busy(handles, caplog):
+def test_locked_and_constraint_failures_do_not_count_as_busy(handles, busy_log):
     database, _ = handles
     _try_insert(database)
     with pytest.raises(IntegrityError) as duplicate:
@@ -110,11 +121,11 @@ def test_locked_and_constraint_failures_do_not_count_as_busy(handles, caplog):
             with pytest.raises(OperationalError) as locked:
                 connection.exec_driver_sql("DROP TABLE private_rows")
             assert locked.value.orig.sqlite_errorcode == sqlite3.SQLITE_LOCKED
-    assert _busy_warnings(caplog) == []
+    assert _busy_warnings(busy_log) == []
 
 
 def test_busy_burst_is_bounded_per_engine_and_reports_again_after_cooldown(
-    handles, caplog, monkeypatch
+    handles, busy_log, monkeypatch
 ):
     writer, contender = handles
     other_contender = Database(str(contender.engine.url))
@@ -135,17 +146,22 @@ def test_busy_burst_is_bounded_per_engine_and_reports_again_after_cooldown(
     finally:
         other_contender.engine.dispose()
 
-    assert [r.getMessage() for r in _busy_warnings(caplog)] == [
+    assert [r.getMessage() for r in _busy_warnings(busy_log)] == [
         'sqlite_busy {"suppressed_since_last_report":0}',
         'sqlite_busy {"suppressed_since_last_report":2}',
         'sqlite_busy {"suppressed_since_last_report":0}',
     ]
 
 
-def test_failing_warning_handler_cannot_hide_the_original_database_error(handles, monkeypatch):
+def test_failing_warning_handler_cannot_hide_the_original_database_error(
+    handles, busy_log, monkeypatch
+):
     writer, contender = handles
+    warning_attempts = 0
 
     def fail_warning(*_args, **_kwargs):
+        nonlocal warning_attempts
+        warning_attempts += 1
         raise RuntimeError("synthetic bad logging handler")
 
     monkeypatch.setattr(database_adapter.logger, "warning", fail_warning)
@@ -153,3 +169,4 @@ def test_failing_warning_handler_cannot_hide_the_original_database_error(handles
         _try_insert(contender)
     assert caught.value.orig.sqlite_errorcode == sqlite3.SQLITE_BUSY
     _try_insert(contender)
+    assert warning_attempts == 1
