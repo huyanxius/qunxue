@@ -1,6 +1,7 @@
-import { lazy, type ComponentProps } from 'react'
+import type { ComponentProps } from 'react'
 import { useAppLocale } from '../../i18n/appLocale'
 import { ErrorState } from '../../ui/FeedbackStates'
+import { createRecoverableLazy } from '../ui/createRecoverableLazy'
 import type SharedMaterialsPilot from './SharedMaterialsPilot'
 
 function UnavailableResearchMaterials({ workspaceNavigation }: ComponentProps<typeof SharedMaterialsPilot>) {
@@ -21,9 +22,7 @@ function UnavailableResearchMaterials({ workspaceNavigation }: ComponentProps<ty
   )
 }
 
-// A failed import can be cached in this tab, so the recovery action reloads the
-// page. Render errors in the loaded panel still use the existing route boundary.
-export const SharedMaterialsEntry = lazy(() => import('./SharedMaterialsPilot').then(
-  (entry) => entry,
-  () => ({ default: UnavailableResearchMaterials }),
-))
+export const SharedMaterialsEntry = createRecoverableLazy(
+  () => import('./SharedMaterialsPilot'),
+  UnavailableResearchMaterials,
+)

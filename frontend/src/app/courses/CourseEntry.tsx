@@ -1,8 +1,9 @@
-import { lazy, Suspense, type ComponentType } from 'react'
+import { Suspense, type ComponentType } from 'react'
 
 import { useAppLocale } from '../../i18n/appLocale'
 import { BrandLoading } from '../../ui/BrandLoading'
 import { ErrorState } from '../../ui/FeedbackStates'
+import { createRecoverableLazy } from '../ui/createRecoverableLazy'
 import { PageContent, PageShell } from '../ui/PageShell'
 
 const entryCopy = {
@@ -47,12 +48,7 @@ export function createCourseEntry(
     )
   }
 
-  // The browser may cache the failed import for this tab. Only recover from
-  // import rejection here; exceptions inside a loaded course view stay distinct.
-  const View = lazy(() => loadView().then(
-    (module) => module,
-    () => ({ default: () => <EntryFeedback unavailable /> }),
-  ))
+  const View = createRecoverableLazy(loadView, () => <EntryFeedback unavailable />)
 
   return function CourseEntry() {
     return <Suspense fallback={<EntryFeedback />}><View /></Suspense>
