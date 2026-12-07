@@ -16,6 +16,7 @@ from openai import AsyncOpenAI
 from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
+from qunxue_api.adapters.model import ModelEndpoint, ModelRouteExecutor
 from qunxue_api.adapters.research_agent import pydantic_runner
 from qunxue_api.adapters.research_agent.prompt_manifest import static_prompt_manifest
 from qunxue_api.adapters.research_agent.pydantic_runner import PydanticAIKnowledgeRunner
@@ -59,24 +60,37 @@ def test_same_authored_recipe_is_stable_and_declared_changes_are_detected(monkey
     authored = standard.initial_prompt_manifest()
     assert authored == _runner().initial_prompt_manifest()
     assert authored == AgentPromptManifest(
-        "ee567f1bbc2e8fad0d1211583bba8fa3acbfa554af3738ecdfbaeee945fb5b73"
+        "0672b2f45f7df69b59a5dde33fd03b10a620470b27cffe2e534f21fb1ceb029e"
     )
     assert _runner(direct_task=True).initial_prompt_manifest() != authored
     assert static_prompt_manifest([]) is None
     assert static_prompt_manifest(list(reversed(standard._prompt_recipes))) != authored
 
     role, agent, literal, slots, output = standard._prompt_recipes[0]
-    deep_slots = slots[-3:]
-    assert tuple(label for label, _ in deep_slots) == (
+    deep_labels = (
         "deep_research.investigation.user_suffix",
         "deep_research.review.user_prefix",
         "deep_research.continuation.user",
     )
-    # Prove the previous digest described its then-authored recipe, not the new slots.
-    assert static_prompt_manifest(
-        [(role, agent, literal, slots[:-3], output), *standard._prompt_recipes[1:]]
-    ) == PRE_DEEP_CASE_RECIPE
-    for offset in range(len(slots) - len(deep_slots), len(slots)):
+    map_labels = ("research_map.user_prefix", "research_map.user_suffix")
+    assert tuple(label for label, _ in slots if label in deep_labels) == deep_labels
+    assert tuple(label for label, _ in slots if label in map_labels) == map_labels
+    direct_slots = _runner(direct_task=True)._prompt_recipes[0][3]
+    assert not any(label in map_labels for label, _ in direct_slots)
+
+    def projected(exclude):
+        retained = tuple(item for item in slots if item[0] not in exclude)
+        return static_prompt_manifest(
+            [(role, agent, literal, retained, output), *standard._prompt_recipes[1:]]
+        )
+
+    assert projected(map_labels) == AgentPromptManifest(
+        "ee567f1bbc2e8fad0d1211583bba8fa3acbfa554af3738ecdfbaeee945fb5b73"
+    )
+    assert projected((*map_labels, *deep_labels)) == PRE_DEEP_CASE_RECIPE
+    for offset, (label, _) in enumerate(slots):
+        if label not in (*deep_labels, *map_labels):
+            continue
         label, fragment = slots[offset]
         assert fragment is not None
         changed = (*slots[:offset], (label, fragment + "。"), *slots[offset + 1:])
@@ -135,6 +149,164 @@ def test_dynamic_content_and_effective_tools_do_not_become_recipe_metadata():
     assert marker == {"schema": AgentPromptManifest.SCHEMA, "sha256": recipe.sha256}
     assert "synthetic" not in json.dumps(marker)
 
+
+def test_authored_map_policy_matches_private_receipt_before_sdk_dispatch(plain_client, monkeypatch):
+    """Only the authored template affects the static receipt; the map is per-turn data."""
+    user = _user(plain_client)
+    db = plain_client.app.state.database
+    phrase = "不要让用户填空表"
+    changed_phrase = "不要要求用户填写表格"
+    original = pydantic_runner._RESEARCH_MAP_USER_PREFIX
+    assert original.count(phrase) == 1
+    edited = original.replace(phrase, changed_phrase)
+    map_a = "synthetic-map-context-A"
+    map_b = "synthetic-map-context-B"
+
+    def deny_network(*_):
+        pytest.fail("Unexpected HTTP outside the synthetic model fixture")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", deny_network)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", deny_network)
+
+    def lane(key, prefix, map_id, *, use_map=True, deep=False, classroom=False):
+        requests = []
+
+        def respond(request):
+            assert request.url.host == "recipe-map.invalid"
+            assert request.url.path == "/v1/chat/completions"
+            payload = json.loads(request.content)
+            requests.append((bytes(request.content), payload))
+            with db.session() as independent:
+                run = SqliteConversationRepository(independent).find_run(
+                    user_id=user, idempotency_key=key,
+                )
+                assert run.status == "running"
+                receipt = run.request_snapshot[KEY]
+                assert receipt == {"schema": AgentPromptManifest.SCHEMA, "sha256": manifest.sha256}
+                encoded_receipt = json.dumps(receipt)
+                assert USER_SENTINEL not in encoded_receipt and map_id not in encoded_receipt
+            reply = {"id": "fixture-answer", "created": 1, "model": "fixture"}
+            usage = {"prompt_tokens": 80, "completion_tokens": 20, "total_tokens": 100}
+            if payload.get("stream"):
+                finish = "length" if deep and len(requests) == 2 else "stop"
+                chunks = (
+                    {"choices": [{
+                        "index": 0, "delta": {"role": "assistant", "content": "答。"},
+                        "finish_reason": None,
+                    }]},
+                    {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]},
+                    {"choices": [], "usage": usage},
+                )
+                frames = [
+                    "data: " + json.dumps({**reply, "object": "chat.completion.chunk", **item})
+                    for item in chunks
+                ]
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/event-stream"},
+                    content="\n\n".join([*frames, "data: [DONE]", ""]),
+                )
+            return httpx.Response(200, json={
+                **reply, "object": "chat.completion", "usage": usage,
+                "choices": [{
+                    "index": 0, "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": "合成备忘。"},
+                }],
+            })
+
+        def client(**kwargs):
+            return AsyncOpenAI(
+                **kwargs, http_client=httpx.AsyncClient(
+                    transport=httpx.MockTransport(respond), trust_env=False,
+                ),
+            )
+
+        def tools():
+            return SimpleNamespace(
+                release=SimpleNamespace(knowledge_release_id="recipe-fixture"),
+                evidence={}, research_map_enabled=use_map, enable_research_map=lambda _: None,
+                research_map={"schema_version": 1, "nodes": [{"id": map_id}], "relations": []},
+                deep_research_enabled=deep,
+            )
+
+        with monkeypatch.context() as scoped:
+            scoped.setattr(pydantic_runner, "AsyncOpenAI", client)
+            scoped.setattr(pydantic_runner, "_RESEARCH_MAP_USER_PREFIX", prefix)
+            endpoint = ModelEndpoint(
+                endpoint_id="primary", base_url="https://recipe-map.invalid/v1",
+                model="fixture", api_key="fixture", timeout_seconds=4, provider="openai-compatible",
+            )
+            runner = PydanticAIKnowledgeRunner(
+                base_url=endpoint.base_url, api_key=endpoint.api_key, model=endpoint.model,
+                timeout_seconds=4, route_executor=ModelRouteExecutor(endpoints=(endpoint,)),
+                direct_task=classroom,
+            )
+            runner.prepare_research = lambda **_: "conversation"
+            manifest = runner.initial_prompt_manifest()
+            assert manifest is not None
+            with db.session() as session:
+                app = DisciplinaryAgentApplication(
+                    conversations=ConversationService(SqliteConversationRepository(session)),
+                    runner=runner, tools_factory=tools,
+                    initial_prompt_manifest=runner.initial_prompt_manifest,
+                    teaching=classroom,
+                )
+                deltas = []
+                kwargs = {
+                    "user_id": user, "conversation_id": None, "prompt": USER_SENTINEL,
+                    "idempotency_key": key, "workspace": "research" if use_map else "agent",
+                    "on_delta": None if classroom else deltas.append,
+                }
+                result = app.run_turn(**kwargs)
+                stored = app.find_run(user_id=user, idempotency_key=key)
+                assert stored.status == "completed"
+                assert AgentPromptManifest.read(stored.request_snapshot) == manifest
+                if not classroom:
+                    assert "".join(deltas) == result.result.answer
+                    assert "合成备忘。" not in result.result.answer
+                count = len(requests)
+                replay = app.run_turn(**kwargs)
+                assert replay.replayed and replay.run_id == result.run_id
+                assert len(requests) == count == (3 if deep else 1)
+                assert app.find_run(user_id=user, idempotency_key=key).request_snapshot == (
+                    stored.request_snapshot
+                )
+        return manifest, requests
+
+    first, first_calls = lane("map-original", original, map_a)
+    changed, changed_calls = lane("map-edited", edited, map_a)
+    dynamic, dynamic_calls = lane("map-data", original, map_b)
+    base_body = first_calls[0][0]
+    assert base_body.count(phrase.encode()) == 1 and base_body.count(map_a.encode()) == 1
+    assert base_body.replace(phrase.encode(), changed_phrase.encode()) == changed_calls[0][0]
+    assert base_body.replace(map_a.encode(), map_b.encode()) == dynamic_calls[0][0]
+    assert first == dynamic and changed != first
+
+    absent, absent_calls = lane("map-absent", original, map_a, use_map=False)
+    absent_edit, absent_edit_calls = lane("map-absent-edited", edited, map_a, use_map=False)
+    assert absent_calls == absent_edit_calls
+    assert b"<research_map_policy>" not in absent_calls[0][0]
+    # This is the runner's static authored recipe, not an effective per-turn hash.
+    assert absent == first and absent_edit == changed
+
+    classroom, classroom_calls = lane("class-map", original, map_a, classroom=True)
+    classroom_edit, classroom_edit_calls = lane("class-map-edited", edited, map_a, classroom=True)
+    assert classroom == classroom_edit and classroom_calls == classroom_edit_calls
+    assert b"<research_map_policy>" not in classroom_calls[0][0]
+
+    confirmed, deep_calls = lane("map-deep-fixture", original, map_a, deep=True)
+    assert confirmed == first
+    first_stage, review, next_stage = [payload for _, payload in deep_calls]
+    assert not first_stage.get("stream") and review["stream"] and next_stage["stream"]
+    prompts = [payload["messages"][-1]["content"] for _, payload in deep_calls]
+    assert prompts[0].endswith(pydantic_runner._DEEP_INVESTIGATION_SUFFIX)
+    assert prompts[1].startswith(pydantic_runner._DEEP_REVIEW_PREFIX)
+    assert all(phrase in message and map_a in message for message in prompts[:2])
+    assert prompts[2] == pydantic_runner._DEEP_CONTINUATION_PROMPT
+    assert any(
+        "<research_map_policy>" in (message.get("content") or "")
+        for message in next_stage["messages"][:-1]
+    )
 
 @pytest.mark.parametrize(
     "snapshot",
