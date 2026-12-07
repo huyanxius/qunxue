@@ -71,6 +71,7 @@ from qunxue_api.modules.agent_conversation import (
     AgentToolContext,
     AgentToolEvent,
     AgentTurn,
+    current_agent_request_id,
 )
 
 _LEGACY_THEORY_PLAN_SAVE = "save_confirmed_theory_plan"
@@ -557,7 +558,7 @@ class _RetryingOpenAIChatModel(MeteredOpenAIChatModel):
         correlation = _agent_route_correlation.get() or {}
         context = ModelRouteContext(
             trace_id=uuid4(),
-            request_id=uuid4(),
+            request_id=current_agent_request_id() or uuid4(),
             operation="agent_completion",
             task_id=_uuid_correlation(correlation.get("task_id")),
             agent_run_id=_uuid_correlation(correlation.get("agent_run_id")),
