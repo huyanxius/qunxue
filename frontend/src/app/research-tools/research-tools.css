@@ -61,8 +61,7 @@
   padding: 18px 24px 24px;
 }
 
-.research-tools-page__card {
-  position: relative;
+.workbench-destination.research-tools-page__card {
   width: 100%;
   border-radius: var(--qx-radius-surface);
 }
@@ -73,17 +72,6 @@
 .research-tools-page__card .workbench-destination__image {
   opacity: 1;
   filter: none;
-}
-
-.research-tools-page__card .workbench-destination__copy h2 {
-  max-width: calc(100% - 42px);
-  margin: 0;
-  color: light-dark(#111512, #e2e4e2);
-  font-size: clamp(23px, 2.3vw, 34px);
-  font-weight: 490;
-  line-height: 1;
-  letter-spacing: -.055em;
-  text-shadow: 0 1px 24px light-dark(rgb(244 245 237 / 52%), transparent);
 }
 
 .research-tools-page__card .workbench-destination__arrow {

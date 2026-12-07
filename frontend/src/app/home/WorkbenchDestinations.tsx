@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import knowledgeLibraryHero from '../../assets/workbench/knowledge-library-hero.webp'
 import researchAgentHero from '../../assets/workbench/research-agent-hero.webp'
 import { useAppLocale } from '../../i18n/appLocale'
+import { WorkbenchDestinationArtwork } from '../../ui/WorkbenchDestinationArtwork'
 import { getWorkbenchHomeCopy } from './workbenchHomeCopy'
 
 export function WorkbenchDestinations() {
@@ -34,18 +35,12 @@ export function WorkbenchDestinations() {
         <div className="workbench-destinations__list">
           {destinations.map((destination) => (
             <Link className="workbench-destination" key={destination.to} to={destination.to}>
-              <img
-                className="workbench-destination__image"
-                src={destination.image}
-                alt=""
-                aria-hidden="true"
+              <WorkbenchDestinationArtwork
+                image={destination.image}
+                title={destination.title}
+                description={destination.description}
+                titleAs="strong"
               />
-              <span className="workbench-destination__shade" aria-hidden="true" />
-              <span className="workbench-destination__copy">
-                <strong>{destination.title}</strong>
-                <small>{destination.description}</small>
-              </span>
-              <span className="workbench-destination__arrow" aria-hidden="true">↗</span>
             </Link>
           ))}
         </div>
