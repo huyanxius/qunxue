@@ -1,3 +1,4 @@
+import { prefersReducedMotion, subscribeToReducedMotion } from '../../styles/appearanceSubscriptions'
 import { useReducedMotion } from '../../styles/useReducedMotion'
 import { BrandLoading } from '../../ui/BrandLoading'
 import { useQuery } from '@tanstack/react-query'
@@ -346,15 +347,15 @@ export function KnowledgeTicker({
     const track = trackRef.current
     if (!track || preview.data?.entries.length === 0) return
 
-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
     let lastScrollY = window.scrollY
     let travel = 0
+    let following = false
 
     function followPageScroll() {
       const currentScrollY = window.scrollY
       const delta = currentScrollY - lastScrollY
       lastScrollY = currentScrollY
-      if (reduceMotion || delta === 0) return
+      if (delta === 0) return
 
       setActiveEntry(null)
 
@@ -366,8 +367,25 @@ export function KnowledgeTicker({
       track.style.transform = `translate3d(${-travel}px, 0, 0)`
     }
 
-    window.addEventListener('scroll', followPageScroll, { passive: true })
-    return () => window.removeEventListener('scroll', followPageScroll)
+    function syncMotion() {
+      const shouldFollow = !prefersReducedMotion()
+      if (following === shouldFollow) return
+      following = shouldFollow
+      if (following) {
+        // Resume from the current page position, not the scrolls skipped while paused.
+        lastScrollY = window.scrollY
+        window.addEventListener('scroll', followPageScroll, { passive: true })
+      } else {
+        window.removeEventListener('scroll', followPageScroll)
+      }
+    }
+
+    const stopMotion = subscribeToReducedMotion(syncMotion)
+    syncMotion()
+    return () => {
+      stopMotion()
+      if (following) window.removeEventListener('scroll', followPageScroll)
+    }
   }, [preview.data?.entries.length])
 
   useEffect(() => () => cancelClose(), [])
