@@ -8,7 +8,6 @@ const zh = {
     heading: '备课、批改与教学反馈',
     description: '从课程资料出发，把备课、作业反馈与下一次教学连在一起。',
     tab: '教学总览',
-    sharedTab: '学生分享',
     loading: '正在读取教学工作区…',
     busy: '正在处理教学记录…',
     counts: {
@@ -149,7 +148,6 @@ export const teacherPreparationCopy = {
       heading: 'Lessons, assignments, and feedback',
       description: 'Use course materials to connect lesson planning, assignment feedback, and preparation for the next class.',
       tab: 'Teaching overview',
-      sharedTab: 'Shared learning',
       loading: 'Loading the teaching workspace…',
       busy: 'Processing teaching records…',
       counts: {
