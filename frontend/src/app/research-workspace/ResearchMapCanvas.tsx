@@ -5,10 +5,14 @@ import '@xyflow/react/dist/style.css'
 import { ErrorState, LoadingState } from '../../ui/FeedbackStates'
 import { FocusedMapDocument, ResearchMapFrame, type ResearchMapCanvasProps } from './ResearchMapFrame'
 
-function UnavailableGraph({ visible }: { visible: boolean }) {
-  return visible
-    ? <ErrorState title="研究地图暂时无法加载" detail="对话和研究资料仍可使用。保存编辑后，再刷新页面重试。" />
-    : null
+function EmptyMapSurface() {
+  return <div className="absolute inset-0" aria-label="空白研究画布" />
+}
+
+function UnavailableGraph({ visible, projection }: Pick<ResearchMapCanvasProps, 'projection'> & { visible: boolean }) {
+  if (!visible) return null
+  if (!projection.nodes.length) return <EmptyMapSurface />
+  return <ErrorState title="研究地图暂时无法加载" detail="对话和研究资料仍可使用。保存编辑后，再刷新页面重试。" />
 }
 
 const LazyResearchMapGraph = lazy(() => import('./ResearchMapGraph').then(
@@ -32,7 +36,7 @@ export function ResearchMapCanvas(props: ResearchMapCanvasProps) {
   return (
     <ResearchMapFrame canvasRef={canvasRef} empty={empty} idleActions={props.idleActions}>
       {focusedDocument ? <FocusedMapDocument>{focusedDocument}</FocusedMapDocument> : null}
-      {empty && !focusedDocument && !openedGraph ? <div className="absolute inset-0" aria-label="空白研究画布" /> : null}
+      {empty && !focusedDocument && !openedGraph ? <EmptyMapSurface /> : null}
       {openedGraph ? (
         <Suspense fallback={graphLoading}>
           <LazyResearchMapGraph {...props} canvasRef={canvasRef} visible={!focusedDocument} />
