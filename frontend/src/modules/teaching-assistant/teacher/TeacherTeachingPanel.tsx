@@ -20,6 +20,7 @@ import { TeacherSources } from './TeacherSources'
 import { teacherAssignmentCopy } from './teacherAssignmentCopy'
 import { teacherPreparationCopy } from './teacherPreparationCopy'
 import { teacherSettingsCopy, type TeacherSettingsRubricCopy } from './teacherSettingsCopy'
+import { teacherSharedLearningCopy } from './teacherSharedLearningCopy'
 import { readWhileWorkspaceOpen, useTeacherWorkspaceSession, waitForAttachmentStatus, type TeacherWorkspaceLease } from './useTeacherWorkspaceSession'
 import './teacher-teaching.css'
 import '../classroom-workspace.css'
@@ -29,7 +30,6 @@ const defaultRubric: RubricDimension[] = [
   { id: 'evidence', title: '材料与论证', max_score: 40 },
   { id: 'structure', title: '结构与表达', max_score: 30 },
 ]
-const stateNames = teacherAssignmentCopy['zh-CN'].states
 const message = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试。'
 
 type TeacherActionError = string | { origin: 'course-settings'; detail: string }
@@ -64,6 +64,8 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
   const assignment = teacherAssignmentCopy[locale]
   const prep = teacherPreparationCopy[locale]
   const { overview, brief, insights, history } = prep
+  const shared = teacherSharedLearningCopy[locale]
+  const sharedLibrary = shared.library
   const courseSettings = teacherSettingsCopy[locale]
   const [settingsRead, setSettingsRead] = useState<SettingsRead>({ state: 'loading' })
   const settings = settingsRead.state === 'ready' ? settingsRead.data : null
@@ -479,7 +481,7 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
     }
   }
   const review = active?.kind === 'assignment_review'
-  const lesson = active?.kind === 'lesson_plan' ? prep.lesson : null
+  const recordCopy = active?.kind === 'learning_check' ? shared.detail : prep.lesson
   const lessonForm = kind === 'lesson_plan' ? prep.form : null
   const lessonLibrary = workspaceView === 'lessons'
   const assignmentQueue = workspaceView === 'assignments'
@@ -487,7 +489,7 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
   const actionError = typeof error === 'string'
     ? (error && (review || assignmentQueue) ? assignment.problem(error) : error)
     : courseSettings.saveProblem(error.detail)
-  const activityState = (item: TeachingActivity) => (item.kind === 'lesson_plan' || item.kind === 'assignment_review' ? assignment.states : stateNames)[item.state]
+  const activityState = (item: TeachingActivity) => (item.kind === 'learning_check' ? shared.states : assignment.states)[item.state]
   const libraryItems = items.filter((item) => (workspaceView === 'lessons' ? item.kind === 'lesson_plan' : workspaceView === 'assignments' ? item.kind === 'assignment_review' : item.kind === 'learning_check') && (!recordQuery || (item.input.title || item.input.objectives || '').includes(recordQuery)))
   return <section className="teacher-teaching" aria-label={prep.workspace}>
     <header className="classroom-heading"><div><span className="classroom-eyebrow">{overview.eyebrow}</span><h3>{overview.heading}</h3><p>{overview.description}</p></div><button type="button" className="qx-button" onClick={() => { if (leave()) { setShowSettings(!showSettings); setSettingsDraft(null); setActive(null); setForm(false); setDirty(false) } }}><SlidersHorizontalIcon size={17} />{courseSettings.title}</button></header>
@@ -502,12 +504,12 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
       <button type="button" aria-label={prep.launcherName} onClick={() => newForm('lesson_plan')}><img className="classroom-launcher-art" src={lessonArtwork} alt="" /><span className="classroom-launcher-icon"><BookOpenIcon size={24} /></span><span><strong>{prep.launcherTitle}</strong><small>{prep.launcherDetail}</small></span><ArrowUpRightIcon size={20} /></button>
       <button type="button" aria-label={overview.assignmentLauncher.name} onClick={() => newForm('assignment_review')}><img className="classroom-launcher-art" src={assignmentArtwork} alt="" /><span className="classroom-launcher-icon"><ClipboardTextIcon size={24} /></span><span><strong>{overview.assignmentLauncher.title}</strong><small>{overview.assignmentLauncher.detail}</small></span><ArrowUpRightIcon size={20} /></button>
     </div>
-    <nav className="classroom-workspace-tabs" aria-label={prep.navigation}>{([['overview', overview.tab], ['lessons', prep.library.title], ['assignments', assignment.tab], ['shared', overview.sharedTab]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={workspaceView === value} onClick={() => { if (leave()) { setWorkspaceView(value); setActive(null); setForm(false); setShowSettings(false); setDirty(false); setRecordQuery('') } }}>{label}</button>)}</nav>
+    <nav className="classroom-workspace-tabs" aria-label={prep.navigation}>{([['overview', overview.tab], ['lessons', prep.library.title], ['assignments', assignment.tab], ['shared', shared.tab]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={workspaceView === value} onClick={() => { if (leave()) { setWorkspaceView(value); setActive(null); setForm(false); setShowSettings(false); setDirty(false); setRecordQuery('') } }}>{label}</button>)}</nav>
     <div className="classroom-layout"><div className="classroom-main">
-    {workspaceView !== 'overview' && !form && !active && !showSettings && <section className="classroom-library"><header><div><span className="classroom-eyebrow">{lessonLibrary ? prep.library.eyebrow : assignmentQueue ? assignment.queue : '学生主动分享'}</span><h3>{lessonLibrary ? prep.library.title : assignmentQueue ? assignment.tab : '学习记录'}</h3></div><label>{lessonLibrary ? prep.library.search : assignmentQueue ? assignment.search : '搜索教学记录'}<input type="search" value={recordQuery} onChange={(event) => setRecordQuery(event.target.value)} placeholder={lessonLibrary ? prep.library.searchHint : assignmentQueue ? assignment.searchHint : '搜索主题或学习目标'} /></label></header><div className="classroom-table-scroll"><table aria-label={lessonLibrary ? prep.library.table : assignmentQueue ? assignment.table : '教学记录列表'}><thead><tr>{(lessonLibrary ? prep.library.headings : assignmentQueue ? assignment.headings : ['名称', '状态', '更新日期', '操作']).map((heading, index) => <th key={index}>{heading}</th>)}</tr></thead><tbody>{libraryItems.map((item) => <tr key={item.id}><td><strong>{item.input.title || item.input.objectives || (lessonLibrary ? prep.library.unnamed : assignmentQueue ? assignment.untitled : '未命名记录')}</strong><small>{item.kind === 'lesson_plan' ? prep.library.metadata(item.input.duration_minutes ?? '—', item.version) : item.kind === 'assignment_review' ? item.shared_with_teacher ? assignment.studentSubmission : assignment.teacherUpload : '学生授权查看'}</small></td><td><span className="classroom-state" data-state={item.state}>{activityState(item)}</span></td><td><time>{new Date(item.updated_at).toLocaleDateString()}</time></td><td><button className="courses-page__text-button" onClick={() => void openRecord(item.id, 'history')}>{item.kind === 'lesson_plan' ? prep.library.open : item.kind === 'assignment_review' ? assignment.open : '查看记录'}<ArrowUpRightIcon size={14} /></button></td></tr>)}</tbody></table></div>
-      {activitiesRead.state === 'loading' && <p className="classroom-library-empty">{lessonLibrary ? prep.library.reading : '正在读取教学记录…'}</p>}
-      {activitiesRead.state === 'error' && <p className="classroom-library-empty">{lessonLibrary ? prep.library.unavailable : '教学记录未能读取。'}</p>}
-      {activitiesRead.state === 'ready' && !libraryItems.length && <p className="classroom-library-empty">{recordQuery ? (lessonLibrary ? prep.library.noMatch : assignmentQueue ? assignment.noMatch : '没有找到匹配记录。') : lessonLibrary ? prep.library.empty : assignmentQueue ? assignment.empty : '学生主动分享学习记录后，会出现在这里。'}</p>}</section>}
+    {workspaceView !== 'overview' && !form && !active && !showSettings && <section className="classroom-library"><header><div><span className="classroom-eyebrow">{lessonLibrary ? prep.library.eyebrow : assignmentQueue ? assignment.queue : sharedLibrary.eyebrow}</span><h3>{lessonLibrary ? prep.library.title : assignmentQueue ? assignment.tab : sharedLibrary.title}</h3></div><label>{lessonLibrary ? prep.library.search : assignmentQueue ? assignment.search : sharedLibrary.search}<input type="search" value={recordQuery} onChange={(event) => setRecordQuery(event.target.value)} placeholder={lessonLibrary ? prep.library.searchHint : assignmentQueue ? assignment.searchHint : sharedLibrary.searchHint} /></label></header><div className="classroom-table-scroll"><table aria-label={lessonLibrary ? prep.library.table : assignmentQueue ? assignment.table : sharedLibrary.table}><thead><tr>{(lessonLibrary ? prep.library.headings : assignmentQueue ? assignment.headings : sharedLibrary.headings).map((heading, index) => <th key={index}>{heading}</th>)}</tr></thead><tbody>{libraryItems.map((item) => <tr key={item.id}><td><strong>{item.input.title || item.input.objectives || (lessonLibrary ? prep.library.unnamed : assignmentQueue ? assignment.untitled : sharedLibrary.unnamed)}</strong><small>{item.kind === 'lesson_plan' ? prep.library.metadata(item.input.duration_minutes ?? '—', item.version) : item.kind === 'assignment_review' ? item.shared_with_teacher ? assignment.studentSubmission : assignment.teacherUpload : sharedLibrary.sharedByStudent}</small></td><td><span className="classroom-state" data-state={item.state}>{activityState(item)}</span></td><td><time>{new Date(item.updated_at).toLocaleDateString()}</time></td><td><button className="courses-page__text-button" onClick={() => void openRecord(item.id, 'history')}>{item.kind === 'lesson_plan' ? prep.library.open : item.kind === 'assignment_review' ? assignment.open : sharedLibrary.open}<ArrowUpRightIcon size={14} /></button></td></tr>)}</tbody></table></div>
+      {activitiesRead.state === 'loading' && <p className="classroom-library-empty">{lessonLibrary ? prep.library.reading : assignmentQueue ? '正在读取教学记录…' : sharedLibrary.reading}</p>}
+      {activitiesRead.state === 'error' && <p className="classroom-library-empty">{lessonLibrary ? prep.library.unavailable : assignmentQueue ? '教学记录未能读取。' : sharedLibrary.unavailable}</p>}
+      {activitiesRead.state === 'ready' && !libraryItems.length && <p className="classroom-library-empty">{recordQuery ? (lessonLibrary ? prep.library.noMatch : assignmentQueue ? assignment.noMatch : sharedLibrary.noMatch) : lessonLibrary ? prep.library.empty : assignmentQueue ? assignment.empty : sharedLibrary.empty}</p>}</section>}
 
     {settingsRead.state === 'error' && !(form && waitingForRubric) && <p role="alert">{courseSettings.readProblem(settingsRead.detail)}</p>}
     {activitiesRead.state === 'error' && activitiesRead.overviewMessage && <p role="alert">{activitiesRead.overviewMessage}</p>}
@@ -565,10 +567,10 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
       </fieldset>
       <div className="courses-page__actions"><button type="button" className="qx-button" disabled={busy || uploading || waitingForRubric} onClick={() => void saveDraft(false)}>{lessonForm?.saveDraft ?? '保存草稿'}</button><button className="research-hub__new" disabled={busy || uploading || waitingForRubric}>{lessonForm?.saveAndGenerate ?? '保存并生成'}</button></div>
     </form>}
-    {active && <section className="classroom-activity" aria-label={review ? assignment.activity : lesson?.activityName ?? '当前教学活动'}>
-      <h3>{active.input.title || (review ? assignment.assignment : active.kind === 'learning_check' ? '学生分享的学习记录' : lesson?.defaultTitle ?? '课堂教案')} · {activityState(active)}</h3>
-      {active.source_activity_id && <p>{review ? assignment.revision : lesson?.revision ?? '修订自记录'} <button className="courses-page__text-button" onClick={() => void openRecord(active.source_activity_id!, 'revision')}>{review ? assignment.previous : lesson?.previous ?? '查看上一版'}</button></p>}
-      {active.state === 'running' && <div><BrandLoading compact message={review ? assignment.running : lesson?.running ?? '助手正在执行，刷新后可继续查看。'} />{active.agent_run_id && <button type="button" className="courses-page__text-button" onClick={() => void action(async (signal) => { await stopAgentRun(active.agent_run_id!); if (!signal.aborted) setNotice(review ? assignment.stopped : lesson?.stopped ?? '已请求停止，等待执行器保存终态。') })}>{review ? assignment.stop : lesson?.stop ?? '停止生成'}</button>}</div>}
+    {active && <section className="classroom-activity" aria-label={review ? assignment.activity : recordCopy.activityName}>
+      <h3>{active.input.title || (review ? assignment.assignment : recordCopy.defaultTitle)} · {activityState(active)}</h3>
+      {active.source_activity_id && <p>{review ? assignment.revision : recordCopy.revision} <button className="courses-page__text-button" onClick={() => void openRecord(active.source_activity_id!, 'revision')}>{review ? assignment.previous : recordCopy.previous}</button></p>}
+      {active.state === 'running' && <div><BrandLoading compact message={review ? assignment.running : recordCopy.running} />{active.agent_run_id && <button type="button" className="courses-page__text-button" onClick={() => void action(async (signal) => { await stopAgentRun(active.agent_run_id!); if (!signal.aborted) setNotice(review ? assignment.stopped : recordCopy.stopped) })}>{review ? assignment.stop : recordCopy.stop}</button>}</div>}
       {active.state === 'failed' && <p role="alert">{active.error_message}</p>}
       {review && ['draft', 'failed'].includes(active.state) && <form className="courses-page__form" onSubmit={(e) => { e.preventDefault(); void action(async (signal) => {
         const next = await updateTeachingActivity(active.id, { version: active.version, input: { ...active.input, requirements: input.requirements ?? active.input.requirements, rubric: input.rubric ?? active.input.rubric } })
@@ -610,7 +612,7 @@ function TeacherWorkspace({ course, onDirtyChange, canPoll, scope }: PanelProps 
           </div>
         </div>
       </>}
-      {active.kind === 'learning_check' && active.result && <article><p>学生仅分享本次学习记录。</p><p>目标：{active.input.objectives}</p>{active.input.diagnostic_answers?.map((answer) => <p key={answer.question_id}>{answer.answer}</p>)}<ReactMarkdown remarkPlugins={[remarkGfm]}>{active.result.feedback || active.result.markdown}</ReactMarkdown>{active.result.difficulties?.map((d, i) => <p key={i}>{d.description} · 依据：{d.evidence}</p>)}</article>}
+      {active.kind === 'learning_check' && active.result && <article><p>{shared.detail.sharingBoundary}</p><p>{shared.detail.objectivePrefix}{active.input.objectives}</p>{active.input.diagnostic_answers?.map((answer) => <p key={answer.question_id}>{answer.answer}</p>)}<ReactMarkdown remarkPlugins={[remarkGfm]}>{active.result.feedback || active.result.markdown}</ReactMarkdown>{active.result.difficulties?.map((d, i) => <p key={i}>{d.description}{shared.detail.evidencePrefix}{d.evidence}</p>)}</article>}
     </section>}
     </div><aside className="classroom-rail"><section className="classroom-insights" aria-label={insights.name}><div className="classroom-section-title"><span><ChartBarIcon size={18} />{insights.title}</span><small>{insights.subtitle}</small></div><h3>{insights.heading}</h3>
       {summary && (summaryRead.state === 'ready' || summary.sample_count > 0 || summary.issues.length > 0) &&
