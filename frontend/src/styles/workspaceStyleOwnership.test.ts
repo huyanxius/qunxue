@@ -69,16 +69,27 @@ const homeRing = '--work-home-focus-ring'
 const homeOutline = 'var(' + homeRing + ')'
 const recentOutline = 'var(' + homeRing + ',' + sharedRing + ')'
 
-it('keeps the visible archive picker on the same focus treatment as the adjacent export button', () => {
-  const buttons = ownRule(base, 'button:focus-visible')
+it('takes the default keyboard outline and the visible archive picker from the shared focus geometry', () => {
+  const outline = ownRule(base, 'button:focus-visible')
+  for (const element of ['a', 'input', 'textarea', 'select']) {
+    expect(ownRule(base, element + ':focus-visible')).toBe(outline)
+  }
   const filePicker = ownRule(
     archive,
     '.research-exchange__actions label.qx-button:has(> input[type="file"]:focus-visible)',
   )
-  const globalOutline = valueParts(onlyValue(buttons, 'outline'))
-  expect(globalOutline).toContain(sharedRing)
-  expect(valueParts(onlyValue(filePicker, 'outline')).sort()).toEqual(globalOutline.sort())
-  expect(valueParts(onlyValue(filePicker, 'outline-offset'))).toEqual(valueParts(onlyValue(buttons, 'outline-offset')))
+  for (const control of [outline, filePicker]) {
+    expect(valueParts(onlyValue(control, 'outline')).sort())
+      .toEqual(['solid', 'var(--qx-focus-width)', sharedRing].sort())
+    expect(valueParts(onlyValue(control, 'outline-offset'))).toEqual(['var(--qx-focus-offset)'])
+  }
+  for (const dimension of ['width', 'offset']) {
+    expect(defaultDeclarations('--qx-focus-' + dimension)).toEqual([{
+      file: compatibility,
+      source: ':root',
+      value: 'var(--ui-qunxue-focus-' + dimension + ')',
+    }])
+  }
 })
 
 it('owns the workbench and recent-research focus color once, with the legacy fallback intact', () => {
