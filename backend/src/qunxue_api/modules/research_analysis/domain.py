@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import UUID, uuid4
 
+from qunxue_api.modules.research_analysis.errors import ResearchAnalysisVersionConflict
 from qunxue_api.modules.research_materials import MaterialLocator
 
 
@@ -499,6 +500,35 @@ class AnalysisCodingPlan:
                 else None
             ),
         )
+
+    def prepare_review(
+        self,
+        *,
+        expected_version: int,
+        decisions: tuple[tuple[UUID, str, str], ...],
+    ) -> dict[UUID, tuple[str, str]]:
+        """Validate one explicit choice per item on a currently reviewable plan."""
+
+        if self.version != expected_version:
+            raise ResearchAnalysisVersionConflict("stale coding plan version")
+        if self.status is not AnalysisCodingPlanStatus.CANDIDATE:
+            raise ResearchAnalysisVersionConflict("coding plan is already decided")
+        required_ids = {item.item_id for item in self.items}
+        if (
+            not decisions
+            or len(decisions) != len(required_ids)
+            or {item_id for item_id, _, _ in decisions} != required_ids
+        ):
+            raise ValueError("every coding plan item requires one decision")
+        normalized: dict[UUID, tuple[str, str]] = {}
+        for item_id, decision, reason in decisions:
+            if decision not in {"confirmed", "rejected"}:
+                raise ValueError("coding plan decision is invalid")
+            decision_reason = str(reason).strip()
+            if not decision_reason:
+                raise ValueError("coding plan decision reason is required")
+            normalized[item_id] = (decision, decision_reason)
+        return normalized
 
 
 @dataclass(frozen=True, slots=True)
