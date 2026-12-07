@@ -6,8 +6,8 @@ import dataCleaningImage from '../../assets/research-tools/data-cleaning.webp'
 import surveyAnalysisImage from '../../assets/research-tools/survey-analysis.webp'
 import interviewNotesImage from '../../assets/research-tools/interview-notes.webp'
 import { useAppLocale } from '../../i18n/appLocale'
+import { WorkbenchDestinationArtwork } from '../../ui/WorkbenchDestinationArtwork'
 import { PageContent, PageShell } from '../ui/PageShell'
-import '../home/app-home.css'
 import { getResearchToolsCopy, type ResearchToolId } from './researchToolsCopy'
 import { ResearchToolsShader } from './ResearchToolsShader'
 import './research-tools.css'
@@ -58,6 +58,9 @@ export function ResearchToolsPage() {
           <div className="research-tools-page__grid">
             {tools.map(({ id, image, disabled, href }) => {
               const { title, description } = copy.cards[id]
+              const artwork = (
+                <WorkbenchDestinationArtwork image={image} title={title} description={description} titleAs="h2" />
+              )
               return (
                 <article
                   className={`workbench-destination research-tools-page__card${disabled ? ' is-disabled' : ''}`}
@@ -66,25 +69,9 @@ export function ResearchToolsPage() {
                 >
                   {href ? (
                     <Link className="research-tools-page__card-link" to={href} aria-label={copy.open(title)}>
-                      <img className="workbench-destination__image" src={image} alt="" aria-hidden="true" />
-                      <span className="workbench-destination__shade" aria-hidden="true" />
-                      <span className="workbench-destination__copy">
-                        <h2>{title}</h2>
-                        <small>{description}</small>
-                      </span>
-                      <span className="workbench-destination__arrow" aria-hidden="true">↗</span>
+                      {artwork}
                     </Link>
-                  ) : (
-                    <>
-                      <img className="workbench-destination__image" src={image} alt="" aria-hidden="true" />
-                      <span className="workbench-destination__shade" aria-hidden="true" />
-                      <span className="workbench-destination__copy">
-                        <h2>{title}</h2>
-                        <small>{description}</small>
-                      </span>
-                      <span className="workbench-destination__arrow" aria-hidden="true">↗</span>
-                    </>
-                  )}
+                  ) : artwork}
                 </article>
               )
             })}
