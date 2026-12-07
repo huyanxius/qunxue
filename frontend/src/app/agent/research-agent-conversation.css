@@ -2219,13 +2219,13 @@
 }
 
 /* 依据药丸复用研究面板那套色：知识条目按维度上色，序号跟着走。 */
-.research-agent-conversation .new-research__sources button[data-dimension='D1'] { --tone-ink: light-dark(#43639a, #95a5c0); }
-.research-agent-conversation .new-research__sources button[data-dimension='D2'] { --tone-ink: light-dark(#44745f, #9db9ad); }
-.research-agent-conversation .new-research__sources button[data-dimension='D3'] { --tone-ink: light-dark(#367083, #94b6c2); }
-.research-agent-conversation .new-research__sources button[data-dimension='D4'] { --tone-ink: light-dark(#985067, #bc9aa5); }
-.research-agent-conversation .new-research__sources button[data-dimension='D5'] { --tone-ink: light-dark(#8a6b2f, #c6b390); }
-.research-agent-conversation .new-research__sources button[data-dimension='D6'] { --tone-ink: light-dark(#695b91, #a59eb7); }
-.research-agent-conversation .new-research__sources button[data-dimension='D7'] { --tone-ink: light-dark(#925c49, #bda299); }
+.research-agent-conversation .new-research__sources button[data-dimension='D1'] { --tone-ink: var(--qx-dimension-ontology-ink); }
+.research-agent-conversation .new-research__sources button[data-dimension='D2'] { --tone-ink: var(--qx-dimension-practice-ink); }
+.research-agent-conversation .new-research__sources button[data-dimension='D3'] { --tone-ink: var(--qx-dimension-method-ink); }
+.research-agent-conversation .new-research__sources button[data-dimension='D4'] { --tone-ink: var(--qx-dimension-value-ink); }
+.research-agent-conversation .new-research__sources button[data-dimension='D5'] { --tone-ink: var(--qx-dimension-epistemology-ink); }
+.research-agent-conversation .new-research__sources button[data-dimension='D6'] { --tone-ink: var(--qx-dimension-tradition-ink); }
+.research-agent-conversation .new-research__sources button[data-dimension='D7'] { --tone-ink: var(--qx-dimension-history-ink); }
 
 .research-agent-conversation .new-research__sources button > b {
   color: var(--tone-ink, var(--app-muted));

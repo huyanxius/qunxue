@@ -40,6 +40,15 @@
   --qx-color-muted: var(--ui-color-muted);
   --qx-color-faint: var(--ui-color-faint);
 
+  /* 知识目录、阅读页与 Agent 引用共用七个维度的标识色；各自的底色和边线不变。 */
+  --qx-dimension-ontology-ink: light-dark(#43639a, #95a5c0);
+  --qx-dimension-practice-ink: light-dark(#44745f, #9db9ad);
+  --qx-dimension-method-ink: light-dark(#367083, #94b6c2);
+  --qx-dimension-value-ink: light-dark(#985067, #bc9aa5);
+  --qx-dimension-epistemology-ink: light-dark(#8a6b2f, #c6b390);
+  --qx-dimension-tradition-ink: light-dark(#695b91, #a59eb7);
+  --qx-dimension-history-ink: light-dark(#925c49, #bda299);
+
   --qx-color-rule: var(--ui-color-rule);
   --qx-color-rule-strong: var(--ui-color-rule-strong);
 
