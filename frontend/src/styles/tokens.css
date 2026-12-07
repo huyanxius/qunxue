@@ -149,6 +149,10 @@
   --qx-radius-feature: var(--ui-radius-dialog);
   --qx-radius-pill: var(--ui-radius-pill);
 
+  /* 键盘焦点共用几何令牌，页面仍可保留自己的焦点颜色。 */
+  --qx-focus-width: var(--ui-qunxue-focus-width);
+  --qx-focus-offset: var(--ui-qunxue-focus-offset);
+
   --qx-control-height: 36px;
   --qx-action-height: 42px;
   --qx-avatar-size: 40px;

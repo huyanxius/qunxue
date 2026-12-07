@@ -49,8 +49,8 @@
 .research-exchange__actions input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 /* The native file input stays accessible; show its keyboard focus on the visible label. */
 .research-exchange__actions label.qx-button:has(> input[type='file']:focus-visible) {
-  outline: 2px solid var(--focus-ring, var(--accent));
-  outline-offset: 4px;
+  outline: var(--qx-focus-width) solid var(--focus-ring, var(--accent));
+  outline-offset: var(--qx-focus-offset);
 }
 
 .research-exchange__notice {
