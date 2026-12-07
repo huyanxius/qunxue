@@ -1,9 +1,11 @@
 import type { ReactNode, Ref } from 'react'
 
+import { useAppLocale } from '../../i18n/appLocale'
 import type { AgentConversation } from '../../modules/research-agent'
 import type { ResearchCanvasNode, ResearchCanvasProjection } from '../../modules/research-workspace'
 import { ResearchAgentBot } from '../agent/ResearchAgentBot'
 import { ResearchMapIdleShader } from './ResearchMapIdleShader'
+import { getResearchMapCopy } from './researchMapCopy'
 import './research-map-canvas.css'
 
 export type ResearchMapCanvasProps = {
@@ -33,8 +35,9 @@ export function ResearchMapFrame({ canvasRef, empty, idleActions, children }: {
   idleActions?: ReactNode
   children: ReactNode
 }) {
+  const { surface } = getResearchMapCopy(useAppLocale().locale)
   return (
-    <section ref={canvasRef} className="research-map" aria-label="研究论证地图">
+    <section ref={canvasRef} className="research-map" aria-label={surface.label}>
       <div className={`research-map__canvas-wrap${empty ? ' is-empty' : ''}`}>
         {empty ? <ResearchMapIdleShader /> : null}
         {children}
@@ -42,9 +45,9 @@ export function ResearchMapFrame({ canvasRef, empty, idleActions, children }: {
           <div className="research-map__idle-state">
             <div className="research-map__idle-content">
               <ResearchAgentBot />
-              <div className="research-map__idle-note" aria-label="画布说明">
-                <h1>从一个社会学问题开始</h1>
-                <p>对话中形成的研究结构会在这里展开。</p>
+              <div className="research-map__idle-note" aria-label={surface.guidance}>
+                <h1>{surface.start}</h1>
+                <p>{surface.intro}</p>
                 {idleActions}
               </div>
             </div>
