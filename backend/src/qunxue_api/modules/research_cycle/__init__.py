@@ -13,7 +13,10 @@ from qunxue_api.modules.research_cycle.domain import (
     ResearchCycleService,
     ResearchCycleSnapshot,
 )
-from qunxue_api.modules.research_cycle.ports import ResearchCycleRepository
+from qunxue_api.modules.research_cycle.ports import (
+    ResearchCycleReplayConflict,
+    ResearchCycleRepository,
+)
 
 __all__ = [
     "CycleArchiveBasis",
@@ -26,6 +29,7 @@ __all__ = [
     "ReportingCoverageHint",
     "ReportingCoverageStatus",
     "ResearchCycleService",
+    "ResearchCycleReplayConflict",
     "ResearchCycleRepository",
     "ResearchCycleSnapshot",
 ]
