@@ -3,11 +3,11 @@ import json
 import re
 import threading
 from asyncio import sleep as async_sleep
-from collections.abc import AsyncGenerator, AsyncIterable, Callable, Mapping, Sequence
-from contextlib import asynccontextmanager, nullcontext, suppress
+from collections.abc import AsyncIterable, Callable, Mapping, Sequence
+from contextlib import nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import replace
-from typing import Any, Literal, cast
+from typing import Literal, cast
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
@@ -32,10 +32,10 @@ from pydantic_ai.messages import (
     TextPartDelta,
     UserPromptPart,
 )
-from pydantic_ai.models import ModelRequestParameters, StreamedResponse
+from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.providers.openai import OpenAIProvider
-from pydantic_ai.settings import ModelSettings, merge_model_settings
+from pydantic_ai.settings import merge_model_settings
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai.usage import UsageLimits
 
@@ -49,6 +49,10 @@ from qunxue_api.adapters.model import (
 )
 from qunxue_api.adapters.model.material_access import model_material_access_scope
 from qunxue_api.adapters.model.metering import MeteredOpenAIChatModel
+from qunxue_api.adapters.model.sdk_routed_response import (
+    RoutedSDKCompletion,
+    RoutedSDKResponseOpenAIChatModel,
+)
 from qunxue_api.adapters.research_agent.catalog_tools import (
     KnowledgeToolRegistry,
 )
@@ -502,7 +506,7 @@ def _insufficient_evidence_answer() -> str:
     )
 
 
-class _RetryingOpenAIChatModel(MeteredOpenAIChatModel):
+class _RetryingOpenAIChatModel(RoutedSDKResponseOpenAIChatModel):
     """Bridge Pydantic AI serialization onto the shared route executor."""
 
     def __init__(
@@ -515,46 +519,6 @@ class _RetryingOpenAIChatModel(MeteredOpenAIChatModel):
         super().__init__(*args, **kwargs)
         self._route_executor = route_executor
         self._endpoint_models = {"primary": self, **(fallback_models or {})}
-
-    async def request(
-        self,
-        messages: list[ModelMessage],
-        model_settings: ModelSettings | None,
-        model_request_parameters: ModelRequestParameters,
-    ) -> ModelResponse:
-        settings_token = _agent_model_settings_overrides.set(
-            cast(OpenAIChatModelSettings, dict(model_settings or {}))
-        )
-        try:
-            return await super().request(
-                messages,
-                model_settings,
-                model_request_parameters,
-            )
-        finally:
-            _agent_model_settings_overrides.reset(settings_token)
-
-    @asynccontextmanager
-    async def request_stream(
-        self,
-        messages: list[ModelMessage],
-        model_settings: ModelSettings | None,
-        model_request_parameters: ModelRequestParameters,
-        run_context: RunContext[Any] | None = None,
-    ) -> AsyncGenerator[StreamedResponse]:
-        settings_token = _agent_model_settings_overrides.set(
-            cast(OpenAIChatModelSettings, dict(model_settings or {}))
-        )
-        try:
-            async with super().request_stream(
-                messages,
-                model_settings,
-                model_request_parameters,
-                run_context,
-            ) as response:
-                yield response
-        finally:
-            _agent_model_settings_overrides.reset(settings_token)
 
     async def _completions_create(
         self,
@@ -574,12 +538,9 @@ class _RetryingOpenAIChatModel(MeteredOpenAIChatModel):
             agent_run_id=_uuid_correlation(correlation.get("agent_run_id")),
             capability="agent_completion",
         )
-        runtime_overrides = _runtime_model_settings(
-            primary_defaults=cast(OpenAIChatModelSettings, self.settings or {}),
-            prepared_settings=model_settings,
-        )
+        runtime_overrides = self._runtime_route_settings(model_settings)
 
-        async def attempt(endpoint: ModelEndpoint) -> ModelAttemptResult[object]:
+        async def attempt(endpoint: ModelEndpoint) -> ModelAttemptResult[RoutedSDKCompletion]:
             try:
                 model = self._endpoint_models[endpoint.endpoint_id]
             except KeyError as error:
@@ -607,7 +568,7 @@ class _RetryingOpenAIChatModel(MeteredOpenAIChatModel):
                 ) from error
             input_tokens, output_tokens = _completion_usage(value)
             return ModelAttemptResult(
-                value=value,
+                value=RoutedSDKCompletion(value, model, endpoint_settings),
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
             )
@@ -621,7 +582,8 @@ class _RetryingOpenAIChatModel(MeteredOpenAIChatModel):
             raise AgentModelRouteError.from_attempt(failure) from None
         except ModelRoutesUnavailable:
             raise AgentModelRouteError("agent_model_unavailable") from None
-        return routed.value
+        self._bind_route_completion(routed.value)
+        return routed.value.value
 
 
 class AgentModelRouteError(RuntimeError):
@@ -654,24 +616,6 @@ _agent_route_correlation: ContextVar[Mapping[str, UUID | None] | None] = Context
     "agent_route_correlation",
     default=None,
 )
-_agent_model_settings_overrides: ContextVar[OpenAIChatModelSettings | None] = ContextVar(
-    "agent_model_settings_overrides", default=None
-)
-
-
-def _runtime_model_settings(
-    *,
-    primary_defaults: OpenAIChatModelSettings,
-    prepared_settings: OpenAIChatModelSettings,
-) -> OpenAIChatModelSettings:
-    captured = _agent_model_settings_overrides.get()
-    if captured is not None:
-        return dict(captured)
-    return {
-        key: value
-        for key, value in prepared_settings.items()
-        if key not in primary_defaults or primary_defaults[key] != value
-    }
 
 
 class PydanticAIKnowledgeRunner:
