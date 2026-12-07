@@ -35,6 +35,12 @@ def cli(*args):
 results = {split: cli('--split', split) for split in ('calibration', 'test')}
 for control in ('sent-drift', 'drop-history', 'extra-read', 'wire-padding'):
     results[control] = cli('--split', 'test', '--control', control)
+for split in ('calibration', 'test'):
+    for control in (
+        'wire-wrong-origin', 'wire-missing-row', 'wire-duplicate-row', 'wire-malformed-row',
+        'result-wrong-origin', 'result-wrong-release',
+    ):
+        results[f'{split}-{control}'] = cli('--split', split, '--control', control)
 
 original = gate.runtime.PydanticAIKnowledgeRunner
 
@@ -128,7 +134,7 @@ def test_distinct_frozen_splits_pass_the_sent_request_gate(
     case = _case(result, 0)
     assert case["status"] == "evaluated"
     assert not case["failed_rules"] and not case["failed_budgets"]
-    assert case["rule_total"] == 10
+    assert case["rule_total"] == 12
     assert case["metrics"]["requests"] == requests
     assert case["metrics"]["read_dispatches"] == dispatches
     assert case["metrics"]["fixture_tokens"] == tokens
@@ -180,6 +186,63 @@ def test_discriminating_controls_and_unrelated_recipe_change(replay):
     padded = _case(replay["wire-padding"], 1)
     assert padded["observed_manifest"] == reference
     assert padded["failed_budgets"] == ["request_bytes"] and not padded["failed_rules"]
+
+
+@pytest.mark.parametrize("split", ("calibration", "test"))
+@pytest.mark.parametrize(
+    ("control", "failed_rule"),
+    [
+        ("wire-wrong-origin", "closed_read_history"),
+        ("wire-missing-row", "closed_read_history"),
+        ("wire-duplicate-row", "closed_read_history"),
+        ("wire-malformed-row", "closed_read_history"),
+        ("result-wrong-origin", "closed_citations"),
+        ("result-wrong-release", "release_origin"),
+    ],
+)
+def test_rejects_wrong_wire_and_returned_evidence(replay, split, control, failed_rule):
+    stock = _case(replay[split], 0)
+    case = _case(replay[f"{split}-{control}"], 1)
+    assert case["status"] == "evaluated"
+    assert case["observed_manifest"] == stock["observed_manifest"]
+    assert failed_rule in case["failed_rules"]
+    assert not case["failed_budgets"]
+    assert {k: v for k, v in case["metrics"].items() if k != "request_bytes"} == {
+        k: v for k, v in stock["metrics"].items() if k != "request_bytes"
+    }
+    if not control.startswith("wire-") or control == "wire-wrong-origin":
+        assert case["metrics"]["request_bytes"] == stock["metrics"]["request_bytes"]
+
+
+def test_wire_provenance_ignores_key_order_but_rejects_ambiguous_results(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    namespace = runpy.run_path(str(SCRIPT))
+    observe = namespace["_observed_read_history"]
+    search = namespace["SEARCH"]
+    evidence = namespace["_CATALOGUE_ROW"]
+    reordered = dict(reversed(evidence.items()))
+    messages = [
+        {
+            "role": "assistant",
+            "tool_calls": [{"id": "lookup", "function": {"name": search}}],
+        },
+        {"role": "tool", "tool_call_id": "lookup", "content": json.dumps([reordered])},
+    ]
+    assert observe(messages) == (search,)
+    assert observe([messages[0], {**messages[1], "tool_call_id": "different-call"}]) is None
+    duplicate_key = json.dumps(reordered)[:-1] + ', "knowledge_id": "fixture-entry"}'
+    assert observe([messages[0], {**messages[1], "content": "[" + duplicate_key + "]"}]) is None
+    assert observe([messages[0], {**messages[1], "content": "[{"}]) is None
+
+    read = namespace["READ"]
+    failed = namespace["_FAILED_READ"]
+    messages += [
+        {"role": "assistant", "tool_calls": [{"id": "read", "function": {"name": read}}]},
+        {"role": "tool", "tool_call_id": "read", "content": json.dumps(failed)},
+    ]
+    assert observe(messages) == (search, read)
+    messages[-1]["content"] = json.dumps(failed | {"knowledge_id": "fixture-other"})
+    assert observe(messages) is None
 
 
 def test_edited_frozen_budget_is_refused_without_a_report(replay):

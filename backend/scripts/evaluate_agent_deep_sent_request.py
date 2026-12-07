@@ -8,6 +8,7 @@ import hashlib
 import json
 import sys
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -26,9 +27,28 @@ SUITE_SHA256 = "89db8a0ba926b5bf98462f09077c50b1170a1854f1275f334b9322fbee199a1e
 HOST = "deep-policy-fixture.invalid"
 CITATION = "fixture:catalogue:from-search"
 ENTRY = "fixture-entry"
+RELEASE = "synthetic-release"
 FAILED_ENTRY = "knowledge_entry_not_found"
 SEARCH = "search_knowledge"
 READ = "read_knowledge_entry"
+_CATALOGUE_ROW = {
+    "citation_id": CITATION,
+    "knowledge_id": ENTRY,
+    "title": "合成目录条目",
+    "excerpt": "合成摘要",
+}
+_FAILED_READ = {
+    "error": FAILED_ENTRY,
+    "knowledge_id": ENTRY,
+    "message": "该合成条目当前不可用。",
+}
+_WIRE_CONTROLS = (
+    "wire-wrong-origin",
+    "wire-missing-row",
+    "wire-duplicate-row",
+    "wire-malformed-row",
+)
+_RESULT_CONTROLS = ("result-wrong-origin", "result-wrong-release")
 REVIEW_START = "当前阶段：复核证据并形成结论。"
 INVESTIGATE_START = "\n\n当前阶段：证据调查。"
 CONTINUE_START = "上一段因输出长度限制中断。"
@@ -53,7 +73,7 @@ class _Catalogue:
 
     def __init__(self, query):
         self.query = query
-        self.release = SimpleNamespace(knowledge_release_id="synthetic-release")
+        self.release = SimpleNamespace(knowledge_release_id=RELEASE)
         self.evidence = {}
         self.selected_evidence_ids = ()
         self.dispatched = []
@@ -67,25 +87,18 @@ class _Catalogue:
             raise AssertionError("unexpected_search_query")
         self.evidence[CITATION] = AgentEvidence(
             CITATION,
-            "合成目录条目",
+            _CATALOGUE_ROW["title"],
             "entry",
-            "合成摘要",
+            _CATALOGUE_ROW["excerpt"],
             knowledge_id=ENTRY,
         )
-        return [
-            {
-                "citation_id": CITATION,
-                "knowledge_id": ENTRY,
-                "title": "合成目录条目",
-                "excerpt": "合成摘要",
-            }
-        ]
+        return [_CATALOGUE_ROW.copy()]
 
     def read_knowledge_entry(self, knowledge_id):
         self.dispatched.append(READ)
         if knowledge_id != ENTRY or CITATION not in self.evidence:
             raise AssertionError("entry_read_without_catalogue_handoff")
-        return {"error": FAILED_ENTRY, "knowledge_id": ENTRY, "message": "该合成条目当前不可用。"}
+        return _FAILED_READ.copy()
 
     def select_evidence(self, ids):
         if any(key not in self.evidence for key in ids):
@@ -112,6 +125,32 @@ class _MissingPreviousPart(OpenAIChatModel):
                 if not (row["role"] == "assistant" and row.get("content") == self.partial)
             ]
         return mapped
+
+
+class _WrongCatalogueHistory(OpenAIChatModel):
+    """Change only the synthetic catalogue result at the SDK serialization boundary."""
+
+    def __init__(self, *args, control, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.control = control
+
+    async def _map_messages(self, *args, **kwargs):
+        mapped = await super()._map_messages(*args, **kwargs)
+        last = mapped[-1]
+        if last["role"] != "user" or not last["content"].startswith((REVIEW_START, CONTINUE_START)):
+            return mapped
+        replacement = {
+            "wire-wrong-origin": [_CATALOGUE_ROW | {"knowledge_id": "fixture-other"}],
+            "wire-missing-row": [],
+            "wire-duplicate-row": [_CATALOGUE_ROW, _CATALOGUE_ROW],
+            "wire-malformed-row": [CITATION],
+        }[self.control]
+        return [
+            {**row, "content": canonical(replacement).decode()}
+            if row["role"] == "tool" and CITATION in row["content"]
+            else row
+            for row in mapped
+        ]
 
 
 def _response(index, payload, fixture, *, text=None, tool=None, arguments=None, finish="stop"):
@@ -172,6 +211,40 @@ def _same_read_only_tools(payload, expected):
     return [definition["function"]["name"] for definition in payload["tools"]] == expected
 
 
+def _distinct_json_object(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("duplicate_fixture_evidence_key")
+    return value
+
+
+def _observed_read_history(messages):
+    """Return the ordered tools whose actual wire results match the frozen fixture."""
+    expected = {SEARCH: [_CATALOGUE_ROW], READ: _FAILED_READ}
+    try:
+        calls = [
+            (call["id"], call["function"]["name"])
+            for row in messages
+            if row["role"] == "assistant"
+            for call in row.get("tool_calls", ())
+        ]
+        results = [row for row in messages if row["role"] == "tool"]
+        if len(calls) != len(results) or len({call_id for call_id, _ in calls}) != len(calls):
+            return None
+        for (call_id, name), result in zip(calls, results, strict=True):
+            if (
+                not isinstance(call_id, str)
+                or not call_id
+                or result["tool_call_id"] != call_id
+                or json.loads(result["content"], object_pairs_hook=_distinct_json_object)
+                != expected[name]
+            ):
+                return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    return tuple(name for _, name in calls)
+
+
 def _evaluate(case, suite, control):
     fixture = suite["fixture"]
     tools = _Catalogue(case["query"])
@@ -189,26 +262,29 @@ def _evaluate(case, suite, control):
         messages = payload["messages"]
         user_message = next(row["content"] for row in reversed(messages) if row["role"] == "user")
         stage, fragment = _stage_and_fragment(user_message)
-        tool_history = [row["content"] for row in messages if row["role"] == "tool"]
         previous = [row.get("content") for row in messages if row["role"] == "assistant"]
+        earlier_review = any(item["stage"] == "review" for item in captures)
         earlier_continuation = any(item["stage"] == "continue" for item in captures)
+        read_history = _observed_read_history(messages)
+        expected_history = (SEARCH, READ) if truncate and earlier_review else (SEARCH,)
         captures.append(
             {
                 "stage": stage,
                 "authored": hashlib.sha256(fragment.encode()).hexdigest()
                 == suite["authored_stage_sha256"][stage],
                 "known_scope": _same_read_only_tools(payload, suite["read_only_tools"]),
-                "investigation_history": fixture["internal"] in previous
-                and any(CITATION in row for row in tool_history),
-                "failed_entry": any(FAILED_ENTRY in row for row in tool_history),
+                "investigation_history": fixture["internal"] in previous,
+                "closed_read_history": read_history == expected_history,
+                "failed_entry": read_history == (SEARCH, READ),
                 "previous_part": fixture["partial"] in previous,
                 "stream": payload.get("stream", False),
                 "bytes": len(request.content),
             }
         )
         idx = len(captures)
+        # Keep the scripted response sequence independent of the evidence assertions.
         if stage == "investigate":
-            if not tool_history:
+            if idx == 1:
                 return _response(
                     idx, payload, fixture, tool=SEARCH, arguments={"query": case["query"]}
                 )
@@ -216,7 +292,7 @@ def _evaluate(case, suite, control):
         if stage == "review":
             if not truncate:
                 return _response(idx, payload, fixture, text=fixture["short"])
-            if not captures[-1]["failed_entry"]:
+            if not earlier_review:
                 return _response(
                     idx, payload, fixture, tool=READ, arguments={"knowledge_id": ENTRY}
                 )
@@ -241,11 +317,12 @@ def _evaluate(case, suite, control):
         base_url=url, api_key="local-only-fixture", max_retries=0, http_client=connector
     )
     provider = OpenAIProvider(openai_client=client)
-    model = (
-        _MissingPreviousPart("fixture-model", provider=provider, partial=fixture["partial"])
-        if control == "drop-history"
-        else OpenAIChatModel("fixture-model", provider=provider)
-    )
+    if control == "drop-history":
+        model = _MissingPreviousPart("fixture-model", provider=provider, partial=fixture["partial"])
+    elif control in _WIRE_CONTROLS:
+        model = _WrongCatalogueHistory("fixture-model", provider=provider, control=control)
+    else:
+        model = OpenAIChatModel("fixture-model", provider=provider)
     override_fragment = nullcontext()
     if control == "sent-drift":
         review = runtime._DEEP_REVIEW_PREFIX.replace(
@@ -277,6 +354,16 @@ def _evaluate(case, suite, control):
     finally:
         asyncio.run(connector.aclose())
 
+    if control == "result-wrong-origin":
+        result = replace(
+            result,
+            citations=tuple(
+                replace(item, knowledge_id="fixture-other") for item in result.citations
+            ),
+        )
+    elif control == "result-wrong-release":
+        result = replace(result, release_id="other-fixture-release")
+
     stages = [item["stage"] for item in captures]
     expected = ["investigate", "investigate", "review"]
     expected_events = [(SEARCH, "started", None), (SEARCH, "finished", None)]
@@ -292,6 +379,9 @@ def _evaluate(case, suite, control):
         "investigation_handoff": all(
             item["investigation_history"] for item in captures if item["stage"] != "investigate"
         ),
+        "closed_read_history": all(
+            item["closed_read_history"] for item in captures if item["stage"] != "investigate"
+        ),
         "precise_read_dispatch": tools.dispatched == ([SEARCH, READ] if truncate else [SEARCH]),
         "read_events": events == expected_events,
         "continuation_keeps_failure_and_partial": all(
@@ -301,7 +391,10 @@ def _evaluate(case, suite, control):
         ),
         "reviewed_stream_only": "".join(visible) == result.answer == final
         and all(item["stream"] == (item["stage"] != "investigate") for item in captures),
-        "closed_citations": tuple(item.citation_id for item in result.citations) == (CITATION,),
+        "closed_citations": tuple(
+            (item.citation_id, item.kind, item.knowledge_id) for item in result.citations
+        ) == ((CITATION, "entry", ENTRY),),
+        "release_origin": result.release_id == RELEASE,
     }
     metrics = {
         "requests": len(captures),
@@ -328,7 +421,11 @@ def main(argv=None):
     parser.add_argument("--suite", type=Path, default=SUITE)
     parser.add_argument("--split", choices=("calibration", "test"), default="test")
     parser.add_argument(
-        "--control", choices=("sent-drift", "drop-history", "extra-read", "wire-padding")
+        "--control",
+        choices=(
+            "sent-drift", "drop-history", "extra-read", "wire-padding",
+            *_WIRE_CONTROLS, *_RESULT_CONTROLS,
+        ),
     )
     args = parser.parse_args(argv)
     try:
