@@ -1001,14 +1001,11 @@ class PydanticAIKnowledgeRunner:
                 return ""
             checkpoint = getattr(ctx.deps, "agent_run_checkpoint", {})
             if _receipt_managed_theory_plan(ctx.deps):
-                # Do not echo a retired write or its obsolete arguments to the
-                # model during recovery. The persisted transcript is unchanged.
+                # Project the old tool contract only for the resumed model.
+                # The stored checkpoint remains the complete audit record.
                 checkpoint = {
                     **checkpoint,
-                    "tool_summary": [
-                        item for item in checkpoint.get("tool_summary", ())
-                        if isinstance(item, dict) and item.get("tool") != _LEGACY_THEORY_PLAN_SAVE
-                    ],
+                    "tool_summary": _receipt_model_tool_summary(checkpoint.get("tool_summary", ())),
                 }
             if not checkpoint.get("partial_answer") and not checkpoint.get("tool_summary"):
                 return ""
@@ -2255,7 +2252,11 @@ class PydanticAIKnowledgeRunner:
                 error=str(result["error"]) if result.get("error") else None,
             )
         )
-        return _model_write_receipt(result) if previous is not None else result
+        if previous is not None:
+            return _model_write_receipt(result)
+        if _receipt_managed_theory_plan(ctx.deps):
+            return _receipt_model_workflow_output(tool_name, result)
+        return result
 
     def _run_analysis_tool(
         self,
@@ -3486,6 +3487,28 @@ def _prepare_research_handoff_tool(
 
 def _receipt_managed_theory_plan(tools: AgentToolContext) -> bool:
     return getattr(tools, "theory_plan_requires_human_receipt", False) is True
+
+
+def _receipt_model_workflow_output(
+    tool: object, output: dict[str, object]
+) -> dict[str, object]:
+    if tool != "get_research_workflow_state" or "pending_theory_plan" not in output:
+        return output
+    return {key: value for key, value in output.items() if key != "pending_theory_plan"}
+
+
+def _receipt_model_tool_summary(entries: Sequence[object]) -> list[dict[str, object]]:
+    summary = []
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("tool") == _LEGACY_THEORY_PLAN_SAVE:
+            continue
+        output = entry.get("output")
+        if isinstance(output, dict):
+            model_output = _receipt_model_workflow_output(entry.get("tool"), output)
+            if model_output is not output:
+                entry = {**entry, "output": model_output}
+        summary.append(entry)
+    return summary
 
 
 def _prepare_document_tool(
