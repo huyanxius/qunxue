@@ -50,6 +50,7 @@ from qunxue_api.modules.research_materials import (
     MaterialListBoundary,
     MaterialListSource,
     MaterialMediaRange,
+    MaterialNotFound,
     MaterialParseVersion,
     MaterialReparseRequest,
     MaterialStatus,
@@ -680,6 +681,36 @@ class SqliteResearchMaterialRepository:
             idempotency_key=winner.idempotency_key,
             created_at=_utc(winner.created_at),
         )
+
+    def reserve_and_begin_transcription(
+        self,
+        material_id: UUID,
+        *,
+        user_id: UUID,
+        task_id: UUID,
+        idempotency_key: str,
+        parse_id: UUID,
+        now: datetime,
+        expected_current_version: int | None,
+    ) -> MaterialReparseRequest:
+        # In sqlite3 legacy mode a SELECT does not BEGIN. A standalone SAVEPOINT
+        # would commit on RELEASE before the application commits admission.
+        connection = self._session.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        with self._session.begin_nested():
+            request = self.reserve_reparse(
+                material_id, user_id=user_id, task_id=task_id,
+                idempotency_key=idempotency_key, parse_id=parse_id, now=now,
+            )
+            if request.parse_id == parse_id:
+                material = self.begin_reparse(
+                    material_id, user_id=user_id, task_id=task_id,
+                    parse_id=parse_id, now=now, expected_current_version=expected_current_version,
+                )
+                if material is None:
+                    raise MaterialNotFound(str(material_id))
+            return request
 
     def save_parse(self, parsed: MaterialParseVersion) -> MaterialParseVersion:
         material_row = self._session.scalar(
