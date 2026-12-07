@@ -9,7 +9,7 @@ import {
   useNavigate,
   useParams,
 } from 'react-router'
-import { lazy, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 
 import {
   AccountSettingsPage,
@@ -42,9 +42,7 @@ import { ErrorState } from '../ui/FeedbackStates'
 import { NotFoundRoute, ResearchRouteBoundary, SessionRecoveryState } from './RouteFeedback'
 import { RouteMotionSurface } from './route-motion'
 import { SettingsModal } from './ui/SettingsModal'
-
-// Materials and its UI pilot stay behind the route instead of growing the startup bundle.
-const ResearchMaterialsPage = lazy(() => import('./research/ResearchMaterialsPage').then(({ ResearchMaterialsPage }) => ({ default: ResearchMaterialsPage })))
+import { ResearchMaterialsEntry } from './research/ResearchMaterialsEntry'
 
 export type SessionState =
   | { status: 'loading' }
@@ -203,7 +201,7 @@ function ResearchMaterialsRoute({ userId }: { userId: string | null }) {
   )
   return destination
     ? <Navigate replace to={destination} />
-    : <ResearchMaterialsPage userId={userId} />
+    : <ResearchMaterialsEntry userId={userId} />
 }
 
 function ProtectedRoute({
