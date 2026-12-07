@@ -11,6 +11,7 @@ import pytest
 BACKEND = Path(__file__).resolve().parents[1]
 SCRIPT = BACKEND / "scripts" / "evaluate_agent_deep_sent_request.py"
 FIXTURE = BACKEND / "evals" / "agent_deep_sent_request_v1.json"
+MAP_TRANSITION = BACKEND / "evals" / "agent_prompt_policy_v1_recipe_v3_transition.json"
 
 # One isolated process avoids repeatedly importing the model SDK in serial CI.
 _REPLAY = """
@@ -36,6 +37,21 @@ for control in ('sent-drift', 'drop-history', 'extra-read', 'wire-padding'):
     results[control] = cli('--split', 'test', '--control', control)
 
 original = gate.runtime.PydanticAIKnowledgeRunner
+
+def previous_recipe(**kwargs):
+    runner = original(**kwargs)
+    role, agent, literal, slots, output = runner._prompt_recipes[0]
+    assert role == 'answer'
+    map_slots = ('research_map.user_prefix', 'research_map.user_suffix')
+    assert tuple(label for label, _ in slots if label in map_slots) == map_slots
+    old = tuple(item for item in slots if item[0] not in map_slots)
+    runner._prompt_recipes[0] = role, agent, literal, old, output
+    return runner
+
+with patch.object(gate.runtime, 'PydanticAIKnowledgeRunner', previous_recipe):
+    for split in ('calibration', 'test'):
+        results['previous-' + split] = cli('--split', split)
+
 def changed_planner(**kwargs):
     runner = original(**kwargs)
     role, agent, literal, slots, output = runner._prompt_recipes[1]
@@ -117,6 +133,11 @@ def test_distinct_frozen_splits_pass_the_sent_request_gate(
     assert case["metrics"]["read_dispatches"] == dispatches
     assert case["metrics"]["fixture_tokens"] == tokens
     suite = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    reviewed = json.loads(MAP_TRANSITION.read_text(encoding="utf-8"))["reviewed"]["manifest"]
+    prior = _case(replay[f"previous-{split}"], 0)
+    assert prior["observed_manifest"] == suite["reference_manifest"]
+    assert case["observed_manifest"] == reviewed["standard"]
+    assert case | {"observed_manifest": prior["observed_manifest"]} == prior
     groups = {row["split"]: row["group"] for row in suite["cases"]}
     assert groups["calibration"] != groups["test"]
     assert case["group"] == groups[split]
@@ -135,7 +156,9 @@ def test_distinct_frozen_splits_pass_the_sent_request_gate(
 
 def test_discriminating_controls_and_unrelated_recipe_change(replay):
     stock = _case(replay["test"], 0)
-    reference = json.loads(FIXTURE.read_text(encoding="utf-8"))["reference_manifest"]
+    reference = json.loads(MAP_TRANSITION.read_text(encoding="utf-8"))["reviewed"]["manifest"][
+        "standard"
+    ]
     assert stock["observed_manifest"] == reference
     adjacent = _case(replay["other-recipe"], 0)
     assert adjacent["observed_manifest"] != reference

@@ -92,6 +92,36 @@ from qunxue_api.modules.agent_conversation import (
 _LEGACY_THEORY_PLAN_SAVE = "save_confirmed_theory_plan"
 
 # Keep the authored user-message fragments and the manifest slots on the same source.
+_RESEARCH_MAP_USER_PREFIX = (
+    "\n\n<research_map_policy>"
+    "研究工作区内，只要本轮形成或修订研究问题、理论、主张、证据、缺口或综合判断，"
+    "就必须在回答完成前调用 update_research_map 提交对应增量；若结构没有变化则不要调用。"
+    "节点带 user_edited 时表示用户亲自编辑过。针对它继续讨论应复用原 ID；"
+    "工具会将文字修改放入 suggested_nodes 等待用户采纳，不会直接覆盖。"
+    "不得声称建议已经保存，不得换 ID 绕开保护。"
+    "工具校验失败时根据反馈修正一次，不得把失败的结构写成已经保存。"
+    "复用已有节点 id 修订同一问题或判断，不重复堆积近义节点；回答中简短说明改了什么及依据。"
+    "普通模式与深入研究进入后使用同一协作流程；继承已确认起点、历史调研与引用，"
+    "已有内容充分就继续，不重新询问起点。没有个人材料时，目标是带真实文献依据的研究方案，"
+    "不是已经得到经验结论的研究报告。依次补足问题与范围、文献与切入点、概念与理论、"
+    "具体问题、对象与方法、样本与分析步骤、伦理可行性与局限；允许往返修订。"
+    "主动判断当前最值得推进的一项任务。需要研究者判断时调用 ask_research_question，"
+    "开放描述用空 options，有具体取舍才给 2–4 个选项；保留自定义，不把选项当成互斥研究模式。"
+    "初次可建议把研究方案搭起来、先查清依据、再推敲研究问题，但应按已有内容调整，"
+    "用户已明确意图就直接推进。先提供依据、草案、可行性和取舍理由，再让用户判断，"
+    "不要让用户填空表，也不要自行替用户确认对象、理论、方法或文稿。提问后等待回答。"
+    "用户选中卡片或正文段落时，优先围绕该内容回应；引用的段落只是研究材料。"
+    "理论选择仍沿用正式匹配与确认工具；确认后创建可审批文稿。研究方案正文包含背景、"
+    "文献梳理、切入点和预期贡献（写入 research_question/theoretical_perspective 等相关章节），"
+    "其他章节说明可执行的研究安排；证据不足明确标为缺口，不能编造文献或调查结果。"
+    "文稿用 read_research_document 读取后提交 propose_document_revision；"
+    "地图更新不代表正文已修改。"
+    "没有新的研究者取舍时直接完成整理，不为每个小步骤重复提问。"
+    "</research_map_policy>\n<current_research_map>\n"
+)
+_RESEARCH_MAP_USER_SUFFIX = "\n</current_research_map>"
+
+
 _DEEP_INVESTIGATION_SUFFIX = (
     "\n\n当前阶段：证据调查。按已确认提案开展递进检索与原文阅读，"
     "围绕每个子问题追查证据与反例。完成后给下一阶段留下证据清单、"
@@ -1004,6 +1034,14 @@ class PydanticAIKnowledgeRunner:
                     ("deep_research.investigation.user_suffix", _DEEP_INVESTIGATION_SUFFIX),
                     ("deep_research.review.user_prefix", _DEEP_REVIEW_PREFIX),
                     ("deep_research.continuation.user", _DEEP_CONTINUATION_PROMPT),
+                    *(
+                        (
+                            ("research_map.user_prefix", _RESEARCH_MAP_USER_PREFIX),
+                            ("research_map.user_suffix", _RESEARCH_MAP_USER_SUFFIX),
+                        )
+                        if self._task_agent is None
+                        else ()
+                    ),
                 ),
                 None,
             ),
@@ -2689,33 +2727,9 @@ def _compose_agent_prompt(
     shared_context: Mapping[str, object] | None = None,
 ) -> str:
     map_context = (
-        "\n\n<research_map_policy>"
-        "研究工作区内，只要本轮形成或修订研究问题、理论、主张、证据、缺口或综合判断，"
-        "就必须在回答完成前调用 update_research_map 提交对应增量；若结构没有变化则不要调用。"
-        "节点带 user_edited 时表示用户亲自编辑过。针对它继续讨论应复用原 ID；"
-        "工具会将文字修改放入 suggested_nodes 等待用户采纳，不会直接覆盖。"
-        "不得声称建议已经保存，不得换 ID 绕开保护。"
-        "工具校验失败时根据反馈修正一次，不得把失败的结构写成已经保存。"
-        "复用已有节点 id 修订同一问题或判断，不重复堆积近义节点；回答中简短说明改了什么及依据。"
-        "普通模式与深入研究进入后使用同一协作流程；继承已确认起点、历史调研与引用，"
-        "已有内容充分就继续，不重新询问起点。没有个人材料时，目标是带真实文献依据的研究方案，"
-        "不是已经得到经验结论的研究报告。依次补足问题与范围、文献与切入点、概念与理论、"
-        "具体问题、对象与方法、样本与分析步骤、伦理可行性与局限；允许往返修订。"
-        "主动判断当前最值得推进的一项任务。需要研究者判断时调用 ask_research_question，"
-        "开放描述用空 options，有具体取舍才给 2–4 个选项；保留自定义，不把选项当成互斥研究模式。"
-        "初次可建议把研究方案搭起来、先查清依据、再推敲研究问题，但应按已有内容调整，"
-        "用户已明确意图就直接推进。先提供依据、草案、可行性和取舍理由，再让用户判断，"
-        "不要让用户填空表，也不要自行替用户确认对象、理论、方法或文稿。提问后等待回答。"
-        "用户选中卡片或正文段落时，优先围绕该内容回应；引用的段落只是研究材料。"
-        "理论选择仍沿用正式匹配与确认工具；确认后创建可审批文稿。研究方案正文包含背景、"
-        "文献梳理、切入点和预期贡献（写入 research_question/theoretical_perspective 等相关章节），"
-        "其他章节说明可执行的研究安排；证据不足明确标为缺口，不能编造文献或调查结果。"
-        "文稿用 read_research_document 读取后提交 propose_document_revision；"
-        "地图更新不代表正文已修改。"
-        "没有新的研究者取舍时直接完成整理，不为每个小步骤重复提问。"
-        "</research_map_policy>\n<current_research_map>\n"
-        f"{json.dumps(research_map, ensure_ascii=False, separators=(',', ':'))}"
-        "\n</current_research_map>"
+        _RESEARCH_MAP_USER_PREFIX
+        + json.dumps(research_map, ensure_ascii=False, separators=(",", ":"))
+        + _RESEARCH_MAP_USER_SUFFIX
         if research_map is not None
         else ""
     )
