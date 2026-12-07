@@ -77,6 +77,7 @@ export function useConversationAttachments({
   const [materials, setMaterials] = useState<MaterialLists>({ available: [], attached: [] })
   const { available: availableMaterials, attached: attachedMaterials } = materials
   const attachmentStatusReads = useRef(new Set<AttachmentStatusRead>())
+  const latestAttachmentRead = useRef(new Map<string, AttachmentStatusRead>())
   const materialContextKey = useRef<string | null>(null)
   const uploadTaskId = useRef<string | null>(null)
   const [materialUploading, setMaterialUploading] = useState(false)
@@ -227,9 +228,11 @@ export function useConversationAttachments({
 
   useEffect(() => {
     const reads = attachmentStatusReads.current
+    const latest = latestAttachmentRead.current
     return () => {
       for (const read of reads) read.controller.abort()
       reads.clear()
+      latest.clear()
     }
   }, [])
 
@@ -238,48 +241,54 @@ export function useConversationAttachments({
     const generation = conversationLoadGeneration.current
     // Regrouping the polling batch must not abort requests for materials that
     // remain attached to this visit. Only release reads without that owner.
+    const latest = latestAttachmentRead.current
+    for (const [key, read] of latest) {
+      if (read.generation !== generation || !attachedKeys.has(key)) latest.delete(key)
+    }
     for (const read of attachmentStatusReads.current) {
       if (read.generation === generation && attachedKeys.has(read.key)) continue
       attachmentStatusReads.current.delete(read)
       read.controller.abort()
     }
-  }, [attachedMaterialKeys, conversationLoadGeneration])
+  }, [attachedMaterialKeys, conversationId, conversationLoadGeneration, taskId])
 
   useEffect(() => {
     if (!pendingAttachedMaterials) return undefined
-    let active = true
     let running = false
     const refresh = async () => {
       if (running) return
       running = true
       const generation = conversationLoadGeneration.current
       const reads = attachmentStatusReads.current
-      const results = await Promise.allSettled(pendingAttachedMaterials.split(',').map(async (key) => {
+      const latest = latestAttachmentRead.current
+      await Promise.allSettled(pendingAttachedMaterials.split(',').map(async (key) => {
         const [sourceTaskId, materialId] = key.split('/')
         const controller = new AbortController()
         const read = { key, generation, controller }
         reads.add(read)
+        latest.set(key, read)
+        const ownsResult = () => !controller.signal.aborted
+          && generation === conversationLoadGeneration.current
+          && latest.get(key) === read
         try {
           const observed = await getAgentAttachmentMaterial(sourceTaskId, materialId, controller.signal)
-          return !controller.signal.aborted && materialKey(observed) === key ? observed : null
+          if (!ownsResult() || materialKey(observed) !== key) return
+          // The attached source owns each result, not the batch that scheduled it.
+          // A newer check, detachment, or another visit still revokes this result.
+          setMaterials((current) => {
+            if (!ownsResult() || !current.attached.some((item) => materialKey(item) === key)) return current
+            const available = reconcileReadiness(current.available, [observed])
+            const attached = reconcileReadiness(current.attached, [observed])
+            return available === current.available && attached === current.attached ? current : { available, attached }
+          })
         } finally {
           reads.delete(read)
         }
       }))
       running = false
-      if (!active || generation !== conversationLoadGeneration.current) return
-      setMaterials((current) => {
-        const selectedKeys = new Set(current.attached.map(materialKey))
-        const observed = results.flatMap((result) => result.status === 'fulfilled'
-          && result.value && selectedKeys.has(materialKey(result.value)) ? [result.value] : [])
-        if (!observed.length) return current
-        const available = reconcileReadiness(current.available, observed)
-        const attached = reconcileReadiness(current.attached, observed)
-        return available === current.available && attached === current.attached ? current : { available, attached }
-      })
     }
     const timer = window.setInterval(() => { void refresh() }, 1000)
-    return () => { active = false; window.clearInterval(timer) }
+    return () => window.clearInterval(timer)
   }, [conversationLoadGeneration, pendingAttachedMaterials])
 
   return {

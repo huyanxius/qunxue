@@ -562,6 +562,42 @@ describe('the current picker and selected attachment share the same parsing obse
   })
 
 
+  it('uses retained pending attachment results immediately after another attachment is removed', async () => {
+    const { pendingUploads, pendingDetails, writes } = fakeTransport()
+    const { container } = mount('personal')
+    const keptFile = '仍选中的附件.txt'
+    const keptId = 'still-selected'
+    const kept = (phase: 'queued' | 'ready') => observedAttachment(phase, undefined, {
+      material_id: keptId, filename: keptFile, ingestion_job_id: 'still-selected-job',
+    })
+    await screen.findByText('一段用于选择材料的合成对话。')
+    await chooseUpload(container, WAITING_FILE, keptFile)
+    await waitFor(() => expect(pendingUploads).toHaveLength(1))
+    await emit(pendingUploads[0], json(observedAttachment('queued'), 201))
+    await waitFor(() => expect(pendingUploads).toHaveLength(2))
+    await emit(pendingUploads[1], json(kept('queued'), 201))
+    fireEvent.change(screen.getByRole('textbox', { name: '问社会学 Agent' }), { target: { value: '概括还选中的附件。' } })
+    await waitFor(() => expect(pendingDetails).toHaveLength(2), { timeout: 3200 })
+    const firstA = pendingDetails.find(read => read.url.endsWith('/' + WAITING_ID))!
+    const firstB = pendingDetails.find(read => read.url.endsWith('/' + keptId))!
+
+    fireEvent.click(screen.getByRole('button', { name: '移除附件 ' + WAITING_FILE }))
+    expect(screen.queryByText(WAITING_FILE, { exact: true })).not.toBeInTheDocument()
+    expect(firstA.signal.aborted).toBe(true)
+    expect(firstB.signal.aborted).toBe(false)
+    await emit(firstB, json(kept('ready')))
+    expect(sendQuestion()).toBeEnabled()
+    expect(pendingDetails).toHaveLength(2)
+    await emit(firstA, json(observedAttachment('ready')))
+    expect(sendQuestion()).toBeEnabled()
+    expect(pendingUploads.every(read => !read.signal.aborted)).toBe(true)
+    expect(writes).toEqual([
+      'POST /api/agent/material-context',
+      'POST /api/research-tasks/' + FIRST_TASK + '/materials',
+      'POST /api/research-tasks/' + FIRST_TASK + '/materials',
+    ])
+  })
+
   it.each([403, 404])('cancels only the detached polling read and preserves the %i current response and retry', async (denied) => {
     const { pendingUploads, pendingDetails, writes } = fakeTransport()
     const { container } = mount('personal')
@@ -604,6 +640,59 @@ describe('the current picker and selected attachment share the same parsing obse
     expect(firstB.signal.aborted).toBe(false)
     await emit(firstB, json({ ...kept('queued'), updated_at: '2026-12-02T05:00:00Z' }))
     expect(sendQuestion()).toBeEnabled()
+    expect(screen.queryByText(WAITING_FILE, { exact: true })).not.toBeInTheDocument()
+    expect(pendingUploads.every(read => !read.signal.aborted)).toBe(true)
+    expect(writes).toEqual([
+      'POST /api/agent/material-context',
+      'POST /api/research-tasks/' + FIRST_TASK + '/materials',
+      'POST /api/research-tasks/' + FIRST_TASK + '/materials',
+    ])
+  })
+
+  it.each([403, 404])('rejects a retained read after a newer %i and waits for the next valid result', async (denied) => {
+    const { pendingUploads, pendingDetails, writes } = fakeTransport()
+    const { container } = mount('personal')
+    const keptFile = '仍选中的附件.txt'
+    const keptId = 'still-selected'
+    const kept = (phase: 'queued' | 'ready') => observedAttachment(phase, undefined, {
+      material_id: keptId, filename: keptFile, ingestion_job_id: 'still-selected-job',
+    })
+    await screen.findByText('一段用于选择材料的合成对话。')
+    await chooseUpload(container, WAITING_FILE, keptFile)
+    await waitFor(() => expect(pendingUploads).toHaveLength(1))
+    await emit(pendingUploads[0], json(observedAttachment('queued'), 201))
+    await waitFor(() => expect(pendingUploads).toHaveLength(2))
+    await emit(pendingUploads[1], json(kept('queued'), 201))
+    fireEvent.change(screen.getByRole('textbox', { name: '问社会学 Agent' }), { target: { value: '概括还选中的附件。' } })
+    await waitFor(() => expect(pendingDetails).toHaveLength(2), { timeout: 3200 })
+    const firstA = pendingDetails.find(read => read.url.endsWith('/' + WAITING_ID))!
+    const firstB = pendingDetails.find(read => read.url.endsWith('/' + keptId))!
+
+    fireEvent.click(screen.getByRole('button', { name: '移除附件 ' + WAITING_FILE }))
+    expect(screen.queryByText(WAITING_FILE, { exact: true })).not.toBeInTheDocument()
+    expect(firstA.signal.aborted).toBe(true)
+    expect(firstB.signal.aborted).toBe(false)
+    await waitFor(() => expect(pendingDetails).toHaveLength(3), { timeout: 3200 })
+    expect(pendingDetails[2].url).toBe(firstB.url)
+    expect(pendingDetails[2].signal.aborted).toBe(false)
+
+    // Even if an adapter returns an abandoned body, neither that body nor the
+    // previous polling batch may replace the current selection.
+    await emit(firstA, json(observedAttachment('ready')))
+    await emit(pendingDetails[2], json({ error: { code: denied === 403 ? 'forbidden' : 'not_found', message: '当前读取被拒绝' } }, denied))
+    expect(sendQuestion()).toBeDisabled()
+    expect(screen.getByText('等待解析')).toBeVisible()
+    expect(screen.queryByText('当前读取被拒绝')).not.toBeInTheDocument()
+    // Earlier success may not supersede a newer denied read for the same key.
+    await emit(firstB, json(kept('ready')))
+    expect(sendQuestion()).toBeDisabled()
+    expect(screen.getByText('等待解析')).toBeVisible()
+    await waitFor(() => expect(pendingDetails).toHaveLength(4), { timeout: 3200 })
+    expect(pendingDetails.slice(1).map(read => read.url)).toEqual(Array(3).fill(firstB.url))
+    expect(pendingDetails[3].signal.aborted).toBe(false)
+    await emit(pendingDetails[3], json(kept('ready')))
+    expect(sendQuestion()).toBeEnabled()
+    expect(firstB.signal.aborted).toBe(false)
     expect(screen.queryByText(WAITING_FILE, { exact: true })).not.toBeInTheDocument()
     expect(pendingUploads.every(read => !read.signal.aborted)).toBe(true)
     expect(writes).toEqual([
