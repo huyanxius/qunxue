@@ -1,9 +1,11 @@
+import { useAppLocale } from '../../i18n/appLocale'
 import { prefersReducedMotion } from '../../styles/appearanceSubscriptions'
 import { BrandLoading } from '../../ui/BrandLoading'
 import {
   ArrowUpRightIcon,
   CrosshairIcon,
   ListBulletsIcon,
+  GraphIcon,
   QuestionIcon, EyeIcon, BooksIcon, TargetIcon, WarningCircleIcon, IntersectIcon, FileTextIcon,
   ArrowsClockwiseIcon, ArrowsOutIcon,
   QuotesIcon,
@@ -40,6 +42,7 @@ import { arrangeResearchCanvas, researchCanvasStages, CANVAS_CARD_SIZE, CANVAS_C
 import { canvasSuggestions } from '../../modules/research-agent'
 import { CanvasCardEditor, type CanvasCardDraft } from './CanvasCardEditor'
 import type { ResearchMapCanvasProps } from './ResearchMapFrame'
+import { getResearchMapCopy } from './researchMapCopy'
 
 type ArgumentNodeData = {
   node: ResearchCanvasNode
@@ -61,36 +64,10 @@ function fitCanvasView(flow: ReactFlowInstance<ArgumentFlowNode, Edge> | null, o
 const EMPTY_EXPANDED_NODE_CONTENT: Readonly<Record<string, ReactNode>> = {}
 const ExpandedNodeContentContext = createContext<Readonly<Record<string, ReactNode>>>(EMPTY_EXPANDED_NODE_CONTENT)
 
-const kindLabels: Record<ResearchCanvasNodeKind, string> = {
-  question: '研究问题',
-  phenomenon: '核心现象',
-  theory: '理论视角',
-  claim: '核心主张',
-  evidence: '经验依据',
-  gap: '证据缺口',
-  synthesis: '阶段综合',
-  document: '研究章节',
-}
-
-const nodeStatusLabels: Record<ResearchCanvasNode['status'], string> = {
-  developing: '形成中',
-  grounded: '已有依据',
-  open: '待处理',
-  verified: '已核验',
-  challenged: '有争议',
-  complete: '已完成',
-}
-
-const relationLabels: Record<ResearchCanvasEdge['relation'], string> = {
-  explains: '解释',
-  supports: '支持',
-  challenges: '质疑',
-  derives: '推导',
-  refines: '细化',
-}
-
 const kindIcons = { question: QuestionIcon, phenomenon: EyeIcon, theory: BooksIcon, claim: TargetIcon,
   evidence: QuotesIcon, gap: WarningCircleIcon, synthesis: IntersectIcon, document: FileTextIcon }
+
+const nodeKinds = Object.keys(kindIcons) as ResearchCanvasNodeKind[]
 
 function CardHandles() {
   return <>{[Position.Left, Position.Right, Position.Top, Position.Bottom].map(position => <span key={position}>
@@ -100,11 +77,12 @@ function CardHandles() {
 }
 
 function ArgumentNode({ data, selected }: NodeProps<ArgumentFlowNode>) {
+  const copy = getResearchMapCopy(useAppLocale().locale)
   const { node } = data
   const expandedContent = useContext(ExpandedNodeContentContext)[node.id]
   const Icon = kindIcons[node.kind]
   if (data.stage !== undefined) {
-    const stage = researchCanvasStages[data.stage]
+    const stage = copy.stage(researchCanvasStages[data.stage])
     return <div className="research-map__stage"><span>0{data.stage + 1}</span><div><h2>{stage.title}</h2><p>{stage.description}</p></div></div>
   }
   if (expandedContent) {
@@ -116,19 +94,24 @@ function ArgumentNode({ data, selected }: NodeProps<ArgumentFlowNode>) {
       </article>
     )
   }
+  const activity = data.hasSuggestion ? copy.node.suggestion
+    : node.userEdited ? copy.node.edited
+      : node.citationIds.length ? copy.node.evidenceCount(node.citationIds.length)
+        : node.kind === 'gap' ? copy.node.missingEvidence
+          : node.kind === 'document' ? copy.node.openDocument : copy.node.inProgress
   return (
     <article className={`research-argument-node is-${node.kind} ${selected ? 'is-selected' : ''}`}>
       <CardHandles />
       <NodeToolbar isVisible={selected} position={Position.Top} offset={10}>
         <div className="research-argument-node__toolbar">
-          <button type="button" className="nodrag" onClick={() => data.onFocus(node)}><CrosshairIcon size={13} />聚焦</button>
-          <button type="button" className="nodrag" onClick={() => data.onContinue(node)}>继续研究<ArrowUpRightIcon size={13} /></button>
+          <button type="button" className="nodrag" onClick={() => data.onFocus(node)}><CrosshairIcon size={13} />{copy.node.focus}</button>
+          <button type="button" className="nodrag" onClick={() => data.onContinue(node)}>{copy.node.continue}<ArrowUpRightIcon size={13} /></button>
         </div>
       </NodeToolbar>
-      <div className="research-argument-node__meta"><span><Icon size={16} />{kindLabels[node.kind]}</span></div>
+      <div className="research-argument-node__meta"><span><Icon size={16} />{copy.node.kinds[node.kind]}</span></div>
       <h3>{node.title}</h3>
       {node.summary ? <p>{node.summary}</p> : null}
-      <footer><span>{nodeStatusLabels[node.status]}</span><span>{data.hasSuggestion ? '有改写建议' : node.userEdited ? '你已修改' : node.citationIds.length ? `${node.citationIds.length} 条依据` : node.kind === 'gap' ? '等待补证' : node.kind === 'document' ? '打开文稿' : '研究中'}</span></footer>
+      <footer><span>{copy.node.statuses[node.status]}</span><span>{activity}</span></footer>
 
 
     </article>
@@ -150,6 +133,7 @@ export function ResearchMapGraph({
   canvasRef,
   visible,
 }: ResearchMapCanvasProps & { canvasRef: RefObject<HTMLElement | null>; visible: boolean }) {
+  const copy = getResearchMapCopy(useAppLocale().locale)
   const draftCache = useRef(new Map<string, CanvasCardDraft>())
   const [flowNodes, setFlowNodes] = useState<ArgumentFlowNode[]>([])
   const [flowEdges, setFlowEdges] = useState<Edge[]>([])
@@ -191,7 +175,7 @@ export function ResearchMapGraph({
       id: node.id, type: 'argument', position: positions.get(node.id)!, selected: node.id === selectedNodeId,
       hidden: !visibleIds.has(node.id), style: CANVAS_CARD_SIZE,
       data: { node, hasSuggestion: !!conversation?.research_map?.nodes.some(item => item.id === node.id && canvasSuggestions(conversation, item).length > 0), onFocus: value => { onSelectNodeRef.current?.(value); setFocusDepth(1) }, onContinue: value => onContinueNodeRef.current?.(value) },
-      ariaLabel: `${kindLabels[node.kind]}：${node.title}`,
+      ariaLabel: copy.node.label(copy.node.kinds[node.kind], node.title),
     }))
     if (projection.nodes.length) researchCanvasStages.forEach((stage, index) => {
       if (!projection.nodes.some(node => (stage.kinds as readonly string[]).includes(node.kind))) return
@@ -211,13 +195,13 @@ export function ResearchMapGraph({
       const active = edge.source === selectedNodeId || edge.target === selectedNodeId
       return { id: edge.id, source: edge.source, target: edge.target, type: 'researchCurve',
         sourceHandle: `out-${sourceSide}`, targetHandle: `in-${targetSide}`,
-        data: { label: edge.label === '' ? '' : edge.label || relationLabels[edge.relation], visible: allRelations || active, lane: index % 4, loop: edge.source === edge.target },
+        data: { label: edge.label === '' ? '' : edge.label || copy.relations[edge.relation], visible: allRelations || active, lane: index % 4, loop: edge.source === edge.target },
         markerEnd: { type: MarkerType.ArrowClosed, width: 12, height: 12, color: relationColor(edge.relation) },
         style: { stroke: relationColor(edge.relation), strokeWidth: active ? 1.8 : 1.25, opacity: selectedNodeId && !active && !allRelations ? 0.12 : 0.55,
           strokeDasharray: edge.relation === 'challenges' ? '5 4' : undefined },
       }
     }))
-  }, [projection, visibleProjection, selectedNodeId, allRelations, layoutRevision, conversation])
+  }, [projection, visibleProjection, selectedNodeId, allRelations, layoutRevision, conversation, copy])
 
   useEffect(() => {
     if (!listOpen) return
@@ -229,7 +213,7 @@ export function ResearchMapGraph({
   }, [listOpen])
 
   const counts = useMemo(() => Object.fromEntries(
-    Object.keys(kindLabels).map((kind) => [kind, projection.nodes.filter((node) => node.kind === kind).length]),
+    nodeKinds.map((kind) => [kind, projection.nodes.filter((node) => node.kind === kind).length]),
   ) as Record<ResearchCanvasNodeKind, number>, [projection.nodes])
 
   function selectNode(node: ResearchCanvasNode) {
@@ -264,7 +248,7 @@ export function ResearchMapGraph({
           minZoom={0.08}
           maxZoom={1.7}
           proOptions={{ hideAttribution: true }}
-          aria-label={projection.nodes.length ? '可缩放、可拖动的社会学论证地图' : '空白研究画布'}
+          aria-label={projection.nodes.length ? copy.surface.interactive : copy.surface.emptyCanvas}
         >
           {projection.nodes.length ? <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#d8d6cf" /> : null}
           {projection.nodes.length ? <Controls position="bottom-left" showInteractive={false} /> : null}
@@ -281,11 +265,11 @@ export function ResearchMapGraph({
         </ExpandedNodeContentContext.Provider>
         {projection.nodes.length ? (
           <>
-            {['thinking', 'retrieving', 'answering'].includes(projection.status) ? <div className="research-map__layout-status"><BrandLoading compact message={projection.status === 'retrieving' ? 'Agent 正在查找依据…' : 'Agent 正在推进研究…'} />{selectedNode ? <span> · {selectedNode.title}</span> : null}</div> : null}
+            {['thinking', 'retrieving', 'answering'].includes(projection.status) ? <div className="research-map__layout-status"><BrandLoading compact message={projection.status === 'retrieving' ? copy.surface.retrieving : copy.surface.working} />{selectedNode ? <span> · {selectedNode.title}</span> : null}</div> : null}
 
             <div className="research-map__toolbar">
-              <nav className="research-map__depth" aria-label="画布聚焦层级">
-                <span>关联范围</span>
+              <nav className="research-map__depth" aria-label={copy.toolbar.focusLabel}>
+                <span>{copy.toolbar.scope}</span>
                 {([1, 2, 'all'] as const).map((depth) => (
                   <button
                     key={depth}
@@ -294,43 +278,43 @@ export function ResearchMapGraph({
                     disabled={depth !== 'all' && !selectedNode}
                     aria-pressed={focusDepth === depth}
                     onClick={() => setFocusDepth(depth)}
-                  >{depth === 'all' ? '全部' : depth === 1 ? '直接相关' : '延伸关联'}</button>
+                  >{copy.toolbar.depth[depth]}</button>
                 ))}
               </nav>
-              <button type="button" className="research-map__directory-toggle" aria-label="显示全部关系" aria-pressed={allRelations} onClick={() => setAllRelations(value => !value)}>关系</button>
-              <button type="button" className="research-map__directory-toggle" aria-label="展开画布" onClick={() => { void canvasRef.current?.requestFullscreen?.().catch(() => undefined) }}><ArrowsOutIcon size={16} /></button>
-              <button type="button" className="research-map__directory-toggle" aria-label="重新整理画布" onClick={() => { positionsRef.current.clear(); hasFitted.current = false; setLayoutRevision(value => value + 1) }}><ArrowsClockwiseIcon size={16} /></button>
-              <button className="research-map__directory-toggle" type="button" title="节点目录" aria-label="打开节点目录" aria-pressed={listOpen} onClick={() => setListOpen((value) => !value)}><ListBulletsIcon size={16} /></button>
+              <button type="button" className="research-map__directory-toggle" aria-label={copy.toolbar.showRelations} title={copy.toolbar.relations === null ? copy.toolbar.showRelations : undefined} aria-pressed={allRelations} onClick={() => setAllRelations(value => !value)}>{copy.toolbar.relations ?? <GraphIcon size={16} aria-hidden="true" />}</button>
+              <button type="button" className="research-map__directory-toggle" aria-label={copy.toolbar.fullscreen} onClick={() => { void canvasRef.current?.requestFullscreen?.().catch(() => undefined) }}><ArrowsOutIcon size={16} /></button>
+              <button type="button" className="research-map__directory-toggle" aria-label={copy.toolbar.rearrange} onClick={() => { positionsRef.current.clear(); hasFitted.current = false; setLayoutRevision(value => value + 1) }}><ArrowsClockwiseIcon size={16} /></button>
+              <button className="research-map__directory-toggle" type="button" title={copy.toolbar.directory} aria-label={copy.toolbar.openDirectory} aria-pressed={listOpen} onClick={() => setListOpen((value) => !value)}><ListBulletsIcon size={16} /></button>
             </div>
 
             {selectedNode && selectedNode.kind !== 'document' ? (
-              <aside className="research-map__inspector" aria-label="节点检查器">
-                <header><span>{kindLabels[selectedNode.kind]}</span><button type="button" aria-label="关闭节点检查器" onClick={clearSelection}><XIcon size={15} /></button></header>
+              <aside className="research-map__inspector" aria-label={copy.inspector.label}>
+                <header><span>{copy.node.kinds[selectedNode.kind]}</span><button type="button" aria-label={copy.inspector.close} onClick={clearSelection}><XIcon size={15} /></button></header>
                 <div className={`research-map__inspector-mark is-${selectedNode.kind}`}>{(() => { const Icon = kindIcons[selectedNode.kind]; return <Icon size={17} /> })()}</div>
                 <h3>{selectedNode.title}</h3>
-                <p>{selectedNode.summary || '这个节点暂时没有补充说明。你可以让 Agent 继续拆解或补证。'}</p>
+                <p>{selectedNode.summary || copy.inspector.noSummary}</p>
                 <dl>
-                  <div><dt>状态</dt><dd>{nodeStatusLabels[selectedNode.status]}</dd></div>
-                  <div><dt>连接</dt><dd>{connectionCount(projection.edges, selectedNode.id)} 条关系</dd></div>
-                  <div><dt>依据</dt><dd>{selectedNode.citationIds.length ? `${selectedNode.citationIds.length} 条` : '尚未绑定'}</dd></div>
+                  <div><dt>{copy.inspector.status}</dt><dd>{copy.node.statuses[selectedNode.status]}</dd></div>
+                  <div><dt>{copy.inspector.connections}</dt><dd>{copy.inspector.connectionCount(connectionCount(projection.edges, selectedNode.id))}</dd></div>
+                  <div><dt>{copy.inspector.evidence}</dt><dd>{selectedNode.citationIds.length ? copy.inspector.evidenceCount(selectedNode.citationIds.length) : copy.inspector.noEvidence}</dd></div>
                 </dl>
                 {selectedNode.citationIds.length ? (
                   <div className="research-map__inspector-citations">
-                    {selectedNode.citationIds.map((id, index) => <button type="button" key={id} onClick={() => onOpenCitation?.(id)}>依据 {index + 1}<ArrowUpRightIcon size={12} /></button>)}
+                    {selectedNode.citationIds.map((id, index) => <button type="button" key={id} onClick={() => onOpenCitation?.(id)}>{copy.inspector.evidenceItem(index + 1)}<ArrowUpRightIcon size={12} /></button>)}
                   </div>
                 ) : null}
-                {conversation && onConversationChange && conversation.research_map?.nodes.some(node => node.id === selectedNode.id) ? <CanvasCardEditor key={`${conversation.conversation_id}:${selectedNode.id}`} draftCache={draftCache.current} conversation={conversation} node={conversation.research_map.nodes.find(node => node.id === selectedNode.id)!} onSaved={onConversationChange} /> : <p className="research-map__formal-note">此卡来自正式研究记录，可与 Agent 讨论后在对应研究环节修改。</p>}
-                <button type="button" className="research-map__inspector-primary" onClick={() => onContinueNode?.(selectedNode)}>让 Agent 继续推进<ArrowUpRightIcon size={14} /></button>
+                {conversation && onConversationChange && conversation.research_map?.nodes.some(node => node.id === selectedNode.id) ? <CanvasCardEditor key={`${conversation.conversation_id}:${selectedNode.id}`} draftCache={draftCache.current} conversation={conversation} node={conversation.research_map.nodes.find(node => node.id === selectedNode.id)!} onSaved={onConversationChange} /> : <p className="research-map__formal-note">{copy.inspector.formalRecord}</p>}
+                <button type="button" className="research-map__inspector-primary" onClick={() => onContinueNode?.(selectedNode)}>{copy.inspector.continue}<ArrowUpRightIcon size={14} /></button>
               </aside>
             ) : null}
 
             {listOpen ? (
-              <aside className="research-map__list" role="region" aria-label="研究节点目录">
-                <div className="research-map__list-header"><div><span>结构目录</span><strong>{projection.nodes.length} 个研究节点</strong></div><button type="button" aria-label="关闭节点目录" onClick={() => setListOpen(false)}><XIcon size={15} /></button></div>
+              <aside className="research-map__list" role="region" aria-label={copy.directory.label}>
+                <div className="research-map__list-header"><div><span>{copy.directory.heading}</span><strong>{copy.directory.count(projection.nodes.length)}</strong></div><button type="button" aria-label={copy.directory.close} onClick={() => setListOpen(false)}><XIcon size={15} /></button></div>
                 <div className="research-map__list-groups">
-                  {(Object.keys(kindLabels) as ResearchCanvasNodeKind[]).map((kind) => counts[kind] ? (
+                  {nodeKinds.map((kind) => counts[kind] ? (
                     <section key={kind}>
-                      <h3>{kindLabels[kind]}<span>{counts[kind]}</span></h3>
+                      <h3>{copy.node.kinds[kind]}<span>{counts[kind]}</span></h3>
                       {projection.nodes.filter((node) => node.kind === kind).map((node) => (
                         <button type="button" key={node.id} className={node.id === selectedNodeId ? 'is-selected' : ''} onClick={() => { selectNode(node); setListOpen(false); fitCanvasView(flowRef.current, { nodes: [{ id: node.id }], padding: .4, maxZoom: .95, duration: 250 }) }}><i className={`is-${kind}`} /><span>{node.title}</span></button>
                       ))}

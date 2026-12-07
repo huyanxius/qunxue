@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { ComponentType, ReactNode } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { AppLocaleContext, type AppLocale } from '../../i18n/appLocale'
 import { ResearchMapCanvas } from './ResearchMapCanvas'
 import type { ResearchCanvasProjection } from '../../modules/research-workspace'
 
@@ -218,4 +219,28 @@ it('reads motion preference when the initial or manually queued fit runs', async
 
   fireEvent.click(reset)
   flushFit(0, 4)
+})
+
+it('updates map chrome across locales without losing selected research or its evidence key', async () => {
+  const onOpenCitation = vi.fn()
+  const canvas = (locale: AppLocale) => (
+    <AppLocaleContext.Provider value={{ locale, setLocale: () => undefined, text: (zh, en) => locale === 'zh-CN' ? zh : en }}>
+      <ResearchMapCanvas projection={projection} selectedNodeId="claim" onOpenCitation={onOpenCitation} />
+    </AppLocaleContext.Provider>
+  )
+  const { rerender } = render(canvas('zh-CN'))
+  fireEvent.click(await screen.findByRole('button', { name: '打开节点目录' }))
+  const firstCanvas = screen.getByTestId('react-flow')
+  expect(screen.getByRole('complementary', { name: '节点检查器' })).toHaveTextContent('劳动与通勤挤压重复互动。')
+
+  rerender(canvas('en-US'))
+  expect(screen.getByTestId('react-flow')).toBe(firstCanvas)
+  expect(screen.getByRole('region', { name: 'Research node directory' })).toHaveTextContent('时间贫困压缩关系维护')
+  expect(screen.getByRole('heading', { name: 'Explanations and claims' })).toBeVisible()
+  const inspector = screen.getByRole('complementary', { name: 'Node inspector' })
+  expect(inspector).toHaveTextContent('劳动与通勤挤压重复互动。')
+  fireEvent.click(within(inspector).getByRole('button', { name: 'Source 1' }))
+  expect(onOpenCitation).toHaveBeenCalledExactlyOnceWith('knowledge:time')
+  fireEvent.keyDown(screen.getByRole('region', { name: 'Research node directory' }), { key: 'Escape' })
+  expect(screen.queryByRole('region', { name: 'Research node directory' })).not.toBeInTheDocument()
 })
