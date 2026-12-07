@@ -1,6 +1,14 @@
 """Safe source registry. Automatic collection is intentionally opt-in and unconfigured."""
 
-from qunxue_api.modules.frontier_knowledge import Candidate, SourceBlock, SourceSnapshot
+from copy import deepcopy
+
+from qunxue_api.modules.frontier_knowledge import (
+    Candidate,
+    SourceBlock,
+    SourceSnapshot,
+    SourceVersionMismatch,
+    content_hash,
+)
 
 SOURCE_DEFINITIONS = (
     (
@@ -110,17 +118,15 @@ class LocalCorpusSourceAdapter:
 
     def __init__(self, source_id: str, name: str, records: list[dict]):
         self.source_id = source_id
-        self.records = {
-            str(r.get("external_id") or r["id"]): r for r in records if r["source_name"] == name
+        self._records = {
+            str(record.get("external_id") or record["id"]): deepcopy(record)
+            for record in records
+            if record["source_name"] == name
         }
-        from qunxue_api.modules.frontier_knowledge import content_hash
-
-        self.next_cursor = content_hash(self.records)
+        self.next_cursor = content_hash(self._records)
         self.reason = "explicit_local_corpus_replay"
 
     def discover(self, cursor: str | None) -> tuple[Candidate, ...]:
-        from qunxue_api.modules.frontier_knowledge import content_hash
-
         if cursor == self.next_cursor:
             return ()
         return tuple(
@@ -134,16 +140,16 @@ class LocalCorpusSourceAdapter:
                 r.get("published_at"),
                 content_hash(r),
             )
-            for key, r in sorted(self.records.items())
+            for key, r in sorted(self._records.items())
         )
 
     def fetch(self, candidate: Candidate) -> SourceSnapshot:
-        from qunxue_api.modules.frontier_knowledge import content_hash
-
-        if candidate.source_id != self.source_id or candidate.external_id not in self.records:
+        if candidate.source_id != self.source_id or candidate.external_id not in self._records:
             raise ValueError("unknown local source candidate")
-        record = self.records[candidate.external_id]
+        record = self._records[candidate.external_id]
         digest = content_hash(record)
+        if candidate.content_hash != digest:
+            raise SourceVersionMismatch("local capture differs from discovery")
         snapshot_id = f"local-{digest[:32]}"
         blocks = tuple(
             SourceBlock(f"{snapshot_id}:{i}", e["snippet"], e["locator"])

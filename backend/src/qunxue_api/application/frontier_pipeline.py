@@ -23,6 +23,7 @@ from qunxue_api.modules.frontier_knowledge import (
     FrontierStore,
     FrontierVerifierPort,
     JobStage,
+    SourceVersionMismatch,
     content_hash,
     qualify_record,
 )
@@ -229,6 +230,9 @@ class FrontierWorker:
                     job=job,
                     now=self._require_lease(job, clock),
                 )
+        except SourceVersionMismatch:
+            # Replaying a newer capture gets a new discovery key, not a retry of this one.
+            raise _Blocked("SourceVersionMismatch") from None
         except Exception as exc:
             if getattr(exc, "code", None) == "SourceNotConfigured":
                 reason = getattr(source, "reason", None)
