@@ -245,6 +245,7 @@ export function ResearchAnalysisWorkspace({
       </section>
 
       <ResearchCaseComparison
+        locale={manualLocale ?? locale}
         annotations={snapshot.annotations}
         comparisons={snapshot.comparisons}
         materialNames={materialNames}
