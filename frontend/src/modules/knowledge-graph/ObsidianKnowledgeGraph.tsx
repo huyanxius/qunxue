@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CornersOutIcon, ShuffleIcon } from '@phosphor-icons/react'
 
 import { prefersReducedMotion } from '../../styles/appearanceSubscriptions'
+import { useColorScheme } from '../../styles/useColorScheme'
 import { useReducedMotion } from '../../styles/useReducedMotion'
 import './ObsidianKnowledgeGraph.css'
 import type { KnowledgeGraphProjection } from './types'
@@ -621,6 +622,7 @@ export function ObsidianKnowledgeGraph({
     [focusNodeId, projection],
   )
   const hasEdges = projection.edges.length > 0
+  const dark = useColorScheme()
   const reduceMotion = useReducedMotion()
   const layoutDuration = variant === 'preview' ? 1900 : 560
 
@@ -1015,6 +1017,7 @@ export function ObsidianKnowledgeGraph({
       <div
         ref={canvasRef}
         className="obsidian-knowledge-graph__canvas"
+        data-color-scheme={dark ? 'dark' : 'light'}
         role="img"
         aria-label={variant === 'preview' ? '节点式知识图谱画布' : 'Obsidian 式节点知识图谱'}
         hidden={unavailable}
