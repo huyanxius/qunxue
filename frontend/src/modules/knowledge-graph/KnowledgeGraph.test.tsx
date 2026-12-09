@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { KnowledgeGraph } from './KnowledgeGraph'
@@ -313,4 +313,21 @@ describe('KnowledgeGraph', () => {
       '当前图中没有可展示的知识关系。',
     )
   })
+})
+
+
+it('follows the resolved palette without rebuilding the graph', async () => {
+  render(<KnowledgeGraph projection={projection} onSelectKnowledge={vi.fn()} />)
+  const canvas = screen.getByRole('img', { name: '知识关系图' })
+  try {
+    document.documentElement.style.colorScheme = 'dark'
+    await waitFor(() => expect(canvas).toHaveAttribute('data-color-scheme', 'dark'))
+    document.documentElement.style.colorScheme = 'light'
+    await waitFor(() => expect(canvas).toHaveAttribute('data-color-scheme', 'light'))
+    expect(screen.getByRole('img', { name: '知识关系图' })).toBe(canvas)
+    expect(cytoscapeMock).toHaveBeenCalledTimes(1)
+    expect(cores[0].destroy).not.toHaveBeenCalled()
+  } finally {
+    document.documentElement.style.removeProperty('color-scheme')
+  }
 })

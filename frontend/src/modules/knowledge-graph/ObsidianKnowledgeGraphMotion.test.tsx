@@ -119,6 +119,25 @@ describe('Obsidian graph follows the live shared motion preference', () => {
     expect(cytoscapeMock).toHaveBeenCalledTimes(1)
   })
 
+  it('changes the canvas scheme without replacing the graph or restarting layout', async () => {
+    const core = mockCore()
+    cytoscapeMock.mockReturnValue(core)
+    render(<ObsidianKnowledgeGraph projection={projection} onSelectKnowledge={vi.fn()} />)
+    const canvas = screen.getByRole('img', { name: 'Obsidian 式节点知识图谱' })
+    try {
+      await act(async () => { document.documentElement.style.colorScheme = 'dark' })
+      expect(canvas).toHaveAttribute('data-color-scheme', 'dark')
+      await act(async () => { document.documentElement.style.colorScheme = 'light' })
+      expect(canvas).toHaveAttribute('data-color-scheme', 'light')
+      expect(screen.getByRole('img', { name: 'Obsidian 式节点知识图谱' })).toBe(canvas)
+      expect(cytoscapeMock).toHaveBeenCalledTimes(1)
+      expect(core.destroy).not.toHaveBeenCalled()
+      expect(core.layout).not.toHaveBeenCalled()
+    } finally {
+      document.documentElement.style.removeProperty('color-scheme')
+    }
+  })
+
   it('reveals initial nodes and finishes the untouched first fit without scheduling a tour', () => {
     const core = mockCore()
     core.animated.mockReturnValue(true)

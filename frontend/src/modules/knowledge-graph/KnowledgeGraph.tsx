@@ -1,6 +1,7 @@
 import cytoscape, { type ElementDefinition } from 'cytoscape'
 import { useEffect, useRef, useState } from 'react'
 
+import { useColorScheme } from '../../styles/useColorScheme'
 import './KnowledgeGraph.css'
 import type { KnowledgeGraphProjection } from './types'
 
@@ -86,6 +87,7 @@ export function KnowledgeGraph({
   onSelectEdge,
   focusNodeId,
 }: KnowledgeGraphProps) {
+  const dark = useColorScheme()
   const canvasRef = useRef<HTMLDivElement>(null)
   const [isUnavailable, setIsUnavailable] = useState(false)
   const hasEdges = projection.edges.length > 0
@@ -236,6 +238,7 @@ export function KnowledgeGraph({
         <div
           aria-label="知识关系图"
           className={`knowledge-graph__canvas${focusNodeId ? ' knowledge-graph__canvas--focused' : ''}`}
+          data-color-scheme={dark ? 'dark' : 'light'}
           hidden={unavailable}
           ref={canvasRef}
           role="img"
