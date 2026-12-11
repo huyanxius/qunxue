@@ -67,6 +67,7 @@ from qunxue_api.adapters.research_agent.theory_presentation_tools import (
 )
 from qunxue_api.adapters.research_exchange import map_published_qunxue_project
 from qunxue_api.adapters.research_materials import parse_material
+from qunxue_api.adapters.research_materials.bounded_parser import BoundedCourseParser
 from qunxue_api.adapters.research_materials.doi import CrossrefDoiMetadataResolver
 from qunxue_api.adapters.retrieval import (
     RETRIEVAL_CORPUS_SCHEMA_VERSION,
@@ -779,11 +780,13 @@ def create_app(
 
     app.state.professional_materials_application_scope = professional_materials_application_scope
 
+    course_parser = BoundedCourseParser()
+
     @contextmanager
     def shared_knowledge_scope():
         with resolved_database.session() as session:
             yield SharedKnowledgeApplication(
-                SqliteSharedKnowledgeRepository(session), parser=parse_material
+                SqliteSharedKnowledgeRepository(session), parser=course_parser
             )
 
     app.state.shared_knowledge_scope = shared_knowledge_scope
