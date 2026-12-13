@@ -54,7 +54,7 @@ function json(value: unknown, status = 200) {
   return new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-function installTransport() {
+function installTransport(postPath = decisionPath) {
   const reads: string[] = []
   const writes: { body: string; key: string | null; finish: (response: Response) => void }[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -66,7 +66,7 @@ function installTransport() {
       if (path === rootPath + '/materials') return json({ task_id: taskId, items: [] })
       if (path === rootPath + '/research-cycle') return json({ schema_version: 'research-cycle-v1', task_id: taskId, gaps: [] })
     }
-    if (request.method === 'POST' && path === decisionPath) {
+    if (request.method === 'POST' && path === postPath) {
       const body = await request.text()
       return new Promise<Response>((finish) => writes.push({
         body, key: request.headers.get('Idempotency-Key'), finish,
@@ -94,7 +94,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('standalone Agent case-comparison locale', () => {
+describe('case-comparison locale', () => {
   it('localizes diagnosis, controls, retry and confirmed card without rewriting evidence or the decision', async () => {
     const { reads, writes } = installTransport()
     const { rerender } = render(panel('en-US'))
@@ -179,13 +179,17 @@ describe('standalone Agent case-comparison locale', () => {
     const card = within(within(review).getByRole('article', { name: `案例比较候选：${title}` }))
     expect(card.getByRole('heading', { name: '支持证据' })).toBeVisible()
     expect(card.getByRole('button', { name: '确认案例比较' })).toBeDisabled()
+    fireEvent.click(within(review).getByRole('button', { name: '建立案例比较' }))
+    const composer = within(screen.getByRole('form', { name: '建立案例比较' }))
+    expect(composer.getByRole('checkbox', { name: '案例：家庭 A' })).toBeVisible()
+    expect(composer.getByRole('button', { name: '保存案例比较' })).toBeDisabled()
     expect(writes).toHaveLength(0)
   })
 
-  it('keeps manual comparison labels and enum payload untouched in the English standalone workspace', () => {
+  it('preserves Chinese manual labels, wire prefixes and enum defaults', () => {
     const create = vi.fn()
     render(
-      <AppLocaleContext.Provider value={localeContext('en-US')}>
+      <AppLocaleContext.Provider value={localeContext('zh-CN')}>
         <ResearchAnalysisWorkspace
           snapshot={{ ...snapshot, comparisons: [{ ...candidate, source: 'user', status: 'confirmed' }] }}
           selectedMaterialId={null} onCreateCode={vi.fn()} onCreateMemo={vi.fn()} onDecideCode={vi.fn()} onDecideMemo={vi.fn()}
@@ -210,5 +214,79 @@ describe('standalone Agent case-comparison locale', () => {
       competing_explanations: [], evidence_gaps: [], theory_implication: '原有解释',
       next_steps: [{ kind: 'interview', action: '原有计划', priority: 'medium' }],
     })
+  })
+
+  it('keeps the same manual evidence and serialized labels across a language change, failure and retry', async () => {
+    const { reads, writes } = installTransport(rootPath + '/analysis/comparisons')
+    const view = render(panel('en-US'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Create case comparison' }))
+    const region = screen.getByRole('form', { name: 'Create case comparison' })
+    const form = within(region)
+    const originalReads = [...reads]
+    expect(form.getByRole('option', { name: 'Revise question' })).toHaveValue('research_question')
+    const save = form.getByRole('button', { name: 'Save case comparison' })
+    expect(save).toBeDisabled()
+
+    for (const name of ['Material: material-1', 'Time: 访谈二', 'Case: 家庭 A', quote]) {
+      fireEvent.click(form.getByRole('checkbox', { name }))
+    }
+    for (const [name, text] of [
+      ['Comparison title', '  两次回访  '], ['Comparison question', '分工变了吗？'],
+      ['Theoretical implications', '应区分代际支持。'], ['Competing explanations', '地理距离'],
+      ['Evidence gaps', '缺少第三次回访。'], ['Next actions', ' 回看记录 '],
+    ]) fireEvent.change(form.getByRole('textbox', { name }), { target: { value: text } })
+    expect(save).toBeDisabled()
+    const counterexample = form.getByRole('textbox', { name: 'Counterexamples' })
+    fireEvent.change(counterexample, { target: { value: '  姐姐从外地回来。 ' } })
+    fireEvent.change(form.getByRole('combobox', { name: 'Action type' }), { target: { value: 'observation' } })
+    fireEvent.change(form.getByRole('combobox', { name: 'Priority' }), { target: { value: 'high' } })
+    expect(save).toBeEnabled()
+    fireEvent.click(save)
+    await waitFor(() => expect(writes).toHaveLength(1))
+    view.rerender(panel('zh-CN'))
+    expect(form.getByRole('button', { name: '正在保存' })).toBeDisabled()
+    expect(form.getByRole('textbox', { name: '反例' })).toBe(counterexample)
+    expect(counterexample).toHaveValue('  姐姐从外地回来。 ')
+    expect(form.getByRole('checkbox', { name: '案例：家庭 A' })).toBeChecked()
+    expect(form.getByRole('checkbox', { name: quote })).toBeChecked()
+    expect(form.getByRole('combobox', { name: '行动类型' })).toHaveValue('observation')
+    expect(form.getByRole('combobox', { name: '优先级' })).toHaveValue('high')
+
+    await act(async () => writes[0].finish(new Response(null, { status: 503 })))
+    expect(await form.findByRole('alert')).toHaveTextContent('案例比较未保存。')
+    view.rerender(panel('en-US'))
+    expect(form.getByRole('alert')).toHaveTextContent('Case comparison could not be saved.')
+    fireEvent.click(save)
+    await waitFor(() => expect(writes).toHaveLength(2))
+    await act(async () => writes[1].finish(json({ error: { message: '案例比较未保存。' } }, 409)))
+    expect(form.getByRole('alert').textContent).toBe('案例比较未保存。')
+    view.rerender(panel('zh-CN'))
+    fireEvent.click(form.getByRole('button', { name: '保存案例比较' }))
+    await waitFor(() => expect(writes).toHaveLength(3))
+
+    const body = {
+      title: '两次回访', question: '分工变了吗？',
+      case_labels: ['案例：家庭 A', '时间：访谈二', '材料：material-1'], time_labels: ['访谈二'],
+      findings: [{ kind: 'counterexample', statement: '姐姐从外地回来。', annotation_ids: ['annotation-1'] }],
+      competing_explanations: ['地理距离'], evidence_gaps: ['缺少第三次回访。'],
+      next_steps: [{ kind: 'observation', action: '回看记录', priority: 'high' }],
+      theory_implication: '应区分代际支持。',
+    }
+    expect(writes.map(({ body }) => body)).toEqual(Array(3).fill(JSON.stringify(body)))
+    expect(writes.every(({ key }) => key?.startsWith('research-analysis:'))).toBe(true)
+    expect(reads).toEqual(originalReads)
+    await act(async () => writes[2].finish(json({
+      ...candidate, ...body, comparison_id: 'manual', source: 'user', status: 'confirmed',
+    })))
+    expect(region).not.toBeInTheDocument()
+    view.rerender(panel('en-US'))
+    const saved = within(screen.getByRole('article', { name: 'Confirmed case comparison: 两次回访' }))
+    expect(saved.getByText('案例：家庭 A · 时间：访谈二 · 材料：material-1')).toBeVisible()
+    expect(saved.getByText('Observation')).toBeVisible()
+    expect(saved.getByText('姐姐从外地回来。')).toBeVisible()
+    expect(saved.getByText('缺少第三次回访。')).toBeVisible()
+    // Only the successful save changes the snapshot and refreshes evidence gaps.
+    expect(reads).toEqual([...originalReads, rootPath + '/research-cycle'])
+    expect(writes).toHaveLength(3)
   })
 })

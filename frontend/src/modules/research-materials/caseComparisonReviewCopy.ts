@@ -1,7 +1,25 @@
 import type { AppLocale } from '../../i18n/appLocale'
+import type { ComparisonUnitKind } from './caseComparisonDraft'
 import type { ComparisonFindingKind } from './researchAnalysisModel'
 
 const zh = {
+  composer: {
+    create: '建立案例比较',
+    units: '比较单元',
+    minimum: '至少选择两个材料、案例或时间点',
+    prefix: { case: '案例：', time: '时间：', material: '材料：' } satisfies Record<ComparisonUnitKind, string>,
+    evidence: '原文证据',
+    title: '比较标题',
+    question: '比较问题',
+    actionKind: '行动类型',
+    reviseQuestion: '修订研究问题',
+    priority: '优先级',
+    priorities: { high: '高', medium: '中', low: '低' },
+    cancel: '取消',
+    saving: '正在保存',
+    save: '保存案例比较',
+    failed: '案例比较未保存。',
+  },
   region: '案例比较',
   awaitingReview: '待你判断的比较',
   confirmedGroup: '已确认的比较',
@@ -34,6 +52,23 @@ const zh = {
 const byLocale = {
   'zh-CN': zh,
   'en-US': {
+    composer: {
+      create: 'Create case comparison',
+      units: 'Comparison units',
+      minimum: 'Choose at least two materials, cases or time points',
+      prefix: { case: 'Case: ', time: 'Time: ', material: 'Material: ' },
+      evidence: 'Source excerpts',
+      title: 'Comparison title',
+      question: 'Comparison question',
+      actionKind: 'Action type',
+      reviseQuestion: 'Revise question',
+      priority: 'Priority',
+      priorities: { high: 'High', medium: 'Medium', low: 'Low' },
+      cancel: 'Cancel',
+      saving: 'Saving',
+      save: 'Save case comparison',
+      failed: 'Case comparison could not be saved.',
+    },
     region: 'Case comparisons',
     awaitingReview: 'Comparisons awaiting review',
     confirmedGroup: 'Confirmed comparisons',
