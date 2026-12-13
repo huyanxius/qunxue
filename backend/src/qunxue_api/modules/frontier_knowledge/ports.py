@@ -1,13 +1,32 @@
 """Ports do not import network, ORM, Web or model libraries."""
 
+from datetime import date
 from typing import Protocol
 
 from .domain import Candidate, FrontierJob, SourceBlock, SourceSnapshot
 
 
-class FrontierStore(Protocol):
+class FrontierReadStore(Protocol):
+    """Retrieval must not require a queued job or access to worker operations."""
+
     def read_revision(self) -> int: ...
-    def search_records(self, **filters) -> dict: ...
+    def search_records(
+        self,
+        *,
+        q: str = "",
+        stream: str | None = None,
+        source_id: str | None = None,
+        source_name: str | None = None,
+        topic_id: str | None = None,
+        since_days: int | None = None,
+        material_type: str | None = None,
+        limit: int = 24,
+        offset: int = 0,
+        as_of: date,
+        summaries: bool = False,
+        focus: bool = False,
+        record_ids: list[str] | None = None,
+    ) -> dict: ...
     def list_records(self) -> list[dict]: ...
     def get_record(self, record_id: str) -> dict | None: ...
     def get_snapshot(self, snapshot_id: str) -> dict | None: ...
@@ -15,6 +34,15 @@ class FrontierStore(Protocol):
     def list_briefs(self) -> list[dict]: ...
     def list_issue_coverage(self) -> list[dict]: ...
     def get_corpus_overview(self) -> dict | None: ...
+
+
+class FrontierStore(FrontierReadStore, Protocol):
+    def ingest_source_snapshot(
+        self, candidate: Candidate, snapshot: SourceSnapshot, *, job: FrontierJob, now: float
+    ) -> str: ...
+    def update_source_cursor(
+        self, source_id: str, cursor: str | None, *, job: FrontierJob, now: float
+    ) -> None: ...
     def enqueue(
         self,
         stage: str,

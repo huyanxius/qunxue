@@ -1,6 +1,7 @@
 """Deterministic lexical retrieval and explainable, date-qualified topic metrics."""
 
 from datetime import date, timedelta
+from typing import Protocol
 
 from .analysis import aggregate_topics, research_topic_memberships
 from .calendar import publication_calendar
@@ -9,7 +10,7 @@ from .overview import overview_basis
 from .overview_stats import corpus_statistics, visible_corpus_records
 from .period_report import period_report
 from .periods import PublicationInterval, available_as_of, browse_visible
-from .ports import FrontierStore
+from .ports import FrontierReadStore
 from .read_projection import record_summary
 from .series import topic_series
 
@@ -33,8 +34,17 @@ def _brief_references_visible(value: object, allowed: set[str]) -> bool:
     return True
 
 
+class FrontierVectorQuery(Protocol):
+    @property
+    def status(self) -> str: ...
+
+    def search(self, query: str, limit: int) -> list[dict]: ...
+
+
 class FrontierService:
-    def __init__(self, store: FrontierStore, vector_retriever=None):
+    def __init__(
+        self, store: FrontierReadStore, vector_retriever: FrontierVectorQuery | None = None
+    ) -> None:
         self.store = store
         self.vector_retriever = vector_retriever
 

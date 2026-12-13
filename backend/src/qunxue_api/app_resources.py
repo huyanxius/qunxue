@@ -9,8 +9,14 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from qunxue_api.adapters.frontier_embedding import (
+    FrontierEmbeddingConfig,
+    FrontierEmbeddingProvider,
+    FrontierVectorIndex,
+)
 from qunxue_api.adapters.model import ModelGateway
 from qunxue_api.adapters.sqlite.agent_conversation_repository import SqliteConversationRepository
+from qunxue_api.adapters.sqlite.frontier_repository import SqliteFrontierStore
 from qunxue_api.adapters.sqlite.phenomenon_repository import SqlitePhenomenonRepository
 from qunxue_api.adapters.sqlite.research_analysis_repository import SqliteResearchAnalysisRepository
 from qunxue_api.adapters.sqlite.research_document_proposal import (
@@ -29,6 +35,7 @@ from qunxue_api.adapters.theory_evidence import (
     TheoryModelContext,
     TheoryProfileRetriever,
 )
+from qunxue_api.modules.frontier_knowledge import FrontierService
 from qunxue_api.modules.knowledge_catalog import KnowledgeCatalog
 from qunxue_api.modules.research_analysis import ResearchAnalysisHandoff, ResearchAnalysisService
 from qunxue_api.modules.research_cycle import CycleEvidence
@@ -181,6 +188,29 @@ def build_theory_matching_wiring(
         research_tasks=task_repository,
         model_material_access_scope=material_access_scope,
         invalidate_method_plan=invalidate_method_plan,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class FrontierResources:
+    """Public queries and worker topics stay lexical, even when vectors are enabled."""
+
+    store: SqliteFrontierStore
+    public: FrontierService
+    vector_index: FrontierVectorIndex
+
+    def agent_service(self) -> FrontierService:
+        """Only the authenticated Agent receives a query-capable vector retriever."""
+        return FrontierService(self.store, self.vector_index)
+
+
+def build_frontier_resources(
+    *, store: SqliteFrontierStore, embedding: FrontierEmbeddingConfig
+) -> FrontierResources:
+    return FrontierResources(
+        store=store,
+        public=FrontierService(store),
+        vector_index=FrontierVectorIndex(store, FrontierEmbeddingProvider(embedding)),
     )
 
 

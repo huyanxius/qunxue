@@ -10,6 +10,7 @@ from copy import deepcopy
 from dataclasses import asdict
 from datetime import date, datetime
 from time import monotonic, time
+from typing import Protocol
 from zoneinfo import ZoneInfo
 
 from qunxue_api.modules.frontier_knowledge import (
@@ -53,6 +54,10 @@ class _InvalidEvidence(ValueError):
     code = "InvalidEvidence"
 
 
+class FrontierIndexWriter(Protocol):
+    def index_record(self, record_id: str, *, job: FrontierJob, now: float) -> int: ...
+
+
 class FrontierWorker:
     def __init__(
         self,
@@ -61,7 +66,7 @@ class FrontierWorker:
         verifier: FrontierVerifierPort,
         sources: dict[str, FrontierSourceAdapter],
         topic_service: FrontierService,
-        vector_index=None,
+        vector_index: FrontierIndexWriter | None = None,
     ) -> None:
         self.vector_index = vector_index
         self.store = store
@@ -164,7 +169,7 @@ class FrontierWorker:
                 extracted = self.extractor.extract(
                     {"scope": snapshot["scope"], "blocks": deepcopy(list(blocks.values()))},
                 )
-                self._findings(extracted, blocks)
+                self._validated_extraction(extracted, blocks)
                 self._enqueue(job, JobStage.VERIFY, {"extracted": deepcopy(extracted)}, clock)
             else:
                 self._verify(job, snapshot, blocks, clock)
@@ -178,6 +183,8 @@ class FrontierWorker:
         source_id = job.payload.get("source_id") or candidate_data.get("source_id")
         if job.stage == JobStage.DISCOVER:
             source_id = source_id or job.object_id
+        if source_id is None:
+            raise _Blocked("SourceNotConfigured")
         source = self.sources.get(source_id)
         if source is None:
             raise _Blocked("SourceNotConfigured")
@@ -278,7 +285,9 @@ class FrontierWorker:
         return blocks
 
     @staticmethod
-    def _findings(extracted: dict, blocks: dict[str, dict]) -> list[dict]:
+    def _validated_extraction(
+        extracted: object, blocks: dict[str, dict]
+    ) -> tuple[dict, list[dict]]:
         if not isinstance(extracted, dict) or not isinstance(extracted.get("findings"), list):
             raise _InvalidEvidence
         for finding in extracted["findings"]:
@@ -295,7 +304,7 @@ class FrontierWorker:
                 or len(set(ids)) != len(ids)
             ):
                 raise _InvalidEvidence
-        return extracted["findings"]
+        return extracted, extracted["findings"]
 
     def _verify(
         self,
@@ -304,8 +313,9 @@ class FrontierWorker:
         blocks: dict[str, dict],
         clock: Callable[[], float],
     ) -> None:
-        extracted = deepcopy(job.payload.get("extracted"))
-        findings = self._findings(extracted, blocks)
+        extracted, findings = self._validated_extraction(
+            deepcopy(job.payload.get("extracted")), blocks
+        )
         verdicts = []
         for finding in findings:
             self._require_lease(job, clock)
