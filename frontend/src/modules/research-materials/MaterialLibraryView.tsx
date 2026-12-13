@@ -1,4 +1,3 @@
-import { BrandLoading } from '../../ui/BrandLoading'
 import {
   ArrowClockwiseIcon,
   CheckCircleIcon,
@@ -11,15 +10,18 @@ import {
 } from '@phosphor-icons/react'
 import type { ChangeEvent, RefObject } from 'react'
 
+import { useAppLocale, type AppLocale } from '../../i18n/appLocale'
+import { BrandLoading } from '../../ui/BrandLoading'
+import { getMaterialWorkspaceCopy, type MaterialWorkspaceCopy } from './materialWorkspaceCopy'
 import {
   formatMaterialSize,
-  materialKindLabel,
   materialMediaLabel,
   RESEARCH_MATERIAL_ACCEPT,
   type ResearchMaterial,
   type ResearchMaterialKind,
   type ResearchMaterialSearchHit,
 } from './researchMaterialsModel'
+import './material-workspace-layout.css'
 
 const MATERIAL_KINDS: readonly ResearchMaterialKind[] = [
   'paper',
@@ -29,18 +31,20 @@ const MATERIAL_KINDS: readonly ResearchMaterialKind[] = [
   'other',
 ]
 
-function formatUpdatedAt(value: string) {
+type LibraryCopy = MaterialWorkspaceCopy['library']
+
+function formatUpdatedAt(value: string, locale: AppLocale) {
   if (!value) return ''
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
-  return new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' }).format(date)
+  return new Intl.DateTimeFormat(locale, { month: 'numeric', day: 'numeric' }).format(date)
 }
 
-function searchLocator(hit: ResearchMaterialSearchHit): string {
-  if (hit.locator.page !== null) return `第 ${hit.locator.page} 页`
-  if (hit.locator.paragraph !== null) return `第 ${hit.locator.paragraph} 段`
-  if (hit.locator.lineStart !== null) return `第 ${hit.locator.lineStart} 行`
-  return '可定位原文'
+function searchLocator(hit: ResearchMaterialSearchHit, copy: LibraryCopy): string {
+  if (hit.locator.page !== null) return copy.page(hit.locator.page)
+  if (hit.locator.paragraph !== null) return copy.paragraph(hit.locator.paragraph)
+  if (hit.locator.lineStart !== null) return copy.line(hit.locator.lineStart)
+  return copy.source
 }
 
 /**
@@ -50,31 +54,31 @@ function searchLocator(hit: ResearchMaterialSearchHit): string {
  * 回答了研究者真正要判断的事——这份材料能不能拿来引用、够不够细。processing 和 failed
  * 才是需要占用注意力的状态，只有它们配图标。
  */
-function statusSummary(material: ResearchMaterial) {
+function statusSummary(material: ResearchMaterial, copy: LibraryCopy['status']) {
   if (material.unavailableReason === 'ocr_required') {
-    return { tone: 'failed' as const, icon: <WarningCircleIcon size={14} aria-hidden="true" />, text: '需要 OCR，当前不可检索' }
+    return { tone: 'failed' as const, icon: <WarningCircleIcon size={14} aria-hidden="true" />, text: copy.ocr }
   }
   if (material.unavailableReason === 'transcription_unavailable') {
-    return { tone: 'failed' as const, icon: <WarningCircleIcon size={14} aria-hidden="true" />, text: '转写服务未配置' }
+    return { tone: 'failed' as const, icon: <WarningCircleIcon size={14} aria-hidden="true" />, text: copy.noTranscription }
   }
   if (material.unavailableReason === 'transcription_required') {
-    return { tone: 'pending' as const, icon: null, text: '等待转写' }
+    return { tone: 'pending' as const, icon: null, text: copy.transcription }
   }
   if (material.ingestionStatus === 'queued') {
-    return { tone: 'pending' as const, icon: null, text: '等待解析' }
+    return { tone: 'pending' as const, icon: null, text: copy.queued }
   }
   if (material.ingestionStatus === 'processing' || material.status === 'processing') {
-    return { tone: 'processing' as const, icon: <CircleNotchIcon className="is-spinning" size={14} aria-hidden="true" />, text: '正在解析' }
+    return { tone: 'processing' as const, icon: <CircleNotchIcon className="is-spinning" size={14} aria-hidden="true" />, text: copy.processing }
   }
   if (material.ingestionStatus === 'failed' || material.status === 'failed') {
-    return { tone: 'failed' as const, icon: <WarningCircleIcon size={14} aria-hidden="true" />, text: '解析失败' }
+    return { tone: 'failed' as const, icon: <WarningCircleIcon size={14} aria-hidden="true" />, text: copy.failed }
   }
   if (material.status === 'ready') {
     return material.segmentCount
-      ? { tone: 'ready' as const, icon: null, text: `${material.segmentCount} 个可定位片段` }
-      : { tone: 'ready' as const, icon: <CheckCircleIcon size={14} aria-hidden="true" />, text: '已就绪' }
+      ? { tone: 'ready' as const, icon: null, text: copy.segments(material.segmentCount) }
+      : { tone: 'ready' as const, icon: <CheckCircleIcon size={14} aria-hidden="true" />, text: copy.ready }
   }
-  return { tone: 'pending' as const, icon: null, text: '等待解析' }
+  return { tone: 'pending' as const, icon: null, text: copy.queued }
 }
 
 type MaterialLibraryViewProps = {
@@ -140,6 +144,8 @@ export function MaterialLibraryView({
   pageError,
   onLoadMore,
 }: MaterialLibraryViewProps) {
+  const { locale } = useAppLocale()
+  const { library: copy } = getMaterialWorkspaceCopy(locale)
   const readyCount = materials.filter((material) => material.status === 'ready').length
   const empty = !loading && !materials.length
   const hasSearchQuery = Boolean(searchQuery.trim())
@@ -150,21 +156,21 @@ export function MaterialLibraryView({
       className="qx-library__file-input"
       type="file"
       accept={RESEARCH_MATERIAL_ACCEPT}
-      aria-label="选择研究材料文件"
+      aria-label={copy.chooseFile}
       onChange={onFileChange}
     />
   )
 
   const kindField = (
     <label className="qx-library__kind">
-      <span>类型</span>
+      <span>{copy.kind}</span>
       <select
         id="research-material-kind"
         value={kind}
-        aria-label="材料类型"
+        aria-label={copy.kindField}
         onChange={(event) => onKindChange(event.target.value as ResearchMaterialKind)}
       >
-        {MATERIAL_KINDS.map((item) => <option key={item} value={item}>{materialKindLabel(item)}</option>)}
+        {MATERIAL_KINDS.map((item) => <option key={item} value={item}>{copy.kindLabel(item)}</option>)}
       </select>
     </label>
   )
@@ -172,56 +178,59 @@ export function MaterialLibraryView({
   const pickButton = (
     <button type="button" className="qx-button qx-button--primary" disabled={uploading} onClick={() => fileInputRef.current?.click()}>
       {uploading ? <CircleNotchIcon className="is-spinning" size={16} aria-hidden="true" /> : <FilePlusIcon size={16} aria-hidden="true" />}
-      {uploading ? '正在上传' : '选择文件'}
+      {uploading ? copy.sending : copy.choose}
     </button>
   )
 
   return (
-    <section className="qx-library" aria-label="材料库">
+    <section className="qx-library" aria-label={copy.region}>
       <header className="qx-library__head">
-        <span className="qx-eyebrow">当前研究</span>
-        <h2 id="research-materials-heading">研究材料</h2>
+        <span className="qx-eyebrow">{copy.project}</span>
+        <h2 id="research-materials-heading">{copy.title}</h2>
         <p className="qx-library__summary">
           {materials.length
-            ? `${browseStatus ? '已显示 ' : ''}${materials.length} 份材料${readyCount ? ` · ${readyCount} 份可检索` : ''}`
-            : '把论文、访谈和田野记录放在同一处'}
+            ? copy.summary(materials.length, readyCount, Boolean(browseStatus))
+            : copy.introduction}
         </p>
       </header>
 
       {error ? <p className="qx-message is-error" role="alert"><WarningCircleIcon size={15} aria-hidden="true" />{error}</p> : null}
       {notice ? <p className="qx-message is-success" role="status"><CheckCircleIcon size={15} aria-hidden="true" />{notice}</p> : null}
-      {loading ? <BrandLoading compact message="正在加载材料" /> : null}
-      {uploading ? <BrandLoading compact message="正在上传材料…" /> : null}
+      {loading ? <BrandLoading compact message={copy.loading} /> : null}
+      {uploading ? <BrandLoading compact message={copy.uploading} /> : null}
 
       {!empty && !loading ? (
         <div className="qx-library__search-area">
           <label className="qx-library__search">
             <MagnifyingGlassIcon size={17} aria-hidden="true" />
-            <span className="sr-only">检索全部材料</span>
+            <span className="sr-only">{copy.search}</span>
             <input
               type="search"
-              aria-label="检索全部材料"
+              aria-label={copy.search}
               value={searchQuery}
-              placeholder="检索全部材料中的原文"
+              placeholder={copy.searchPlaceholder}
               onChange={(event) => onSearchQueryChange(event.target.value)}
             />
-            {searchLoading ? <BrandLoading compact message="正在检索" /> : null}
+            {searchLoading ? <BrandLoading compact message={copy.searching} /> : null}
           </label>
           {searchError ? <p className="qx-library__search-note is-error" role="alert">{searchError}</p> : null}
           {hasSearchQuery && !searchLoading && !searchError ? (
-            <div className="qx-library__search-results" aria-label="材料检索结果">
-              <p>{searchResults.length ? `${searchResults.length} 处命中` : '没有找到匹配原文'}</p>
-              {searchResults.map((hit) => (
-                <button
-                  type="button"
-                  key={`${hit.materialId}:${hit.parseId}:${hit.segmentId}`}
-                  aria-label={`打开检索结果：${hit.title}，${searchLocator(hit)}`}
-                  onClick={() => onOpenSearchResult(hit)}
-                >
-                  <span><strong>{hit.title}</strong><small>{materialKindLabel(hit.materialKind)} · {searchLocator(hit)}</small></span>
-                  <q>{hit.excerpt}</q>
-                </button>
-              ))}
+            <div className="qx-library__search-results" aria-label={copy.results}>
+              <p>{copy.matches(searchResults.length)}</p>
+              {searchResults.map((hit) => {
+                const location = searchLocator(hit, copy)
+                return (
+                  <button
+                    type="button"
+                    key={`${hit.materialId}:${hit.parseId}:${hit.segmentId}`}
+                    aria-label={copy.openHit(hit.title, location)}
+                    onClick={() => onOpenSearchResult(hit)}
+                  >
+                    <span><strong>{hit.title}</strong><small>{copy.kindLabel(hit.materialKind)} · {location}</small></span>
+                    <q>{hit.excerpt}</q>
+                  </button>
+                )
+              })}
             </div>
           ) : null}
         </div>
@@ -230,51 +239,52 @@ export function MaterialLibraryView({
       {empty ? (
         <div className="qx-library__empty">
           <FilePlusIcon size={26} aria-hidden="true" />
-          <strong>{loadFailed ? '无法读取材料列表' : '还没有研究材料'}</strong>
-          <p>{loadFailed ? '可以重试读取，已上传材料不会因此丢失。' : '先加入一份论文、访谈转录或田野笔记，Agent 才能在本次研究中引用它。'}</p>
+          <strong>{loadFailed ? copy.failed : copy.empty}</strong>
+          <p>{loadFailed ? copy.failedHelp : copy.emptyHelp}</p>
           <div className="qx-library__empty-actions">
-            {loadFailed ? <button type="button" className="qx-button" onClick={onRetryLoad}>重试读取材料</button> : null}
+            {loadFailed ? <button type="button" className="qx-button" onClick={onRetryLoad}>{copy.retry}</button> : null}
             {kindField}
             {pickButton}
           </div>
-          <small>支持文档、MP3、M4A、WAV、MP4、WebM</small>
+          <small>{copy.formats}</small>
           {fileField}
         </div>
       ) : (
         <>
           {!hasSearchQuery && <ul className="qx-library__list">
             {materials.map((material) => {
-              const status = statusSummary(material)
+              const status = statusSummary(material, copy.status)
+              const updated = formatUpdatedAt(material.updatedAt, locale)
               const busy = busyMaterialId === material.materialId
               return (
                 <li className="qx-library__row" key={material.materialId} data-status={material.status}>
                   <button
                     type="button"
                     className="qx-library__open"
-                    aria-label={`查看材料：${material.filename}`}
+                    aria-label={copy.open(material.filename)}
                     onClick={() => onOpenMaterial(material)}
                   >
                     <span className="qx-library__mark" aria-hidden="true">{materialMediaLabel(material.mediaType, material.filename)}</span>
                     <span className="qx-library__identity">
                       <strong>{material.filename}</strong>
                       <small>
-                        {material.materialKind ? materialKindLabel(material.materialKind) : '研究材料'}
+                        {material.materialKind ? copy.kindLabel(material.materialKind) : copy.title}
                         {' · '}{formatMaterialSize(material.sizeBytes)}
-                        {formatUpdatedAt(material.updatedAt) ? ` · ${formatUpdatedAt(material.updatedAt)}` : ''}
+                        {updated ? ` · ${updated}` : ''}
                       </small>
                     </span>
                     <span className={`qx-library__status is-${status.tone}`}>{status.icon}{status.text}</span>
                   </button>
                   <div className="qx-library__row-actions">
-                    <button type="button" aria-label={`材料档案：${material.filename}`} title="材料档案" onClick={() => onOpenArchive(material)}>
+                    <button type="button" aria-label={copy.action(copy.archive, material.filename)} title={copy.archive} onClick={() => onOpenArchive(material)}>
                       <IdentificationCardIcon size={15} aria-hidden="true" />
                     </button>
                     {material.status === 'failed' ? (
-                      <button type="button" aria-label={`重新解析：${material.filename}`} title="重新解析" disabled={busy} onClick={() => onRetry(material)}>
+                      <button type="button" aria-label={copy.action(copy.reparse, material.filename)} title={copy.reparse} disabled={busy} onClick={() => onRetry(material)}>
                         {busy ? <CircleNotchIcon className="is-spinning" size={15} aria-hidden="true" /> : <ArrowClockwiseIcon size={15} aria-hidden="true" />}
                       </button>
                     ) : null}
-                    <button type="button" aria-label={`删除材料：${material.filename}`} title="删除材料" disabled={busy} onClick={() => onDelete(material)}>
+                    <button type="button" aria-label={copy.action(copy.remove, material.filename)} title={copy.remove} disabled={busy} onClick={() => onDelete(material)}>
                       <TrashIcon size={15} aria-hidden="true" />
                     </button>
                   </div>
@@ -287,17 +297,17 @@ export function MaterialLibraryView({
             <div className="qx-library__page-controls">
               {browseStatus === 'next' ? (
                 <button type="button" className="qx-button" disabled={loadingMore || uploading || Boolean(busyMaterialId)} onClick={onLoadMore}>
-                  {loadingMore ? '正在加载更早的材料…' : '加载更多材料'}
+                  {loadingMore ? copy.loadingMore : copy.loadMore}
                 </button>
-              ) : <p role="status">没有更早的材料</p>}
+              ) : <p role="status">{copy.end}</p>}
               {pageError ? <p role="alert">{pageError}</p> : null}
             </div>
           ) : null}
 
           <div className="qx-library__add">
             <div className="qx-library__add-copy">
-              <strong>添加材料</strong>
-              <small>支持文档、MP3、M4A、WAV、MP4、WebM</small>
+              <strong>{copy.add}</strong>
+              <small>{copy.formats}</small>
             </div>
             <div className="qx-library__add-actions">
               {kindField}
