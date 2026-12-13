@@ -1,0 +1,33 @@
+/* A narrow drawer can sit inside a wide desktop viewport. Size the policy
+   controls against their own panel so the selected scope remains readable. */
+.professional-archive {
+  container: archive / inline-size;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+.professional-archive .professional-archive__profile label > span small {
+  opacity: 1;
+}
+
+.professional-archive .professional-archive__index {
+  flex-wrap: wrap;
+}
+
+@container archive (max-width: 36rem) {
+  .professional-archive .professional-archive__form-grid,
+  .professional-archive .professional-archive__inline-controls,
+  .professional-archive .professional-archive__operations > section > form:has(> input, > select) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .professional-archive .professional-archive__profile > header {
+    flex-direction: column;
+    gap: var(--qx-space-1);
+  }
+
+  .professional-archive .professional-archive__profile > header small {
+    max-width: 100%;
+    white-space: normal;
+  }
+}
