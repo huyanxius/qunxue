@@ -18,11 +18,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from qunxue_api.account_extension import install_account_management, provision_initial_administrator
 from qunxue_api.adapters.email import ResendEmailProvider
-from qunxue_api.adapters.frontier_embedding import (
-    FrontierEmbeddingConfig,
-    FrontierEmbeddingProvider,
-    FrontierVectorIndex,
-)
+from qunxue_api.adapters.frontier_embedding import FrontierEmbeddingConfig
 from qunxue_api.adapters.model import (
     BuiltInCaseCatalog,
     ModelEndpoint,
@@ -168,6 +164,7 @@ from qunxue_api.app_resources import (
     ResearchBatchCodingResources,
     ResearchIntakeResources,
     bind_theory_model_context,
+    build_frontier_resources,
     build_research_document_wiring,
     build_theory_evidence_source,
     build_theory_matching_wiring,
@@ -205,7 +202,6 @@ from qunxue_api.modules.agent_conversation import (
 )
 from qunxue_api.modules.agent_memory import MemoryService
 from qunxue_api.modules.billing import SIGNUP_GRANT, BillingOperations
-from qunxue_api.modules.frontier_knowledge import FrontierService
 from qunxue_api.modules.identity import (
     EmailAlreadyRegistered,
     EmailDeliveryUnavailable,
@@ -462,25 +458,21 @@ def create_app(
     app.state.research_start_lock = Lock()
     app.state.database = resolved_database
     app.state.frontier_store = SqliteFrontierStore(resolved_database)
-    app.state.frontier_vector_index = _create_frontier_vector_index(
-        resolved_settings, app.state.frontier_store
+    frontier = build_frontier_resources(
+        store=app.state.frontier_store,
+        embedding=_frontier_embedding_config(resolved_settings),
     )
-    # Public browse/search remains cost-free even after an administrator enables
-    # embeddings. Only the authenticated research Agent may embed a query.
-    app.state.frontier_service = FrontierService(app.state.frontier_store)
-    app.state.frontier_agent_service = FrontierService(
-        app.state.frontier_store, app.state.frontier_vector_index
-    )
+    app.state.frontier_vector_index = frontier.vector_index
+    app.state.frontier_service = frontier.public
+    app.state.frontier_agent_service = frontier.agent_service()
     app.state.knowledge_catalog = SqliteKnowledgeCatalog(
         resolved_database,
         knowledge_root=KNOWLEDGE_ROOT,
     )
     app.state.frontier_knowledge_links = FrontierKnowledgeLinks(
-        app.state.frontier_store, app.state.knowledge_catalog, app.state.frontier_service
+        frontier.store, app.state.knowledge_catalog, frontier.public
     )
-    app.state.frontier_reading_priority = FrontierReadingPriority(
-        app.state.frontier_store, app.state.frontier_service
-    )
+    app.state.frontier_reading_priority = FrontierReadingPriority(frontier.store, frontier.public)
     resolved_knowledge_retriever = knowledge_retriever or _retriever_from_settings(
         resolved_settings
     )
@@ -1933,19 +1925,27 @@ def create_frontier_worker(
     )
     from qunxue_api.application.frontier_pipeline import FrontierWorker
 
-    def config(role: str):
-        key = getattr(settings, f"frontier_{role}_api_key")
-        return FrontierModelConfig(
-            base_url=getattr(settings, f"frontier_{role}_base_url"),
-            api_key=key.get_secret_value() if key else None,
-            model=getattr(settings, f"frontier_{role}_model"),
-            allow_network=settings.frontier_allow_model_network,
-        )
-
+    frontier = build_frontier_resources(store=store, embedding=_frontier_embedding_config(settings))
+    extractor_key = settings.frontier_extractor_api_key
+    verifier_key = settings.frontier_verifier_api_key
     return FrontierWorker(
-        store=store,
-        extractor=FrontierExtractor(config("extractor")),
-        verifier=FrontierVerifier(config("verifier")),
+        store=frontier.store,
+        extractor=FrontierExtractor(
+            FrontierModelConfig(
+                base_url=settings.frontier_extractor_base_url,
+                api_key=extractor_key.get_secret_value() if extractor_key else None,
+                model=settings.frontier_extractor_model,
+                allow_network=settings.frontier_allow_model_network,
+            )
+        ),
+        verifier=FrontierVerifier(
+            FrontierModelConfig(
+                base_url=settings.frontier_verifier_base_url,
+                api_key=verifier_key.get_secret_value() if verifier_key else None,
+                model=settings.frontier_verifier_model,
+                allow_network=settings.frontier_allow_model_network,
+            )
+        ),
         sources={
             row[0]: (
                 LocalCorpusSourceAdapter(row[0], row[1], corpus["records"])
@@ -1954,19 +1954,16 @@ def create_frontier_worker(
             )
             for row in SOURCE_DEFINITIONS
         },
-        topic_service=FrontierService(store),
-        vector_index=_create_frontier_vector_index(settings, store),
+        topic_service=frontier.public,
+        vector_index=frontier.vector_index,
     )
 
 
-def _create_frontier_vector_index(settings: Settings, store: SqliteFrontierStore):
+def _frontier_embedding_config(settings: Settings) -> FrontierEmbeddingConfig:
     key = settings.frontier_embedding_api_key
-    provider = FrontierEmbeddingProvider(
-        FrontierEmbeddingConfig(
-            base_url=settings.frontier_embedding_base_url,
-            api_key=key.get_secret_value() if key else None,
-            model=settings.frontier_embedding_model,
-            allow_network=settings.frontier_allow_model_network,
-        )
+    return FrontierEmbeddingConfig(
+        base_url=settings.frontier_embedding_base_url,
+        api_key=key.get_secret_value() if key else None,
+        model=settings.frontier_embedding_model,
+        allow_network=settings.frontier_allow_model_network,
     )
-    return FrontierVectorIndex(store, provider)
