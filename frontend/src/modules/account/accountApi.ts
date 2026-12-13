@@ -2,6 +2,12 @@ import { apiClient } from '../../api/client'
 import { ApiRequestError } from '../../api/error'
 import { subscribeToSessionRejected } from '../../api/sessionEvents'
 import {
+  disableAdminUser,
+  enableAdminUser,
+  listAdminUsers as requestAdminUsers,
+  updateAdminUserRole,
+  type AdminUserResponse,
+  type ListAdminUsersData,
   getAccount,
   getAccountCredits,
   getAdminRuntimeSettings,
@@ -58,6 +64,80 @@ export async function getAccountProfileViaApi(signal?: AbortSignal): Promise<Acc
     headers: { Accept: 'application/json' },
     signal,
   })))
+}
+
+type AccountDirectory = Pick<
+  AccountManagementApi,
+  'listAdminUsers' | 'updateUserRole' | 'disableUser' | 'enableUser'
+>
+
+const directoryFilters = ['query', 'status', 'cursor'] as const satisfies
+  readonly (keyof NonNullable<ListAdminUsersData['query']>)[]
+
+function directoryWrite(userId: string, idempotencyKey: string) {
+  return {
+    client: apiClient,
+    headers: { Accept: 'application/json', 'Idempotency-Key': idempotencyKey || undefined },
+    path: { user_id: userId },
+  }
+}
+
+function toAdminUser(value: AdminUserResponse) {
+  return {
+    userId: value.user_id,
+    email: value.email,
+    displayName: value.display_name,
+    role: value.role,
+    status: value.status,
+    version: value.version,
+    createdAt: value.created_at,
+    lastActiveAt: value.last_active_at,
+    isCurrentUser: value.is_current_user,
+    isProtectedAdmin: value.is_protected_admin,
+  }
+}
+
+export const accountDirectoryViaApi: AccountDirectory = {
+  async listAdminUsers(input) {
+    // next_cursor comes back as text even though the SDK query models an
+    // integer. Preserve opaque / zero-padded cursors and form-encoded search.
+    const search = new URLSearchParams()
+    for (const key of directoryFilters) {
+      if (input[key]) search.set(key, input[key])
+    }
+    const result = accountJson(await requestAdminUsers({
+      client: apiClient,
+      headers: { Accept: 'application/json' },
+      query: {},
+      querySerializer: () => search.toString(),
+    }))
+    return {
+      items: result.items.map(toAdminUser),
+      total: result.total,
+      nextCursor: result.next_cursor,
+    }
+  },
+
+  async updateUserRole(userId, input) {
+    return toAdminUser(accountJson(await updateAdminUserRole({
+      ...directoryWrite(userId, input.idempotencyKey),
+      body: { role: input.role, expected_version: input.expectedVersion, reason: input.reason },
+    })))
+  },
+
+  async disableUser(userId, input) {
+    return toAdminUser(accountJson(await disableAdminUser({
+      ...directoryWrite(userId, input.idempotencyKey),
+      body: { expected_version: input.expectedVersion, reason: input.reason },
+    })))
+  },
+
+  async enableUser(userId, input) {
+    return toAdminUser(accountJson(await enableAdminUser({
+      ...directoryWrite(userId, input.idempotencyKey),
+      body: { expected_version: input.expectedVersion, reason: input.reason },
+    })))
+  },
 }
 
 export async function getAdminRuntimeSettingsViaApi(signal?: AbortSignal): Promise<AdminRuntimeSettings> {

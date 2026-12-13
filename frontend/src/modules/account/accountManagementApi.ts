@@ -1,6 +1,7 @@
 import { apiClient } from '../../api/client'
 import { getSystemHealth as requestSystemHealth } from '../../api/system'
 import {
+  accountDirectoryViaApi,
   getAccountCreditSummaryViaApi,
   getAccountProfileViaApi,
   getAdminRuntimeSettingsViaApi,
@@ -19,22 +20,8 @@ import type {
   AccountAuditEvent,
   AccountManagementApi,
   AccountSystemHealth,
-  AdminUser,
   PersonalDataExport,
 } from './accountManagementModels'
-
-type RawAdminUser = {
-  user_id: string
-  email: string
-  display_name: string | null
-  role: AdminUser['role']
-  status: AdminUser['status']
-  version: number
-  created_at: string
-  last_active_at: string | null
-  is_current_user: boolean
-  is_protected_admin: boolean
-}
 
 function absoluteApiHref(href: string) {
   const apiOrigin = import.meta.env.VITE_API_BASE_URL
@@ -59,21 +46,6 @@ async function requestJson<T>(
       ? undefined
       : (body) => JSON.stringify(body),
   }))
-}
-
-function toAdminUser(value: RawAdminUser): AdminUser {
-  return {
-    userId: value.user_id,
-    email: value.email,
-    displayName: value.display_name,
-    role: value.role,
-    status: value.status,
-    version: value.version,
-    createdAt: value.created_at,
-    lastActiveAt: value.last_active_at,
-    isCurrentUser: value.is_current_user,
-    isProtectedAdmin: value.is_protected_admin,
-  }
 }
 
 export async function getAccountSystemHealth(): Promise<AccountSystemHealth> {
@@ -197,60 +169,7 @@ export const accountManagementApi: AccountManagementApi = {
     })
   },
 
-  async listAdminUsers(input) {
-    const search = new URLSearchParams()
-    if (input.query) search.set('query', input.query)
-    if (input.status) search.set('status', input.status)
-    if (input.cursor) search.set('cursor', input.cursor)
-    const suffix = search.size ? `?${search.toString()}` : ''
-    const result = await requestJson<{
-      items: RawAdminUser[]
-      total: number
-      next_cursor: string | null
-    }>('GET', `/api/admin/users${suffix}`)
-    return {
-      items: result.items.map(toAdminUser),
-      total: result.total,
-      nextCursor: result.next_cursor,
-    }
-  },
-
-  async updateUserRole(userId, input) {
-    return toAdminUser(await requestJson<RawAdminUser>(
-      'PATCH',
-      `/api/admin/users/${encodeURIComponent(userId)}/role`,
-      {
-        idempotencyKey: input.idempotencyKey,
-        body: {
-          role: input.role,
-          expected_version: input.expectedVersion,
-          reason: input.reason,
-        },
-      },
-    ))
-  },
-
-  async disableUser(userId, input) {
-    return toAdminUser(await requestJson<RawAdminUser>(
-      'POST',
-      `/api/admin/users/${encodeURIComponent(userId)}/disable`,
-      {
-        idempotencyKey: input.idempotencyKey,
-        body: { expected_version: input.expectedVersion, reason: input.reason },
-      },
-    ))
-  },
-
-  async enableUser(userId, input) {
-    return toAdminUser(await requestJson<RawAdminUser>(
-      'POST',
-      `/api/admin/users/${encodeURIComponent(userId)}/enable`,
-      {
-        idempotencyKey: input.idempotencyKey,
-        body: { expected_version: input.expectedVersion, reason: input.reason },
-      },
-    ))
-  },
+  ...accountDirectoryViaApi,
 
   async createPasswordReset(userId, intent) {
     const result = await requestJson<{
