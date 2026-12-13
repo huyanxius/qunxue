@@ -7,6 +7,8 @@ import { ResearchAgentConversationPage } from '../agent/ResearchAgentConversatio
 import { CourseIconButton } from './CourseIconButton'
 import { CourseWelcome, CourseGuide } from './CourseWelcome'
 import { CourseShader } from './CourseShader'
+import { SectionImportFailure } from '../../ui/RecoveryBoundary'
+import { SectionReloadContext } from '../../ui/sectionReload'
 import { ArrowClockwiseIcon, ArrowLeftIcon, ArrowRightIcon, ArrowUpRightIcon, ChalkboardTeacherIcon, StudentIcon, SpinnerGapIcon, CheckIcon, PencilSimpleIcon, QuestionIcon, SignOutIcon, ToggleLeftIcon, ToggleRightIcon, TreeStructureIcon, UserSwitchIcon, XIcon, FileTextIcon, GraduationCapIcon, LinkIcon, PlusIcon, TrashIcon, UploadSimpleIcon } from '@phosphor-icons/react'
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
@@ -18,11 +20,32 @@ import { COURSE_DOCUMENT_ACCEPT, readCourseProfile, saveCourseRole, retryCourseD
 import '../research/research-materials-page.css'
 import { COURSE_INVITATION_KEY } from './CourseInvitationRoute'
 
-const CourseHome = lazy(() => import('./CourseHome').then((module) => ({ default: module.CourseHome })))
-const TeacherTeachingPanel = lazy(() => import('../../modules/teaching-assistant').then((module) => ({ default: module.TeacherTeachingPanel })))
-const StudentLearningPanel = lazy(() => import('../../modules/teaching-assistant').then((module) => ({ default: module.StudentLearningPanel })))
+const overviewUnavailable = () => ({
+  default: () => <SectionImportFailure title={['课程概览暂时无法加载', 'Couldn’t load the course overview']} />,
+})
+const classroomUnavailable = () => ({
+  default: () => <SectionImportFailure title={['课堂工具暂时无法加载', 'Couldn’t load classroom tools']} />,
+})
+
+const CourseHome = lazy(() =>
+  import('./CourseHome').then(({ CourseHome }) => ({ default: CourseHome }), overviewUnavailable),
+)
+const TeacherTeachingPanel = lazy(() =>
+  import('../../modules/teaching-assistant').then(({ TeacherTeachingPanel }) => ({ default: TeacherTeachingPanel }), classroomUnavailable),
+)
+const StudentLearningPanel = lazy(() =>
+  import('../../modules/teaching-assistant').then(({ StudentLearningPanel }) => ({ default: StudentLearningPanel }), classroomUnavailable),
+)
+
+function reloadCourse() {
+  window.location.reload()
+}
 
 export default function CoursesPageView() {
+  return <SectionReloadContext.Provider value={reloadCourse}><CourseWorkspace /></SectionReloadContext.Provider>
+}
+
+function CourseWorkspace() {
   const account = useAccount()
   const userId = account.sessionState.status === 'authenticated' ? account.sessionState.session.user.userId : null
   const [params, setParams] = useSearchParams()
