@@ -52,11 +52,13 @@ from qunxue_api.modules.agent_conversation.research_map import (
     patches_from_tool_summary,
 )
 from qunxue_api.modules.agent_conversation.service import ConversationService
+from qunxue_api.modules.agent_conversation.turn_prompts import RESEARCH_TURN_PROMPTS
 
 from .canvas_editing import CanvasEditConflict, apply_canvas_edits, prepare_canvas_edit
 
 __all__ = [
     "LEGACY_TEACHING_PROMPT_PREFIX",
+    "RESEARCH_TURN_PROMPTS",
     "CanvasEditConflict",
     "apply_canvas_edits",
     "prepare_canvas_edit",

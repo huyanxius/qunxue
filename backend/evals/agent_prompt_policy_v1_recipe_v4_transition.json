@@ -1,0 +1,34 @@
+{
+  "kind": "r47a-context-authored-replay-v1",
+  "suite_sha256": "4c8f58c23187a2dc2803e5fe5c17e313fab7e8624688767996bf1ad9c35526b7",
+  "baseline": {
+    "source_commit": "e2edc096fc3ae859340e755c746e20e0e9876685",
+    "runner_git_blob": "fa33d9cbcd066ab1d35ae28e32ab0a02ae9063f9",
+    "manifest": {
+      "classroom": "d907155905df1702ce472c130a367e25f386bf4946fe6da8652ba0e0a138754b",
+      "standard": "0672b2f45f7df69b59a5dde33fd03b10a620470b27cffe2e534f21fb1ceb029e"
+    },
+    "stdout_sha256": {
+      "calibration": "80d81bc7d140ac984dc77e588c816a29eb4d98966e78464672eb61399c1ef8b1",
+      "test": "440ee517b634a4ab82a4019cbc9bcf93e2b37a1b814f138e8708ae9f55c8047b"
+    }
+  },
+  "reviewed": {
+    "runner_git_blob": "8a9ce6cd6ffb75959362aec4b5e226c0bdbeced3",
+    "backend_lock_git_blob": "8c404064d29dde5458d7471797d0847c62d08e67",
+    "policy_git_blobs": {
+      "src/qunxue_api/adapters/research_agent/prompt_context.py": "fe5fc22dc6df5d26ddc3687b3c1c8c709f8792e5",
+      "src/qunxue_api/application/disciplinary_agent.py": "f14ca8269c9ba8646e200992c08897a0a3c27949",
+      "src/qunxue_api/modules/agent_conversation/turn_prompts.py": "5452f703d058288635ff47571ddf9a221d857af3",
+      "src/qunxue_api/modules/agent_memory/domain.py": "fe5ab51fc19b998aa4479570983e451ddfbcec8d"
+    },
+    "manifest": {
+      "classroom": "d907155905df1702ce472c130a367e25f386bf4946fe6da8652ba0e0a138754b",
+      "standard": "eac1d0676de420a6c347dd977ca7b61937cd2d228f8be754964b19760fe94b70"
+    },
+    "stdout_sha256": {
+      "calibration": "2d2beeede759573db01e948d28bfeb995efa17fd22bcd54e1a7c9c91523099c2",
+      "test": "3937a604006279cbe8068fbb1ef6398046bcc33eb03dd5304c326c6b3c956d84"
+    }
+  }
+}

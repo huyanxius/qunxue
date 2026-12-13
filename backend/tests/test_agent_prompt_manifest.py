@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 import test_agent_billing as billing
+from agent_prompt_recipe_history import ADDED, before_context
 from fastapi.testclient import TestClient
 from openai import AsyncOpenAI
 from pydantic_ai.messages import ModelResponse, TextPart
@@ -60,7 +61,7 @@ def test_same_authored_recipe_is_stable_and_declared_changes_are_detected(monkey
     authored = standard.initial_prompt_manifest()
     assert authored == _runner().initial_prompt_manifest()
     assert authored == AgentPromptManifest(
-        "0672b2f45f7df69b59a5dde33fd03b10a620470b27cffe2e534f21fb1ceb029e"
+        "eac1d0676de420a6c347dd977ca7b61937cd2d228f8be754964b19760fe94b70"
     )
     assert _runner(direct_task=True).initial_prompt_manifest() != authored
     assert static_prompt_manifest([]) is None
@@ -78,10 +79,25 @@ def test_same_authored_recipe_is_stable_and_declared_changes_are_detected(monkey
     direct_slots = _runner(direct_task=True)._prompt_recipes[0][3]
     assert not any(label in map_labels for label, _ in direct_slots)
 
+    original = before_context(standard)
+    assert static_prompt_manifest(original) == AgentPromptManifest(
+        "0672b2f45f7df69b59a5dde33fd03b10a620470b27cffe2e534f21fb1ceb029e"
+    )
+    for index, (stage, sdk, text, stage_slots, schema) in enumerate(standard._prompt_recipes):
+        for offset, (label, fragment) in enumerate(stage_slots):
+            if label not in ADDED[stage]:
+                continue
+            assert fragment is not None
+            edited = list(stage_slots)
+            edited[offset] = (label, fragment + "。")
+            changed_recipes = standard._prompt_recipes.copy()
+            changed_recipes[index] = (stage, sdk, text, tuple(edited), schema)
+            assert static_prompt_manifest(changed_recipes) != authored
+
     def projected(exclude):
-        retained = tuple(item for item in slots if item[0] not in exclude)
+        retained = tuple(item for item in original[0][3] if item[0] not in exclude)
         return static_prompt_manifest(
-            [(role, agent, literal, retained, output), *standard._prompt_recipes[1:]]
+            [(role, agent, literal, retained, output), *original[1:]]
         )
 
     assert projected(map_labels) == AgentPromptManifest(
