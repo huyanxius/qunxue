@@ -12,7 +12,7 @@ from test_durable_billing import wallet  # noqa: F401
 
 from qunxue_api.adapters.model import metering
 from qunxue_api.adapters.model.routing import ModelEndpoint, ModelRouteExecutor
-from qunxue_api.adapters.research_agent.pydantic_runner import _RetryingOpenAIChatModel
+from qunxue_api.adapters.research_agent.sdk_provider import AgentChatModel
 
 
 def test_actual_http_attempts_include_failed_primary_and_real_fallback_cost(wallet):
@@ -57,7 +57,7 @@ def test_actual_http_attempts_include_failed_primary_and_real_fallback_cost(wall
                     max_retries=0,
                 )
             )
-            model = _RetryingOpenAIChatModel(
+            model = AgentChatModel(
                 "gpt-6.1-sol",
                 provider=provider,
                 settings={"max_tokens": 100},

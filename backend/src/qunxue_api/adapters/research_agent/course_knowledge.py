@@ -21,12 +21,7 @@ from qunxue_api.adapters.model.routing import (
     ModelRouteExecutor,
     ModelRoutesUnavailable,
 )
-
-from .pydantic_runner import (
-    _is_deepseek_flash,
-    _is_retryable_model_error,
-    _model_attempt_failure_code,
-)
+from qunxue_api.adapters.model.sdk_compat import is_deepseek_flash, sdk_attempt_failure
 
 
 class Topic(BaseModel):
@@ -137,7 +132,7 @@ class CourseKnowledgeGenerator:
         prompt_batch = [
             {"segment_id": str(i), "text": item["text"]} for i, item in enumerate(batch)
         ]
-        if _is_deepseek_flash(base_url=endpoint.base_url, model=endpoint.model):
+        if is_deepseek_flash(base_url=endpoint.base_url, model=endpoint.model):
             settings["extra_body"] = {"thinking": {"type": "enabled"}}
             settings["openai_reasoning_effort"] = "high"
         if endpoint.store is not None:
@@ -216,10 +211,7 @@ class CourseKnowledgeGenerator:
                         output = BatchKnowledge.model_validate(output).model_dump()
                         return ModelAttemptResult(value=validate_knowledge(output, batch_document))
                     except (ModelHTTPError, ModelAPIError) as error:
-                        raise ModelAttemptFailure(
-                            code=_model_attempt_failure_code(error),
-                            retryable=_is_retryable_model_error(error),
-                        ) from None
+                        raise sdk_attempt_failure(error) from None
                     except TimeoutError:
                         raise ModelAttemptFailure(code="model_timeout", retryable=True) from None
                     except (ValueError, UnexpectedModelBehavior):

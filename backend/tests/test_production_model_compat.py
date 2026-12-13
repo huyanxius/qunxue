@@ -4,13 +4,11 @@ import json
 import httpx
 import pytest
 from pydantic import ValidationError
-from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
 
 from qunxue_api.adapters.model import OpenAICompatibleModelProvider
-from qunxue_api.adapters.research_agent.pydantic_runner import (
-    PydanticAIKnowledgeRunner,
-    _is_retryable_model_error,
-)
+from qunxue_api.adapters.model.sdk_compat import sdk_attempt_failure
+from qunxue_api.adapters.research_agent.pydantic_runner import PydanticAIKnowledgeRunner
 from qunxue_api.bootstrap import _model_endpoints_from_settings
 from qunxue_api.settings import Settings
 
@@ -80,7 +78,9 @@ def test_deepseek_probe_keeps_one_token_and_disables_reasoning_without_network()
 
 @pytest.mark.parametrize("status", [401, 402, 403, 404, 429, 503])
 def test_production_agent_fallback_classifies_endpoint_failures_as_retryable(status):
-    assert _is_retryable_model_error(ModelHTTPError(status_code=status, model_name="isolated"))
+    failure = sdk_attempt_failure(ModelHTTPError(status_code=status, model_name="isolated"))
+    assert failure.retryable
+    assert failure.code == ("model_rate_limited" if status == 429 else "model_unavailable")
 
 
 @pytest.mark.parametrize(
@@ -95,3 +95,20 @@ def test_production_agent_fallback_classifies_endpoint_failures_as_retryable(sta
 def test_password_recovery_origin_rejects_untrusted_url_shapes(origin):
     with pytest.raises(ValidationError):
         Settings(_env_file=None, password_reset_origin=origin)
+
+
+@pytest.mark.parametrize(
+    ("error", "retry"),
+    [
+        (ModelAPIError("fixture", "private-detail"), True),
+        (ModelHTTPError(400, "fixture", {"message": "Unknown provider for model X"}), True),
+        (ModelHTTPError(400, "test", {"error": {"message": "unknown provider for model"}}), True),
+        (ModelHTTPError(400, "fixture", {"error": {"message": "private-detail"}}), False),
+        (ModelHTTPError(422, "fixture", {"message": "private-detail"}), False),
+    ],
+)
+def test_course_and_agent_sdk_failures_share_one_safe_route_decision(error, retry):
+    failure = sdk_attempt_failure(error)
+    assert failure.retryable is retry
+    assert failure.code == ("model_unavailable" if retry else "model_request_rejected")
+    assert "private-detail" not in str(failure)

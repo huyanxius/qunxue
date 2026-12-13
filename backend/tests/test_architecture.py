@@ -11,6 +11,18 @@ from qunxue_api.modules.research_intake import ResearchTaskRepository
 PACKAGE_ROOT = Path(__file__).parents[1] / "src" / "qunxue_api"
 MODULES_ROOT = PACKAGE_ROOT / "modules"
 MODULE_PACKAGE = "qunxue_api.modules"
+AGENT_RUNNER = "qunxue_api.adapters.research_agent.pydantic_runner"
+SDK_INTERNALS = {
+    "qunxue_api.adapters.model.metering",
+    "qunxue_api.adapters.model.sdk_routed_response",
+    "qunxue_api.adapters.model.token_usage",
+}
+SDK_BOUNDARIES = {
+    AGENT_RUNNER,
+    "qunxue_api.adapters.research_agent.sdk_provider",
+    "qunxue_api.adapters.model.sdk_compat",
+    *SDK_INTERNALS,
+}
 ALLOWED_MODULE_DEPENDENCIES = {
     "account_management": {"identity"},
     "agent_conversation": set(),
@@ -309,6 +321,27 @@ def _architecture_violations(
                     f"{target_component}"
                 )
 
+        # SDK consumers must name public symbols. A module alias would allow
+        # callers to reach straight back into private provider/runner helpers.
+        module_imports = plain_imports | {
+            f"{module}.{symbol}" for module, names in from_imports for symbol in names
+        }
+        for module in module_imports & SDK_BOUNDARIES:
+            violations.add(f"{relative_label} must import public SDK names from {module}")
+        for module, names in from_imports:
+            if module in SDK_BOUNDARIES and any(
+                name.startswith("_") or name == "*" for name in names
+            ):
+                violations.add(f"{relative_label} imports private SDK helpers from {module}")
+        if relative_label == "adapters/research_agent/pydantic_runner.py":
+            for module in imports & SDK_INTERNALS:
+                violations.add(f"{relative_label} must delegate SDK internals: {module}")
+        if AGENT_RUNNER in imports and (
+            relative_label.startswith(("adapters/model/", "adapters/research_agent/sdk_"))
+            or relative.stem in {"course_knowledge", "memory_extractor", "memory_overview"}
+        ):
+            violations.add(f"{relative_label} cannot depend on the Agent runner")
+
         if modules_root not in source_path.parents:
             for imported in imports:
                 if (
@@ -433,6 +466,19 @@ def test_real_source_tree_exercises_negative_guards(tmp_path: Path) -> None:
     package_root = tmp_path / "qunxue_api"
     sources = {
         "__init__.py": "from .application import ResearchJourney\n",
+        "adapters/research_agent/pydantic_runner.py": (
+            "from ..model.metering import MeteredOpenAIChatModel\n"
+        ),
+        "adapters/research_agent/course_knowledge.py": (
+            "from .pydantic_runner import _is_retryable_model_error as retry\n"
+        ),
+        "adapters/research_agent/memory_overview.py": (
+            "from ..model import sdk_compat as sdk\n"
+        ),
+        "adapters/model/sdk_compat.py": (
+            "from qunxue_api.adapters.research_agent.pydantic_runner "
+            "import PydanticAIKnowledgeRunner\n"
+        ),
         "application/__init__.py": "",
         "application/use_case.py": (
             "from qunxue_api.modules.research_intake.domain import ResearchTask\n"
@@ -476,6 +522,10 @@ def test_real_source_tree_exercises_negative_guards(tmp_path: Path) -> None:
         "ports cannot depend on service",
         "application/use_case.py bypasses a module public package root",
         "settings.py: settings cannot depend on bootstrap",
+        "pydantic_runner.py must delegate SDK internals",
+        "course_knowledge.py imports private SDK helpers",
+        "memory_overview.py must import public SDK names",
+        "sdk_compat.py cannot depend on the Agent runner",
     ):
         assert any(
             expected in violation for violation in architecture_violations

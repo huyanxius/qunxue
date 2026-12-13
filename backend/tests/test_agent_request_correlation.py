@@ -2,6 +2,7 @@ import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import httpx
@@ -16,11 +17,13 @@ from test_agent_billing import event_data, product_settings, register
 from test_agent_billing import model_requests as model_requests
 from test_agent_conversation import _agent_endpoints
 
-from qunxue_api.adapters.model.routing import InMemoryModelAttemptRecorder, ModelRouteExecutor
-from qunxue_api.adapters.research_agent.pydantic_runner import (
-    PydanticAIKnowledgeRunner,
-    _RetryingOpenAIChatModel,
+from qunxue_api.adapters.model.routing import (
+    InMemoryModelAttemptRecorder,
+    ModelEndpoint,
+    ModelRouteExecutor,
 )
+from qunxue_api.adapters.research_agent.pydantic_runner import PydanticAIKnowledgeRunner
+from qunxue_api.adapters.research_agent.sdk_provider import AgentChatModel
 from qunxue_api.api.request_id import REQUEST_ID_HEADER
 from qunxue_api.api.routes.agent import _agent_request_id
 from qunxue_api.bootstrap import create_app
@@ -169,7 +172,7 @@ def test_non_http_agent_attempts_keep_a_fresh_request_and_trace_per_route(
         route_executor=executor,
     )
     model = runner._agent.model
-    assert isinstance(model, _RetryingOpenAIChatModel)
+    assert isinstance(model, AgentChatModel)
     for _ in range(2):
         asyncio.run(model._completions_create([], False, {}, ModelRequestParameters()))
 
@@ -209,3 +212,68 @@ def test_agent_request_scope_restores_outer_value_when_worker_fails():
             raise RuntimeError("synthetic worker failure")
         assert current_agent_request_id() == outer
     assert current_agent_request_id() is None
+
+
+def test_public_runner_routes_stream_once_and_keeps_planner_and_turn_usage_separate(
+    model_requests, monkeypatch
+):
+    """Use the locked SDK and actual serialized requests, without a network connection."""
+    accepted = model_requests(usage_tokens=(80, 20))
+    respond = httpx.MockTransport.handle_async_request
+    wire = []
+
+    async def transport(self, request):
+        body = json.loads(request.content)
+        wire.append((
+            request.url.host, body["stream"], body.get("thinking"),
+            body.get("reasoning_effort"), request.headers["X-Fixture-Endpoint"],
+        ))
+        if body["stream"] and request.url.host == "r12.invalid":
+            return httpx.Response(429, json={"error": {"message": "synthetic rate limit"}})
+        return await respond(self, request)
+
+    monkeypatch.setattr(httpx.MockTransport, "handle_async_request", transport)
+    recorder = InMemoryModelAttemptRecorder()
+    primary = ModelEndpoint("primary", "https://r12.invalid/v1", "test-model", "synthetic", 5)
+    backup = ModelEndpoint(
+        "fallback-1", "https://api.deepseek.com/v1", "deepseek-flash", "synthetic", 5
+    )
+    runner = PydanticAIKnowledgeRunner(
+        base_url=primary.base_url,
+        api_key=primary.api_key,
+        model=primary.model,
+        fallback_endpoints=((backup.base_url, "synthetic", backup.model),),
+        extra_headers={"X-Fixture-Endpoint": "primary"},
+        fallback_model_settings={
+            "fallback-1": {"extra_headers": {"X-Fixture-Endpoint": "backup"}},
+        },
+        reasoning_effort="low",
+        timeout_seconds=5,
+        route_executor=ModelRouteExecutor(endpoints=(primary, backup), recorder=recorder),
+    )
+    task_id, run_id = uuid4(), uuid4()
+    tools = SimpleNamespace(
+        evidence={},
+        release=SimpleNamespace(knowledge_release_id="fixture"),
+        agent_route_context=lambda: {"task_id": task_id, "agent_run_id": run_id},
+    )
+    assert runner.prepare_research(
+        prompt="你好", conversation=(), tools=tools, on_event=lambda _: None
+    ) == "conversation"
+    chunks = []
+    turn = runner.run_stream(prompt="你好", conversation=(), tools=tools, on_delta=chunks.append)
+    assert turn.answer == "".join(chunks) == "正常回答"
+    assert (turn.model, turn.input_tokens, turn.output_tokens) == ("deepseek-flash", 80, 20)
+    assert wire == [
+        ("r12.invalid", False, None, "low", "primary"),
+        ("r12.invalid", True, None, "low", "primary"),
+        ("api.deepseek.com", True, {"type": "enabled"}, "high", "backup"),
+    ]
+    assert len(accepted) == 2
+    planner, rejected, fallback = recorder.list_all()
+    assert {(r.task_id, r.agent_run_id) for r in recorder.list_all()} == {(task_id, run_id)}
+    assert planner.route_id != rejected.route_id == fallback.route_id
+    assert rejected.failure_code == "model_rate_limited"
+    assert (planner.input_tokens, planner.output_tokens) == (80, 20)
+    # Streaming usage is unavailable when the route is chosen, not a zero-token receipt.
+    assert (fallback.input_tokens, fallback.output_tokens) == (None, None)

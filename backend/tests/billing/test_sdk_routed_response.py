@@ -4,6 +4,7 @@
 import asyncio
 import json
 from contextvars import ContextVar
+from copy import deepcopy
 from uuid import uuid4
 
 import httpx
@@ -18,7 +19,7 @@ from test_durable_billing import wallet  # noqa: F401
 from qunxue_api.adapters.model.metering import MeteredOpenAIChatModel, OperationScope
 from qunxue_api.adapters.model.routing import ModelEndpoint, ModelRouteExecutor
 from qunxue_api.adapters.model.token_usage import UnknownTokenUsage
-from qunxue_api.adapters.research_agent.pydantic_runner import _RetryingOpenAIChatModel
+from qunxue_api.adapters.research_agent.sdk_provider import AgentChatModel
 
 _PRIMARY = "https://primary.invalid/v1/"
 _FALLBACK = "https://fallback.invalid/v1/"
@@ -103,7 +104,9 @@ def _response(payload, *, mode, closed):
     )
 
 
-def _routed_model(http, *, paid, fallback_provider=OpenAIProvider):
+def _routed_model(
+    http, *, paid, fallback_provider=OpenAIProvider, primary_settings=None, backup_settings=None
+):
     def provider(typ, url):
         return typ(
             openai_client=AsyncOpenAI(
@@ -111,16 +114,20 @@ def _routed_model(http, *, paid, fallback_provider=OpenAIProvider):
             )
         )
 
-    return _RetryingOpenAIChatModel(
+    return AgentChatModel(
         _PRIMARY_MODEL,
         provider=provider(OpenAIProvider, _PRIMARY),
-        settings={"max_tokens": 150},
+        settings={"max_tokens": 150, **(primary_settings or {})},
         require_billing=paid,
         fallback_models={
             "fallback-1": MeteredOpenAIChatModel(
                 _FALLBACK_MODEL,
                 provider=provider(fallback_provider, _FALLBACK),
-                settings={"max_tokens": 150, "openai_continuous_usage_stats": True},
+                settings={
+                    "max_tokens": 150,
+                    "openai_continuous_usage_stats": True,
+                    **(backup_settings or {}),
+                },
                 require_billing=paid,
             )
         },
@@ -323,3 +330,57 @@ def test_sdk_already_mapped_filter_response_is_not_reprocessed():
         "azure",
     )
     assert response.parts == []
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("override", ["none", "other-key", "same-as-primary", "new-value"])
+def test_agent_only_forwards_explicit_call_overrides_to_fallback(stream, override):
+    # Agent first merges model.settings into call settings. A direct Model.request()
+    # test alone misses this merge and cannot distinguish defaults from overrides.
+    primary = {
+        "extra_headers": {"X-Fixture": "primary"},
+        "extra_body": {"thinking": {"type": "enabled"}},
+        "openai_store": True,
+    }
+    backup = {"extra_headers": {}, "openai_store": False}
+    call = {
+        "none": None,
+        "other-key": {"max_tokens": 149},
+        "same-as-primary": deepcopy(primary),
+        "new-value": {"extra_headers": {"X-Fixture": "call"}, "openai_store": True},
+    }[override]
+    before = deepcopy((primary, backup, call))
+    requests = []
+
+    def route(request):
+        payload = json.loads(request.content)
+        requests.append((
+            request.url.host, request.headers.get("X-Fixture"), payload.get("thinking"),
+            payload.get("store"), payload["max_completion_tokens"],
+        ))
+        if request.url.host == "primary.invalid":
+            return httpx.Response(429, json={"error": {"message": "synthetic limiter"}})
+        return _response(payload, mode="terminal", closed=[])
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(route), trust_env=False) as http:
+            model = _routed_model(
+                http, paid=False, primary_settings=primary, backup_settings=backup
+            )
+            return await _completion(Agent(model), mode="terminal", stream=stream, settings=call)
+
+    answer, response, usage = asyncio.run(run())
+    assert (answer, response.provider_url, usage) == ("OK", _FALLBACK, (1000, 100, 40, 20))
+    assert (primary, backup, call) == before
+    limit = 149 if override == "other-key" else 150
+    enabled = {"type": "enabled"}
+    assert requests == [
+        ("primary.invalid", "call" if override == "new-value" else "primary", enabled, True, limit),
+        (
+            "fallback.invalid",
+            {"same-as-primary": "primary", "new-value": "call"}.get(override),
+            enabled if override == "same-as-primary" else None,
+            override in {"same-as-primary", "new-value"},
+            limit,
+        ),
+    ]
