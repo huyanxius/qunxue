@@ -50,6 +50,34 @@ class MaterialListBoundary:
 
 
 @dataclass(frozen=True, slots=True)
+class MaterialBlobRef:
+    """Expected immutable bytes of a material already authorized by the repository."""
+
+    material_id: UUID
+    size_bytes: int
+    content_hash: str
+
+
+class MaterialBlobStore(Protocol):
+    """Read a verified inclusive byte interval, never a caller-supplied path."""
+
+    def read(
+        self,
+        original: MaterialBlobRef,
+        *,
+        bounds: tuple[int, int],
+        read_legacy: Callable[[int, int], bytes | None],
+        legacy_revision: Callable[[], str] | None = None,
+    ) -> bytes | None:
+        """Read from the local copy or a scoped BLOB reader (offset, count).
+
+        A lazy revision identifies a stable snapshot for reusing block proofs.
+        Without it the old BLOB must be reverified on every read.
+        """
+        ...
+
+
+@dataclass(frozen=True, slots=True)
 class MaterialMediaRange:
     """A bounded window from an original media BLOB; None bounds mean unsatisfiable."""
 
