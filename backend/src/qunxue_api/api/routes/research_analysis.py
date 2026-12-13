@@ -169,18 +169,22 @@ def revoke_research_coding_plan(
     payload: RevokeCodingPlanRequest,
     _task: OwnedResearchTaskDependency,
     current: CurrentSessionDependency,
-    application: ResearchAnalysisApplicationDependency,
     idempotency_key: IdempotencyKey,
 ) -> AnalysisCodingPlanResponse | JSONResponse:
     try:
-        value = application.revoke_coding_plan(
-            user_id=current.user.user_id,
-            task_id=task_id,
-            idempotency_key=idempotency_key,
-            plan_id=plan_id,
-            expected_version=payload.expected_version,
-            reason=payload.reason,
-        )
+        # As for decisions, roll back the entire operation before handling an
+        # error, including writes made before a late repository refusal.
+        with request.app.state.research_analysis_application_scope(
+            serialize_writes=True,
+        ) as application:
+            value = application.revoke_coding_plan(
+                user_id=current.user.user_id,
+                task_id=task_id,
+                idempotency_key=idempotency_key,
+                plan_id=plan_id,
+                expected_version=payload.expected_version,
+                reason=payload.reason,
+            )
     except LookupError:
         return _error(request, 404, ErrorCode.NOT_FOUND, "编码计划不存在或无权访问。")
     except ValueError as error:
