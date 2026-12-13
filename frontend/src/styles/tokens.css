@@ -34,6 +34,31 @@
   --qx-paper-ink: light-dark(#302f2c, #e6e7e3);
   --qx-paper-muted: light-dark(#74736b, #a4aaa2);
 
+  /* 研究工作台的暖色纸面与中性外壳不同。保留原有浅深色值；
+     确认弹窗的遮罩在应用外层，也要能从根主题取色。 */
+  --qx-workbench-ink: light-dark(#171816, #e3e4e2);
+  --qx-workbench-muted: light-dark(#6b6c66, #acada8);
+  --qx-workbench-rule: light-dark(rgb(23 24 22 / 12%), rgb(158 162 154 / 0.12));
+  --qx-workbench-focus: light-dark(#1c5f89, #7da6bf);
+  --qx-workbench-on-ink: light-dark(#f9f8f3, #1c1c1a);
+  --qx-workbench-surface: light-dark(rgb(250 249 245 / 82%), rgb(28 27 26 / 0.82));
+  --qx-workbench-highlight: light-dark(#fffefa, #222220);
+  --qx-workbench-track: light-dark(rgb(255 255 252 / 42%), rgb(34 34 32 / 0.42));
+  --qx-workbench-hover: light-dark(rgb(255 255 252 / 74%), rgb(34 34 32 / 0.74));
+  --qx-workbench-stage: light-dark(rgb(23 24 22 / 5%), rgb(227 228 226 / 0.05));
+  --qx-workbench-stage-raised: light-dark(rgb(255 255 252 / 64%), rgb(34 34 32 / 0.64));
+  --qx-workbench-stage-rule: light-dark(rgb(23 24 22 / 10%), rgb(158 162 154 / 0.1));
+  --qx-workbench-danger-tint: light-dark(#fff1f0, #1e1818);
+  --qx-workbench-on-danger: light-dark(#fff, #212121);
+  --qx-workbench-scrim: light-dark(rgb(23 23 22 / 24%), rgb(228 228 226 / 0.24));
+  --qx-workbench-shadow-highlight: 0 1px 5px rgb(23 24 22 / 9%);
+  --qx-workbench-shadow-menu: 0 8px 28px rgb(23 23 22 / 10%);
+  --qx-workbench-shadow-dialog: 0 20px 60px rgb(23 23 22 / 18%);
+
+  --qx-workbench-heading: 1.0625rem;
+  --qx-workbench-mobile-date: 0.5625rem;
+  --qx-workbench-pane-radius: 18px;
+
   /* ---- 墨色：ink 是标题与强调，ink-soft 是正文，muted 是元信息，faint 是几乎不看的定位符 ---- */
   --qx-color-ink: var(--ui-color-ink);
   --qx-color-ink-soft: var(--ui-color-ink-soft);

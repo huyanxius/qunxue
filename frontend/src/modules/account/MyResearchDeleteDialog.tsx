@@ -2,7 +2,7 @@ import { TrashIcon } from '@phosphor-icons/react'
 import { useLayoutEffect, useState, type CSSProperties, type RefObject } from 'react'
 
 import { subscribeToResolvedScheme } from '../../styles/appearanceSubscriptions'
-
+import { projectWorkbenchDialogTheme } from '../../ui/workbenchDialogTheme'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,9 +28,6 @@ export type MyResearchDeleteDialogProps = {
   onRestoreFocus(): void
 }
 
-const dialogColorRoles = ['--qx-color-surface-raised', '--qx-color-ink', '--qx-color-ink-soft',
-  '--qx-color-muted', '--qx-color-rule', '--qx-color-rule-strong', '--qx-color-accent', '--qx-color-danger', '--work-home-ink'] as const
-
 export default function MyResearchDeleteDialog({
   name, title, description, cancel, confirm, busy, error,
   presentationSource, onDismiss, onConfirm, onRestoreFocus,
@@ -38,17 +35,8 @@ export default function MyResearchDeleteDialog({
   const [style, setStyle] = useState<CSSProperties | null>(null)
   useLayoutEffect(() => {
     function syncTheme() {
-      const next: CSSProperties & Partial<Record<typeof dialogColorRoles[number], string>> = {}
-      const source = presentationSource.current
-      if (source) {
-        // The portal is outside the workbench. The production stylesheet
-        // resolves these values, so refresh the projection on scheme changes.
-        const theme = getComputedStyle(source)
-        for (const role of dialogColorRoles) next[role] = theme.getPropertyValue(role)
-        next.fontFamily = theme.fontFamily
-        next.fontSize = theme.fontSize
-      }
-      setStyle(next)
+      // The portal is outside the workbench; refresh local roles on scheme changes.
+      setStyle(projectWorkbenchDialogTheme(presentationSource.current))
     }
     syncTheme()
     return subscribeToResolvedScheme(syncTheme)

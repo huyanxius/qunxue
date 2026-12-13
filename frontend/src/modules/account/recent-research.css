@@ -1,16 +1,11 @@
-/* The two AppHome research modes share one pane surface. */
-.work-home__recent .recent-research,
-.work-home__research--all {
-  border: 1px solid var(--work-home-line);
-  border-radius: 18px;
-  background: light-dark(rgb(250 249 245 / 82%), rgb(28 27 26 / 0.82));
-}
-
-.work-home__recent .recent-research {
+.qx-workbench-pane .recent-research {
   overflow: hidden;
+  border: var(--qx-workbench-pane-border);
+  border-radius: var(--qx-workbench-pane-radius);
+  background: var(--qx-workbench-surface);
 }
 
-.work-home__research--all > .recent-research {
+.qx-workbench-pane--all > .recent-research {
   border: 0;
   background: transparent;
 }
@@ -36,16 +31,16 @@
   display: grid;
   place-items: center;
   margin-bottom: 18px;
-  border: 1px solid var(--work-home-line);
+  border: 1px solid var(--qx-workbench-rule);
   border-radius: 50%;
-  color: var(--app-muted);
-  background: light-dark(#fffefa, #222220);
+  color: var(--qx-color-muted);
+  background: var(--qx-workbench-highlight);
 }
 
 .recent-research--empty h2,
 .recent-research--error h2 {
-  color: var(--app-ink);
-  font-size: 17px;
+  color: var(--qx-color-ink);
+  font-size: var(--qx-workbench-heading);
   font-weight: 520;
   letter-spacing: -0.02em;
 }
@@ -54,23 +49,23 @@
 .recent-research--error > p {
   max-width: 290px;
   margin-top: 8px;
-  color: var(--app-muted);
-  font-size: 13px;
+  color: var(--qx-color-muted);
+  font-size: var(--qx-text-control);
   line-height: 1.6;
   text-wrap: pretty;
 }
 
 .recent-research--empty .primary-action {
-  min-height: 36px;
+  min-height: var(--qx-control-height);
   display: inline-flex;
   align-items: center;
   margin-top: 20px;
   padding: 0 15px;
   border: 0;
-  border-radius: 999px;
-  color: var(--app-canvas);
-  background: var(--app-ink);
-  font-size: 12px;
+  border-radius: var(--qx-radius-pill);
+  color: var(--qx-color-canvas);
+  background: var(--qx-color-ink);
+  font-size: var(--qx-text-meta);
   font-weight: 520;
   text-decoration: none;
 }
@@ -82,7 +77,7 @@
 }
 
 .recent-research__list li + li {
-  border-top: 1px solid var(--app-border);
+  border-top: 1px solid var(--qx-color-rule);
 }
 
 .recent-research__task {
@@ -101,8 +96,8 @@
   grid-column: 1 / -1;
   overflow: hidden;
   display: -webkit-box;
-  color: var(--app-ink);
-  font-size: 14px;
+  color: var(--qx-color-ink);
+  font-size: var(--qx-text-workbench-body);
   font-weight: 540;
   line-height: 1.45;
   letter-spacing: -0.01em;
@@ -113,11 +108,11 @@
 .recent-research__stage {
   width: fit-content;
   padding: 3px 8px;
-  border: 1px solid light-dark(rgb(23 24 22 / 10%), rgb(158 162 154 / 0.1));
-  border-radius: 999px;
-  color: var(--app-ink);
-  background: light-dark(rgb(255 255 252 / 64%), rgb(34 34 32 / 0.64));
-  font-size: 10px;
+  border: 1px solid var(--qx-workbench-stage-rule);
+  border-radius: var(--qx-radius-pill);
+  color: var(--qx-color-ink);
+  background: var(--qx-workbench-stage-raised);
+  font-size: var(--qx-text-dense-locator);
   font-weight: 560;
   line-height: 1.5;
 }
@@ -125,8 +120,8 @@
 .recent-research__next {
   grid-column: 1 / 3;
   overflow: hidden;
-  color: var(--app-muted);
-  font-size: 11px;
+  color: var(--qx-color-muted);
+  font-size: var(--qx-text-locator);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -138,21 +133,21 @@
   align-items: center;
   justify-content: flex-end;
   gap: 7px;
-  color: var(--app-muted);
-  font-size: 10px;
+  color: var(--qx-color-muted);
+  font-size: var(--qx-text-dense-locator);
   white-space: nowrap;
 }
 
 .recent-research--error button {
-  min-height: 36px;
+  min-height: var(--qx-control-height);
   margin-top: 18px;
   padding: 0 14px;
-  border: 1px solid var(--app-border);
-  border-radius: 999px;
-  color: var(--app-ink);
-  background: var(--app-canvas);
+  border: 1px solid var(--qx-color-rule);
+  border-radius: var(--qx-radius-pill);
+  color: var(--qx-color-ink);
+  background: var(--qx-color-canvas);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--qx-text-meta);
 }
 
 .recent-research__task:focus-visible,
@@ -164,7 +159,7 @@
 
 @media (hover: hover) {
   .recent-research__task:hover {
-    background: light-dark(rgb(255 255 252 / 74%), rgb(34 34 32 / 0.74));
+    background: var(--qx-workbench-hover);
   }
 }
 
@@ -188,7 +183,7 @@
   }
 
   .recent-research__task-meta {
-    font-size: 9px;
+    font-size: var(--qx-workbench-mobile-date);
   }
 }
 

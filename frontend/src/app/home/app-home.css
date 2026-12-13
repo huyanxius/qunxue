@@ -1,13 +1,9 @@
 .work-home {
-  --work-home-paper: light-dark(#f3f2ed, #1b1b1a);
-  --work-home-ink: light-dark(#171816, #e3e4e2);
-  --work-home-muted: light-dark(#6b6c66, #acada8);
-  --work-home-line: light-dark(rgb(23 24 22 / 12%), rgb(158 162 154 / 0.12));
-  --work-home-focus-ring: light-dark(#1c5f89, #7da6bf);
+  --work-home-focus-ring: var(--qx-workbench-focus);
   position: relative;
   min-height: 100dvh;
   overflow: hidden;
-  color: var(--work-home-ink);
+  color: var(--qx-workbench-ink);
   isolation: isolate;
 }
 
@@ -26,7 +22,7 @@
   justify-content: space-between;
   gap: 28px;
   padding: 30px 0 25px;
-  border-bottom: 1px solid var(--work-home-line);
+  border-bottom: 1px solid var(--qx-workbench-rule);
 }
 
 .work-home__hero-copy h1,
@@ -38,8 +34,8 @@
 
 .work-home__eyebrow,
 .work-home__section-heading p {
-  color: var(--work-home-muted);
-  font-size: 10px;
+  color: var(--qx-workbench-muted);
+  font-size: var(--qx-text-dense-locator);
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -55,27 +51,9 @@
 
 .work-home__hero-copy > p:last-child {
   margin-top: 10px;
-  color: var(--work-home-muted);
-  font-size: 13px;
+  color: var(--qx-workbench-muted);
+  font-size: var(--qx-text-control);
   letter-spacing: 0.01em;
-}
-
-.work-home__start {
-  min-height: 42px;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 17px;
-  border: 1px solid var(--work-home-ink, var(--app-ink));
-  border-radius: 999px;
-  color: light-dark(#f9f8f3, #1c1c1a);
-  background: var(--work-home-ink, var(--app-ink));
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 520;
-  text-decoration: none;
-  cursor: pointer;
-  transition: color 180ms ease, background 180ms ease, transform 180ms ease;
 }
 
 .work-home__workspace {
@@ -103,7 +81,7 @@
 }
 
 .work-home__section-heading h2 {
-  font-size: 17px;
+  font-size: var(--qx-workbench-heading);
   font-weight: 540;
   letter-spacing: -0.025em;
 }
@@ -118,72 +96,11 @@
   border: 0;
 }
 
-.work-home__views {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(2, 64px);
-  align-items: center;
-  padding: 3px;
-  border: 1px solid var(--work-home-line);
-  border-radius: 999px;
-  background: light-dark(rgb(255 255 252 / 42%), rgb(34 34 32 / 0.42));
-  isolation: isolate;
-}
-
-.work-home__views::before {
-  position: absolute;
-  z-index: -1;
-  top: 3px;
-  left: 3px;
-  width: 64px;
-  height: 27px;
-  border-radius: 999px;
-  background: light-dark(#fffefa, #222220);
-  box-shadow: 0 1px 5px rgb(23 24 22 / 9%);
-  content: '';
-  transform: translate3d(0, 0, 0);
-  transition: transform 420ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.work-home__views[data-view='all']::before {
-  transform: translate3d(64px, 0, 0);
-}
-
-.work-home__views a,
-.work-home__views span {
-  min-height: 27px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 8px;
-  border-radius: 999px;
-  color: var(--work-home-muted);
-  font-size: 11px;
-  text-decoration: none;
-  transition: color 260ms ease;
-}
-
-.work-home__views span[aria-current='page'] {
-  color: var(--work-home-ink);
-}
-
 .workbench-destination:focus-visible,
 .work-home__start:focus-visible,
 .work-home__views a:focus-visible {
   outline: 2px solid var(--work-home-focus-ring);
   outline-offset: 4px;
-}
-
-@media (hover: hover) {
-  .work-home__start:hover {
-    color: var(--work-home-ink, var(--app-ink));
-    background: transparent;
-    transform: translateY(-1px);
-  }
-
-  .work-home__views a:hover {
-    color: var(--work-home-ink);
-  }
 }
 
 @media (max-width: 1120px) {
@@ -218,11 +135,6 @@
     display: none;
   }
 
-  .work-home__start {
-    min-height: 38px;
-    padding: 0 14px;
-  }
-
   .work-home__workspace {
     gap: 32px;
     padding-top: 24px;
@@ -234,17 +146,5 @@
 
   .workbench-destinations__list .workbench-destination__title {
     font-size: clamp(19px, 6vw, 26px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .work-home__start {
-    transition: none;
-  }
-
-  .work-home__views::before,
-  .work-home__views a,
-  .work-home__views span {
-    transition: none;
   }
 }

@@ -7,6 +7,7 @@ import { RouterLinkAdapter } from '../ui/RouterLinkAdapter'
 import { WorkbenchDestinations } from './WorkbenchDestinations'
 import { getWorkbenchHomeCopy } from './workbenchHomeCopy'
 import { useAppLocale } from '../../i18n/appLocale'
+import { workbenchControls } from '../../ui/workbenchControls'
 import './app-home.css'
 
 export function AppHomePage() {
@@ -25,7 +26,7 @@ export function AppHomePage() {
                 <h1>{hero.title}</h1>
                 <p>{hero.subtitle}</p>
               </div>
-              <Link className="work-home__start" to="/research/new">
+              <Link className={`work-home__start ${workbenchControls.start}`} to="/research/new">
                 <PlusIcon size={17} weight="regular" aria-hidden="true" />
                 {hero.newResearch}
               </Link>
@@ -43,7 +44,7 @@ export function AppHomePage() {
                     </h2>
                   </div>
                   <nav
-                    className="work-home__views"
+                    className={`work-home__views ${workbenchControls.viewSwitch}`}
                     aria-label={research.viewLabel}
                     data-view={showingAllResearch ? 'all' : 'recent'}
                   >
@@ -57,7 +58,7 @@ export function AppHomePage() {
                 </div>
 
                 <div
-                  className={`work-home__recent${showingAllResearch ? ' work-home__research--all' : ''}`}
+                  className={showingAllResearch ? workbenchControls.allPane : workbenchControls.recentPane}
                   role={showingAllResearch ? undefined : 'region'}
                   aria-label={showingAllResearch ? undefined : research.recentRegion}
                 >
