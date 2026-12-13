@@ -12,7 +12,6 @@ from sqlalchemy import (
     column,
     delete,
     func,
-    literal_column,
     or_,
     select,
     update,
@@ -26,6 +25,7 @@ from sqlalchemy.sql import Subquery
 from sqlalchemy.sql.elements import ColumnElement
 
 from qunxue_api.adapters.model.material_access import track_material_access
+from qunxue_api.adapters.sqlite.material_media import read_authorized_media
 from qunxue_api.adapters.sqlite.research_intake_model import MaterialIntakeRunRow, ResearchTaskRow
 from qunxue_api.adapters.sqlite.research_material_model import (
     ResearchMaterialBlobRow,
@@ -38,6 +38,7 @@ from qunxue_api.adapters.sqlite.research_material_model import (
 from qunxue_api.modules.research_materials import (
     MaterialAnchorKey,
     MaterialAnchorSource,
+    MaterialBlobStore,
     MaterialBlock,
     MaterialDeleted,
     MaterialFormat,
@@ -61,13 +62,6 @@ from qunxue_api.modules.research_materials import (
 # Keep three bound parameters per tuple plus owner, task, and ready status below 999.
 _ANALYSIS_ANCHOR_BATCH_SIZE = 200
 
-# New video types use the same canonical formats that the upload path accepts.
-_VIDEO_RANGE_MEDIA_TYPES = tuple(
-    format_.canonical_media_type
-    for format_ in MaterialFormat
-    if format_.is_media and format_.canonical_media_type.startswith("video/")
-)
-
 
 def _utc(value: datetime) -> datetime:
     if value.tzinfo is None:
@@ -78,8 +72,9 @@ def _utc(value: datetime) -> datetime:
 class SqliteResearchMaterialRepository:
     """Repository with ownership predicates on every content read/write."""
 
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, *, media_blobs: MaterialBlobStore | None = None) -> None:
         self._session = session
+        self._media_blobs = media_blobs
 
     def create(
         self,
@@ -408,6 +403,18 @@ class SqliteResearchMaterialRepository:
         owned = self.get(material_id, user_id=user_id, task_id=task_id)
         if owned is None:
             return None
+        if self._media_blobs is not None and (
+            owned.material_format.is_media or owned.media_type.startswith("audio/")
+        ):
+            original = read_authorized_media(
+                self._session.connection(),
+                material_id=material_id,
+                user_id=user_id,
+                task_id=task_id,
+                store=self._media_blobs,
+                resolve_range=None,
+            )
+            return original.content if original is not None else None
         row = self._session.scalar(
             select(ResearchMaterialBlobRow).where(
                 ResearchMaterialBlobRow.material_id == str(material_id)
@@ -441,44 +448,14 @@ class SqliteResearchMaterialRepository:
         # deferred SQLite transaction pins row ownership and rowid together.
         with bind.connect() as connection:
             connection.exec_driver_sql("BEGIN")
-            row = connection.execute(
-                select(
-                    literal_column("research_material_blobs.rowid"),
-                    ResearchMaterialRow.media_type,
-                )
-                .select_from(ResearchMaterialBlobRow)
-                .join(
-                    ResearchMaterialRow,
-                    ResearchMaterialRow.material_id == ResearchMaterialBlobRow.material_id,
-                )
-                .join(ResearchTaskRow, ResearchTaskRow.task_id == ResearchMaterialRow.task_id)
-                .where(
-                    ResearchMaterialRow.material_id == str(material_id),
-                    ResearchMaterialRow.user_id == str(user_id),
-                    ResearchMaterialRow.task_id == str(task_id),
-                    ResearchTaskRow.user_id == str(user_id),
-                    ResearchMaterialRow.status != MaterialStatus.DELETED.value,
-                    or_(
-                        # Preserve seeking for legacy audio MIME types as before.
-                        func.substr(ResearchMaterialRow.media_type, 1, 6) == "audio/",
-                        ResearchMaterialRow.media_type.in_(_VIDEO_RANGE_MEDIA_TYPES),
-                    ),
-                )
-            ).one_or_none()
-            if row is None:
-                return None
-            rowid, media_type = row
-            driver = connection.connection.driver_connection
-            with driver.blobopen(
-                ResearchMaterialBlobRow.__tablename__, "content", rowid, readonly=True
-            ) as blob:
-                total = len(blob)
-                bounds = resolve_range(total)
-                if bounds is None:
-                    return MaterialMediaRange(media_type, total, None, b"")
-                start, end = bounds
-                blob.seek(start)
-                return MaterialMediaRange(media_type, total, bounds, blob.read(end - start + 1))
+            return read_authorized_media(
+                connection,
+                material_id=material_id,
+                user_id=user_id,
+                task_id=task_id,
+                store=self._media_blobs,
+                resolve_range=resolve_range,
+            )
 
     def get_parse(
         self,

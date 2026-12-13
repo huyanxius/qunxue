@@ -35,6 +35,8 @@ from qunxue_api.modules.research_materials.literature_exchange import (
 from qunxue_api.modules.research_materials.ports import (
     MaterialAnchorKey,
     MaterialAnchorSource,
+    MaterialBlobRef,
+    MaterialBlobStore,
     MaterialListBoundary,
     MaterialListSource,
     MaterialMediaRange,
@@ -78,6 +80,8 @@ __all__ = [
     "DoiMetadataUnavailable",
     "MaterialAnchorKey",
     "MaterialAnchorSource",
+    "MaterialBlobRef",
+    "MaterialBlobStore",
     "MaterialMediaRange",
     "MaterialBlock",
     "MaterialDeleted",
