@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request, status
 from fastapi.responses import JSONResponse
 
-from qunxue_api.api.contracts.common import ErrorCode, ErrorDetail, ErrorResponse
+from qunxue_api.api.contracts.common import ErrorCode, ErrorResponse
 from qunxue_api.api.contracts.research_analysis import (
     AnalysisAnnotationResponse,
     AnalysisAuditEventResponse,
@@ -43,7 +43,8 @@ from qunxue_api.api.dependencies import (
     OwnedResearchTaskDependency,
     ResearchAnalysisApplicationDependency,
 )
-from qunxue_api.api.request_id import REQUEST_ID_RESPONSE, request_id_for
+from qunxue_api.api.public_errors import public_error
+from qunxue_api.api.request_id import REQUEST_ID_RESPONSE
 from qunxue_api.api.routes.stubs import IdempotencyKey
 from qunxue_api.modules.research_analysis import (
     AnalysisAnnotation,
@@ -66,13 +67,6 @@ router = APIRouter(
         422: {"model": ErrorResponse},
     },
 )
-
-
-def _error(request: Request, status_code: int, code: ErrorCode, message: str) -> JSONResponse:
-    body = ErrorResponse(
-        error=ErrorDetail(code=code, message=message, trace_id=request_id_for(request))
-    )
-    return JSONResponse(status_code=status_code, content=body.model_dump(mode="json"))
 
 
 @router.get(
@@ -149,10 +143,10 @@ def decide_research_coding_plan(
                 ),
             )
     except LookupError:
-        return _error(request, 404, ErrorCode.NOT_FOUND, "编码计划不存在或无权访问。")
+        return public_error(request, 404, ErrorCode.NOT_FOUND, "编码计划不存在或无权访问。")
     except ValueError as error:
         if isinstance(error, ResearchAnalysisIdempotencyConflict):
-            return _error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
+            return public_error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
         return _decision_error(request, error)
     return AnalysisCodingPlanResponse.from_domain(value)
 
@@ -182,10 +176,10 @@ def revoke_research_coding_plan(
             reason=payload.reason,
         )
     except LookupError:
-        return _error(request, 404, ErrorCode.NOT_FOUND, "编码计划不存在或无权访问。")
+        return public_error(request, 404, ErrorCode.NOT_FOUND, "编码计划不存在或无权访问。")
     except ValueError as error:
         if isinstance(error, ResearchAnalysisIdempotencyConflict):
-            return _error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
+            return public_error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
         return _decision_error(request, error)
     return AnalysisCodingPlanResponse.from_domain(value)
 
@@ -261,7 +255,7 @@ def create_research_analysis_annotation(
             **payload.model_dump(),
         )
     except LookupError:
-        return _error(
+        return public_error(
             request,
             404,
             ErrorCode.RESEARCH_MATERIAL_NOT_FOUND,
@@ -269,8 +263,8 @@ def create_research_analysis_annotation(
         )
     except ValueError as error:
         if isinstance(error, ResearchAnalysisIdempotencyConflict):
-            return _error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
-        return _error(request, 422, ErrorCode.VALIDATION_ERROR, str(error))
+            return public_error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
+        return public_error(request, 422, ErrorCode.VALIDATION_ERROR, str(error))
     return AnalysisAnnotationResponse.from_domain(value)
 
 
@@ -302,8 +296,8 @@ def create_research_analysis_code(
         )
     except ValueError as error:
         if isinstance(error, ResearchAnalysisIdempotencyConflict):
-            return _error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
-        return _error(request, 422, ErrorCode.VALIDATION_ERROR, str(error))
+            return public_error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
+        return public_error(request, 422, ErrorCode.VALIDATION_ERROR, str(error))
     return AnalysisCodeResponse.from_domain(value)
 
 
@@ -334,7 +328,7 @@ def decide_research_analysis_code(
             reason=payload.reason,
         )
     except LookupError:
-        return _error(request, 404, ErrorCode.NOT_FOUND, "候选编码不存在或无权访问。")
+        return public_error(request, 404, ErrorCode.NOT_FOUND, "候选编码不存在或无权访问。")
     except ValueError as error:
         return _decision_error(request, error)
     return AnalysisCodeResponse.from_domain(value)
@@ -368,8 +362,8 @@ def create_research_analysis_memo(
         )
     except ValueError as error:
         if isinstance(error, ResearchAnalysisIdempotencyConflict):
-            return _error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
-        return _error(request, 422, ErrorCode.VALIDATION_ERROR, str(error))
+            return public_error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
+        return public_error(request, 422, ErrorCode.VALIDATION_ERROR, str(error))
     return AnalysisMemoResponse.from_domain(value)
 
 
@@ -399,7 +393,7 @@ def decide_research_analysis_memo(
             reason=payload.reason,
         )
     except LookupError:
-        return _error(request, 404, ErrorCode.NOT_FOUND, "候选备忘不存在或无权访问。")
+        return public_error(request, 404, ErrorCode.NOT_FOUND, "候选备忘不存在或无权访问。")
     except ValueError as error:
         return _decision_error(request, error)
     return AnalysisMemoResponse.from_domain(value)
@@ -437,8 +431,8 @@ def create_research_case_comparison(
         )
     except ValueError as error:
         if isinstance(error, ResearchAnalysisIdempotencyConflict):
-            return _error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
-        return _error(request, 422, ErrorCode.VALIDATION_ERROR, str(error))
+            return public_error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT, str(error))
+        return public_error(request, 422, ErrorCode.VALIDATION_ERROR, str(error))
     return CaseComparisonResponse.from_domain(value)
 
 
@@ -468,7 +462,7 @@ def decide_research_case_comparison(
             reason=payload.reason,
         )
     except LookupError:
-        return _error(request, 404, ErrorCode.NOT_FOUND, "候选比较不存在或无权访问。")
+        return public_error(request, 404, ErrorCode.NOT_FOUND, "候选比较不存在或无权访问。")
     except ValueError as error:
         return _decision_error(request, error)
     return CaseComparisonResponse.from_domain(value)
@@ -581,7 +575,7 @@ def confirm_research_analysis_theme(
     _idempotency_key: IdempotencyKey,
 ) -> AnalysisThemeResponse | JSONResponse:
     if payload.decision is not payload.decision.CONFIRMED:
-        return _error(
+        return public_error(
             request,
             422,
             ErrorCode.VALIDATION_ERROR,
@@ -721,14 +715,14 @@ def set_research_qualitative_method(
 def _decision_error(request: Request, error: ValueError) -> JSONResponse:
     message = str(error)
     if "stale" in message or "already decided" in message:
-        return _error(request, 409, ErrorCode.CONFLICT, message)
-    return _error(request, 422, ErrorCode.VALIDATION_ERROR, message)
+        return public_error(request, 409, ErrorCode.CONFLICT, message)
+    return public_error(request, 422, ErrorCode.VALIDATION_ERROR, message)
 
 
 def _workspace_error(request: Request, error: LookupError | ValueError) -> JSONResponse:
     if isinstance(error, LookupError):
-        return _error(request, 404, ErrorCode.NOT_FOUND, "质性分析对象不存在或无权访问。")
+        return public_error(request, 404, ErrorCode.NOT_FOUND, "质性分析对象不存在或无权访问。")
     message = str(error)
     if "stale" in message or "already" in message:
-        return _error(request, 409, ErrorCode.CONFLICT, message)
-    return _error(request, 422, ErrorCode.VALIDATION_ERROR, message)
+        return public_error(request, 409, ErrorCode.CONFLICT, message)
+    return public_error(request, 422, ErrorCode.VALIDATION_ERROR, message)

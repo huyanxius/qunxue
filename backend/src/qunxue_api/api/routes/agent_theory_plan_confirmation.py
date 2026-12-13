@@ -17,10 +17,11 @@ from qunxue_api.api.contracts.agent_theory_plan_confirmation import (
     IssueAgentTheoryPlanConfirmationReceiptRequest,
     RevokeAgentTheoryPlanConfirmationReceiptRequest,
 )
-from qunxue_api.api.contracts.common import ErrorCode, ErrorDetail, ErrorResponse
+from qunxue_api.api.contracts.common import ErrorCode, ErrorResponse
 from qunxue_api.api.csrf import _origin
 from qunxue_api.api.dependencies import CurrentSessionDependency
-from qunxue_api.api.request_id import REQUEST_ID_RESPONSE, request_id_for
+from qunxue_api.api.public_errors import public_error
+from qunxue_api.api.request_id import REQUEST_ID_RESPONSE
 from qunxue_api.api.routes.stubs import IdempotencyKey
 from qunxue_api.application.agent_theory_plan_confirmation import TheoryPlanConfirmationApplication
 from qunxue_api.application.agent_theory_plan_receipt_application import (
@@ -56,27 +57,39 @@ class _ConfirmationReceiptRoute(APIRoute):
                     or target_origin is None
                     or _origin(origins[0]) != target_origin
                 ):
-                    return _error(request, 403, ErrorCode.FORBIDDEN, "请求来源不受信任。")
+                    return public_error(request, 403, ErrorCode.FORBIDDEN, "请求来源不受信任。")
                 content_type = request.headers.get("content-type", "").partition(";")[0]
                 if content_type.strip().lower() != "application/json":
-                    return _error(request, 415, ErrorCode.VALIDATION_ERROR, "请求须使用 JSON。")
+                    return public_error(
+                        request, 415, ErrorCode.VALIDATION_ERROR, "请求须使用 JSON。"
+                    )
                 canary = request.app.state.settings.theory_plan_receipt_application_canary
                 if canary and len(request.headers.getlist("idempotency-key")) != 1:
-                    return _error(request, 422, ErrorCode.VALIDATION_ERROR, "请求格式不正确。")
+                    return public_error(
+                        request, 422, ErrorCode.VALIDATION_ERROR, "请求格式不正确。"
+                    )
             try:
                 return await downstream(request)
             except Unauthenticated:
-                return _error(request, 401, ErrorCode.UNAUTHENTICATED, "请先登录。")
+                return public_error(request, 401, ErrorCode.UNAUTHENTICATED, "请先登录。")
             except TheoryPlanConfirmationScopeNotFound:
                 return _not_found(request)
             except TheoryPlanConfirmationIdempotencyConflict:
-                return _error(request, 409, ErrorCode.IDEMPOTENCY_CONFLICT,
-                              "本版已有回执或请求不可重用。请重新核对。")
+                return public_error(
+                    request,
+                    409,
+                    ErrorCode.IDEMPOTENCY_CONFLICT,
+                    "本版已有回执或请求不可重用。请重新核对。",
+                )
             except TheoryPlanConfirmationConflict:
-                return _error(request, 409, ErrorCode.CONFLICT,
-                              "当前展示的方案已变更或不可确认。请重新核对。")
+                return public_error(
+                    request,
+                    409,
+                    ErrorCode.CONFLICT,
+                    "当前展示的方案已变更或不可确认。请重新核对。",
+                )
             except RequestValidationError:
-                return _error(request, 422, ErrorCode.VALIDATION_ERROR, "请求格式不正确。")
+                return public_error(request, 422, ErrorCode.VALIDATION_ERROR, "请求格式不正确。")
 
         return handle
 
@@ -115,14 +128,7 @@ def _loopback(host: str | None) -> bool:
 
 
 def _not_found(request: Request) -> JSONResponse:
-    return _error(request, 404, ErrorCode.NOT_FOUND, "确认回执不可用。")
-
-
-def _error(request: Request, status_code: int, code: ErrorCode, message: str) -> JSONResponse:
-    body = ErrorResponse(
-        error=ErrorDetail(code=code, message=message, trace_id=request_id_for(request))
-    )
-    return JSONResponse(status_code=status_code, content=body.model_dump(mode="json"))
+    return public_error(request, 404, ErrorCode.NOT_FOUND, "确认回执不可用。")
 
 
 def _application(request: Request) -> TheoryPlanConfirmationApplication:
