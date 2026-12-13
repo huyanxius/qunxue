@@ -12,6 +12,11 @@ from qunxue_api.application.research_document_mutations import (
     ResearchDocumentMutationRepository,
     mutation_request_hash,
 )
+from qunxue_api.application.research_method_sources import (
+    FormalAnalysisReader,
+    analysis_context,
+    require_method_sources,
+)
 from qunxue_api.modules.research_cycle import ResearchCycleSnapshot
 from qunxue_api.modules.research_framework import ResearchDocumentSnapshot, ResearchDocumentStatus
 from qunxue_api.modules.research_intake import (
@@ -40,6 +45,8 @@ class ResearchMethodPlanApplication:
         get_framework: Callable[[UUID], ResearchDocumentSnapshot | None],
         get_theory_plan: Callable[[UUID], ConfirmedTheoryPlanSnapshot | None],
         get_cycle_snapshot: (Callable[[UUID, UUID], ResearchCycleSnapshot] | None) = None,
+        read_formal_analysis: FormalAnalysisReader | None = None,
+        read_cycle_basis: Callable[[UUID, str], ResearchCycleSnapshot | None] | None = None,
     ) -> None:
         self._plans = plans
         self._tasks = research_tasks
@@ -47,6 +54,8 @@ class ResearchMethodPlanApplication:
         self._get_framework = get_framework
         self._get_theory_plan = get_theory_plan
         self._get_cycle_snapshot = get_cycle_snapshot
+        self._read_formal_analysis = read_formal_analysis
+        self._read_cycle_basis = read_cycle_basis
 
     def create(
         self,
@@ -140,6 +149,13 @@ class ResearchMethodPlanApplication:
         return value
 
     def get(self, *, user_id: UUID, plan_id: UUID) -> MethodPlanSnapshot:
+        return self._load_basis(user_id=user_id, plan_id=plan_id)[0]
+
+    def _load_basis(
+        self, *, user_id: UUID, plan_id: UUID
+    ) -> tuple[
+        MethodPlanSnapshot, ResearchDocumentSnapshot | None, ConfirmedTheoryPlanSnapshot | None
+    ]:
         value = self._plans.get(plan_id)
         self._require_task_id(value.task_id, user_id)
         framework = self._get_framework(value.framework_id)
@@ -152,14 +168,14 @@ class ResearchMethodPlanApplication:
                 plan_id=plan_id, reason="研究框架版本已变化，请从当前框架重新制定方法计划。"
             )
             self._save_task_method_state(user_id=user_id, plan=stale)
-            return stale
+            return stale, None, None
         if theory is None or theory.version != value.theory_plan_version:
             stale = self._plans.mark_stale(
                 plan_id=plan_id, reason="理论方案版本已变化，请重新确认方法计划。"
             )
             self._save_task_method_state(user_id=user_id, plan=stale)
-            return stale
-        return value
+            return stale, None, None
+        return value, framework, theory
 
     def latest_for_task(self, *, user_id: UUID, task: ResearchTask) -> MethodPlanSnapshot | None:
         self._require_task(task, user_id)
@@ -313,11 +329,25 @@ class ResearchMethodPlanApplication:
         if replayed is not None:
             return replayed
         with self._mutation_scope(receipt):
-            current = self.get(user_id=user_id, plan_id=plan_id)
+            current, framework, theory = self._load_basis(user_id=user_id, plan_id=plan_id)
+
+            def validate(draft: MethodPlanSnapshot) -> None:
+                if draft.revision_id != current.revision_id or framework is None or theory is None:
+                    raise ValueError("method plan changed while confirming")
+                require_method_sources(
+                    user_id=user_id,
+                    draft=draft,
+                    framework=framework,
+                    theory=theory,
+                    read_formal_analysis=self._read_formal_analysis,
+                    read_cycle_basis=self._read_cycle_basis,
+                )
+
             value = self._plans.confirm(
                 plan_id=current.plan_id,
                 expected_version=expected_version,
                 reason=reason,
+                validate_sources=validate,
             )
             self._save_task_method_state(user_id=user_id, plan=value)
             self._mutations.complete(
@@ -431,14 +461,12 @@ def _shared_context(
     framework: ResearchDocumentSnapshot,
     theory: ConfirmedTheoryPlanSnapshot,
     *,
-    cycle_snapshot: object | None = None,
+    cycle_snapshot: ResearchCycleSnapshot | None = None,
 ) -> tuple[MethodPlanContextItem, ...]:
     """Copy the exact framework/theory inputs into one immutable handoff.
 
-    Method design must not re-query mutable upstream records later.  The context
-    therefore keeps every framework section and the confirmed theory bundle,
-    including each evidence locator, while the top-level constraint fields offer
-    a compact view for clients.
+    Later confirmation checks source availability without rebuilding the draft
+    from a newer analysis. Keep the exact sections, theory bundle and locators.
     """
 
     items = [
@@ -482,7 +510,7 @@ def _shared_context(
     return tuple(items)
 
 
-def _cycle_context(cycle: object) -> tuple[MethodPlanContextItem, ...]:
+def _cycle_context(cycle: ResearchCycleSnapshot) -> tuple[MethodPlanContextItem, ...]:
     facts = cycle.project_facts
     material_lines = [f"材料总数：{facts.material_count}"]
     material_lines.extend(f"{kind}：{count}" for kind, count in facts.material_kinds)
@@ -496,22 +524,6 @@ def _cycle_context(cycle: object) -> tuple[MethodPlanContextItem, ...]:
     sampling_lines = [f"取样批次：{item}" for item in facts.sampling_batches] or [
         "尚未记录取样批次。"
     ]
-    analysis_labels = {"codes": "已确认代码", "memos": "已确认备忘", "comparisons": "已确认比较"}
-    analysis_lines = [f"{analysis_labels[key]}：{count}" for key, count in facts.analysis_counts]
-    analysis_lines.extend(f"{item.kind.value}：{item.statement}" for item in cycle.evidence)
-    analysis_refs = tuple(
-        MethodPlanEvidenceRef(
-            evidence_ref_id=item.evidence_ref_id,
-            source_id=item.source_id,
-            source_kind=item.source_kind,
-            annotation_id=_string_or_none(item.annotation_id),
-            material_id=_string_or_none(item.material_id),
-            parse_id=_string_or_none(item.parse_id),
-            segment_id=item.segment_id,
-            locator=item.locator,
-        )
-        for item in cycle.evidence
-    )
     gap_lines = [
         f"[{item.priority}] {item.description} → {item.suggested_action}"
         f"（{item.destination.value}）"
@@ -527,9 +539,7 @@ def _cycle_context(cycle: object) -> tuple[MethodPlanContextItem, ...]:
         MethodPlanContextItem("project_cases", "项目个案事实", "\n".join(case_lines)),
         MethodPlanContextItem("project_ethics", "项目伦理事实", "\n".join(ethics_lines)),
         MethodPlanContextItem("project_sampling", "项目取样事实", "\n".join(sampling_lines)),
-        MethodPlanContextItem(
-            "confirmed_analysis", "已确认分析事实", "\n".join(analysis_lines), analysis_refs
-        ),
+        analysis_context(cycle),
         MethodPlanContextItem("evidence_gaps", "证据缺口与下一轮材料", "\n".join(gap_lines)),
         MethodPlanContextItem("research_cycle_basis", "研究循环依据版本", cycle.content_hash),
     ]

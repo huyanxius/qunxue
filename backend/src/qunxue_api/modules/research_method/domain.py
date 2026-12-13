@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -327,7 +328,14 @@ class MethodPlanService:
             )
         )
 
-    def confirm(self, *, plan_id: UUID, expected_version: int, reason: str) -> MethodPlanSnapshot:
+    def confirm(
+        self,
+        *,
+        plan_id: UUID,
+        expected_version: int,
+        reason: str,
+        validate_sources: Callable[[MethodPlanSnapshot], None] | None = None,
+    ) -> MethodPlanSnapshot:
         current = self.get(plan_id)
         _assert_version(current, expected_version)
         if current.status is MethodPlanStatus.STALE:
@@ -341,6 +349,9 @@ class MethodPlanService:
             raise ValueError(
                 "method plan requires user decisions for: " + ", ".join(missing)
             )
+        summary = _required(reason, "confirmation reason")
+        if validate_sources is not None:
+            validate_sources(current)
         stamp = datetime.now(UTC)
         return self._repository.add(
             replace(
@@ -348,7 +359,7 @@ class MethodPlanService:
                 status=MethodPlanStatus.CONFIRMED,
                 version=current.version + 1,
                 revision_id=uuid4(),
-                change_summary=_required(reason, "confirmation reason"),
+                change_summary=summary,
                 actor="user",
                 created_at=stamp,
                 confirmed_at=stamp,
