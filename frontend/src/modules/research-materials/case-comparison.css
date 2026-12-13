@@ -1,0 +1,9 @@
+/* A long translated status and a saved case label must share the available
+   column, not widen the entire analysis grid through intrinsic sizing. */
+.research-comparisons:lang(en) .research-comparison > header {
+  min-width: 0;
+}
+
+.research-comparisons .research-comparison-form legend small {
+  color: var(--materials-ink);
+}
