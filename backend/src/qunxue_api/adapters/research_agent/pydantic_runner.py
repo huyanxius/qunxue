@@ -69,6 +69,10 @@ from qunxue_api.adapters.research_agent.sdk_catalogue_tools import (
     register_catalogue_search,
 )
 from qunxue_api.adapters.research_agent.sdk_document_tools import register_document_tools
+from qunxue_api.adapters.research_agent.sdk_frontier_web_tools import (
+    register_frontier_search,
+    register_web_retrieval,
+)
 from qunxue_api.adapters.research_agent.sdk_material_tools import register_material_reads
 from qunxue_api.adapters.research_agent.sdk_memory_tools import (
     memory_instructions,
@@ -1120,17 +1124,7 @@ class PydanticAIKnowledgeRunner:
     def _register_tools(self) -> None:
         register_memory_tools(self._agent, self._emit_tool_event, _tool_call_id)
 
-        @self._agent.tool
-        def search_frontier(ctx: RunContext[KnowledgeToolRegistry], query: str,
-                            since_days: int | None = None) -> dict:
-            """检索最新研究与实践前沿。最近/今年/趋势问题同时检索稳定知识与本工具。
-
-            leads 仅供文献发现，绝不能作为结论证据。evidence 保留材料资格和来源，
-            实践报道不能推断因果成效。缺论文精确日期时 since_days 会排除该条目，
-            可不传时间参数查找尚待核实的文献线索。返回 mode=lexical，不是向量检索。
-            """
-            return ctx.deps.search_frontier(query, since_days)
-
+        register_frontier_search(self._agent)
         register_catalogue_search(
             self._agent,
             self._emit_tool_event,
@@ -1140,103 +1134,13 @@ class PydanticAIKnowledgeRunner:
             trace_detail=_trace_detail,
         )
 
-        @self._agent.tool(prepare=_prepare_web_tool)
-        def search_web(
-            ctx: RunContext[KnowledgeToolRegistry], query: str, limit: int = 5
-        ) -> list[dict[str, object]] | dict[str, object]:
-            """搜索公开网页。
-
-            先把要回答的问题改写成你会输入网页搜索框的短查询；不要把工具反馈、
-            元问题或整段聊天原样传入。需要互补角度时，分次调用本工具。
-            """
-
-            safe_limit = max(1, min(int(limit), 50))
-            call_id = _tool_call_id(ctx, "search_web")
-            tool_input = {"query": query, "limit": safe_limit}
-            self._emit_tool_event(AgentToolEvent(
-                tool="search_web",
-                phase="started",
-                call_id=call_id,
-                input=tool_input,
-                detail="正在搜索公开网页",
-            ))
-            try:
-                result = ctx.deps.search_web(query, limit=safe_limit)
-            except Exception:
-                self._emit_tool_event(AgentToolEvent(
-                    tool="search_web",
-                    phase="failed",
-                    call_id=call_id,
-                    input=tool_input,
-                    detail="联网搜索暂时失败",
-                    error="web_search_failed",
-                ))
-                return {
-                    "error": "web_search_failed",
-                    "message": "联网搜索暂时失败，本轮没有取得网页证据。",
-                    "retryable": False,
-                }
-            if isinstance(result, dict):
-                self._emit_tool_event(AgentToolEvent(
-                    tool="search_web",
-                    phase="failed",
-                    call_id=call_id,
-                    input=tool_input,
-                    detail=str(result.get("message") or "联网搜索未返回网页证据"),
-                    error=str(result.get("error") or "web_search_failed"),
-                ))
-                return result
-            self._emit_tool_event(AgentToolEvent(
-                tool="search_web",
-                phase="finished",
-                call_id=call_id,
-                input=tool_input,
-                output={"result_count": len(result), "items": _trace_items(result)},
-                detail=f"找到 {len(result)} 个网页结果",
-            ))
-            return result
-
-        @self._agent.tool(prepare=_prepare_web_read_tool)
-        def read_web_page(
-            ctx: RunContext[KnowledgeToolRegistry], url: str
-        ) -> dict[str, object]:
-            """直接读取用户提供或检索发现的网页正文，并登记可引用来源。"""
-
-            call_id = _tool_call_id(ctx, "read_web_page")
-            tool_input = {"url": url}
-            self._emit_tool_event(AgentToolEvent(
-                tool="read_web_page",
-                phase="started",
-                call_id=call_id,
-                input=tool_input,
-                detail="正在读取网页正文",
-            ))
-            try:
-                result = ctx.deps.read_web_page(url)
-            except Exception:
-                self._emit_tool_event(AgentToolEvent(
-                    tool="read_web_page",
-                    phase="failed",
-                    call_id=call_id,
-                    input=tool_input,
-                    detail="网页正文暂时无法读取",
-                    error="web_page_read_failed",
-                ))
-                return {
-                    "error": "web_page_read_failed",
-                    "message": "网页正文暂时无法读取，不能把搜索摘要当作原文。",
-                    "retryable": False,
-                }
-            _append_result_evidence(ctx.deps, [result])
-            self._emit_tool_event(AgentToolEvent(
-                tool="read_web_page",
-                phase="finished",
-                call_id=call_id,
-                input=tool_input,
-                output={"result_count": 1, "items": _trace_items([result])},
-                detail=f"已读取网页：{result.get('title') or url}",
-            ))
-            return result
+        register_web_retrieval(
+            self._agent,
+            lambda event: self._emit_tool_event(event),
+            _tool_call_id,
+            append_result_evidence=_append_result_evidence,
+            trace_items=_trace_items,
+        )
 
         register_material_reads(
             self._agent,
@@ -2875,32 +2779,6 @@ def _prepare_document_tool(
     )
 
 
-def _prepare_web_tool(
-    ctx: RunContext[KnowledgeToolRegistry],
-    definition: ToolDefinition,
-) -> ToolDefinition | None:
-    """Expose open-web tools only when the user enables them for this turn."""
-
-    return (
-        definition
-        if getattr(ctx.deps, "web_search_enabled", False)
-        and callable(getattr(ctx.deps, definition.name, None))
-        else None
-    )
-
-
-def _prepare_web_read_tool(
-    ctx: RunContext[KnowledgeToolRegistry],
-    definition: ToolDefinition,
-) -> ToolDefinition | None:
-    return (
-        definition
-        if getattr(ctx.deps, "web_read_enabled", getattr(ctx.deps, "web_search_enabled", False))
-        and callable(getattr(ctx.deps, definition.name, None))
-        else None
-    )
-
-
 def _prepare_analysis_tool(
     ctx: RunContext[KnowledgeToolRegistry],
     definition: ToolDefinition,
@@ -3012,7 +2890,7 @@ def _select_result_evidence(
 
 
 def _append_result_evidence(
-    tools: AgentToolContext,
+    tools: AgentToolContext | KnowledgeToolRegistry,
     results: Sequence[Mapping[str, object]],
 ) -> None:
     """Accumulate successfully read web pages without dropping prior evidence."""
@@ -3029,7 +2907,9 @@ def _append_result_evidence(
     _set_selected_evidence(tools, tuple(dict.fromkeys((*existing, *incoming))))
 
 
-def _set_selected_evidence(tools: AgentToolContext, citation_ids: Sequence[str]) -> None:
+def _set_selected_evidence(
+    tools: AgentToolContext | KnowledgeToolRegistry, citation_ids: Sequence[str]
+) -> None:
     """Keep partial test/tool contexts compatible with the evidence protocol.
 
     Production registries expose ``select_evidence`` so the closed citation set
