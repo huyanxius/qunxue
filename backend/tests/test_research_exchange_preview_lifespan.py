@@ -8,10 +8,9 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from qunxue_api.api.routes import research_exchange as exchange_routes
 from qunxue_api.application import research_project_exchange
 from qunxue_api.modules.research_exchange import QdpxProject, export_qdpx
 
@@ -23,7 +22,7 @@ def _small_export(name: str) -> bytes:
     return data
 
 
-def _task_id(client: httpx.Client) -> tuple[str, int]:
+def _task_id(client: TestClient) -> tuple[str, int]:
     registered = client.post(
         "/api/session/register",
         headers={"Idempotency-Key": str(uuid4())},
@@ -40,8 +39,24 @@ def _task_id(client: httpx.Client) -> tuple[str, int]:
     return str(task["task_id"]), int(task["version"])
 
 
+def _observe_contention(
+    patch: pytest.MonkeyPatch, slot: asyncio.Lock, signal: Callable[[], None]
+) -> None:
+    # Observe only this lifespan's slot. Never replace the lock, its waiters or
+    # its release path; the signal runs after the second caller tries to acquire.
+    assert slot.locked(), "the first preview must still own the slot"
+    acquire = slot.acquire
+
+    async def observe() -> bool:
+        if slot.locked():
+            asyncio.get_running_loop().call_soon(signal)
+        return await acquire()
+
+    patch.setattr(slot, "acquire", observe)
+
+
 def _run_preview_pair(
-    client: httpx.Client,
+    client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
     task_id: str,
     number: int,
@@ -55,7 +70,6 @@ def _run_preview_pair(
     keys = [str(uuid4()), str(uuid4())]
     path = f"/api/research-tasks/{task_id}/exchange/qdpx-preview"
     original_import = research_project_exchange.import_qdpx
-    original_request_id: Callable[[Request], str] = exchange_routes.request_id_for
 
     def controlled_import(payload: bytes):
         arrivals.append(names[payloads.index(payload)])
@@ -63,13 +77,6 @@ def _run_preview_pair(
             started_first.set()
             assert release.wait(8), "held valid first parser was not released"
         return original_import(payload)
-
-    def mark_route_arrival(request: Request) -> str:
-        if request.url.path == path and request.headers.get("Idempotency-Key") == keys[1]:
-            # Run on the next loop turn so the second route has reached
-            # its first suspension (or its lock has already failed).
-            asyncio.get_running_loop().call_soon(second_at_slot.set)
-        return original_request_id(request)
 
     def open_preview(index: int):
         return client.post(
@@ -80,10 +87,10 @@ def _run_preview_pair(
 
     with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=2) as workers:
         patch.setattr(research_project_exchange, "import_qdpx", controlled_import)
-        patch.setattr(exchange_routes, "request_id_for", mark_route_arrival)
         first = workers.submit(open_preview, 0)
         try:
             assert started_first.wait(6), "authorized first preview did not reach the real parser"
+            _observe_contention(patch, client.app_state["qdpx_preview_slot"], second_at_slot.set)
             second = workers.submit(open_preview, 1)
             assert second_at_slot.wait(6), "authorized second preview did not reach the route"
             assert arrivals == names[:1], "more than one parser entered before slot release"
@@ -135,7 +142,6 @@ def test_disconnected_preview_keeps_the_slot_until_its_worker_finishes(
     two = _small_export("等待旧解析结束的新预览")
     keys = [str(uuid4()), str(uuid4())]
     original_import = research_project_exchange.import_qdpx
-    original_request_id: Callable[[Request], str] = exchange_routes.request_id_for
     worker_names: list[str] = []
     release = threading.Event()
 
@@ -153,11 +159,6 @@ def test_disconnected_preview_keeps_the_slot_until_its_worker_finishes(
             else:
                 worker_names.append("second")
             return original_import(payload)
-
-        def mark_route_arrival(request: Request) -> str:
-            if request.url.path == path and request.headers.get("Idempotency-Key") == keys[1]:
-                loop.call_soon(second_at_slot.set)
-            return original_request_id(request)
 
         async def session():
             async with app.router.lifespan_context(app) as state:
@@ -180,6 +181,10 @@ def test_disconnected_preview_keeps_the_slot_until_its_worker_finishes(
                         caller_left.set()
                         assert worker_names == ["first"]
                         if after_disconnect == "queued-preview":
+                            assert state is not None
+                            _observe_contention(
+                                patch, state["qdpx_preview_slot"], second_at_slot.set
+                            )
                             queued = asyncio.create_task(http.post(
                                 path, headers={"Idempotency-Key": keys[1]},
                                 files={"file": ("local-project.qdpx", two, "application/vnd.qdpx")},
@@ -200,7 +205,6 @@ def test_disconnected_preview_keeps_the_slot_until_its_worker_finishes(
 
         with monkeypatch.context() as patch:
             patch.setattr(research_project_exchange, "import_qdpx", controlled_import)
-            patch.setattr(exchange_routes, "request_id_for", mark_route_arrival)
             lifecycle = asyncio.create_task(session())
             try:
                 await asyncio.wait_for(caller_left.wait(), timeout=6)
