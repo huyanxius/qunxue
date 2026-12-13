@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { SectionReloadContext } from '../../ui/sectionReload'
 import type { SharedCourse } from '../shared-knowledge'
 import { getTeachingSettings } from './index'
 
@@ -75,16 +76,23 @@ it('reads the course API with no role panel, then mounts only the requested role
 it('keeps course navigation usable when the student tool import fails', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const onOverview = vi.fn()
+  const reload = vi.fn()
   render(<>
     <button type="button" onClick={onOverview}>课程概览</button>
     <Suspense fallback={<p role="status">正在打开课程工具</p>}>
-      <ShellStudent course={{ ...course, access: 'reader' }} />
+      <SectionReloadContext.Provider value={reload}>
+        <ShellStudent course={{ ...course, access: 'reader' }} />
+      </SectionReloadContext.Provider>
     </Suspense>
   </>)
   const error = await screen.findByRole('alert')
   expect(error).toHaveTextContent('课堂工具暂时无法加载')
   expect(error).toHaveTextContent('请刷新浏览器后重试')
+  expect(screen.getByRole('button', { name: '重新加载当前页面' })).toHaveFocus()
   fireEvent.click(screen.getByRole('button', { name: '课程概览' }))
   expect(onOverview).toHaveBeenCalledOnce()
+  expect(reload).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '重新加载当前页面' }))
+  expect(reload).toHaveBeenCalledOnce()
   expect(mocks.loadStudent).toHaveBeenCalledTimes(1)
 })

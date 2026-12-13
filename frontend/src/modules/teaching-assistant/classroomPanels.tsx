@@ -1,13 +1,17 @@
 import { lazy, type ComponentProps, type PropsWithChildren } from 'react'
 
 import { ErrorState } from '../../ui/FeedbackStates'
-import { RecoveryBoundary } from '../../ui/RecoveryBoundary'
+import { RecoveryBoundary, SectionImportFailure } from '../../ui/RecoveryBoundary'
+
+const toolsUnavailable = () => ({
+  default: () => <SectionImportFailure title={['课堂工具暂时无法加载', 'Couldn’t load classroom tools']} />,
+})
 
 const TeacherPanel = lazy(() =>
-  import('./teacher').then(({ TeacherTeachingPanel }) => ({ default: TeacherTeachingPanel })),
+  import('./teacher').then(({ TeacherTeachingPanel }) => ({ default: TeacherTeachingPanel }), toolsUnavailable),
 )
 const StudentPanel = lazy(() =>
-  import('./student').then(({ StudentLearningPanel }) => ({ default: StudentLearningPanel })),
+  import('./student').then(({ StudentLearningPanel }) => ({ default: StudentLearningPanel }), toolsUnavailable),
 )
 
 function ClassroomPanelBoundary({ children }: PropsWithChildren) {
