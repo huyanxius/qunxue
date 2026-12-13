@@ -14,7 +14,9 @@ import {
   type ListResearchMaterialsErrors,
   type ListResearchMaterialsResponse,
   type ListResearchMaterialsResponses,
+  type ResearchMaterialLocatorResponse,
   type ResearchMaterialSearchHitResponse,
+  type ResearchMaterialSegmentResponse,
 } from '../../api/generated'
 import {
   normalizeResearchMaterial,
@@ -24,11 +26,14 @@ import {
   normalizeResearchMaterialSearchHit,
   normalizeResearchMaterialSearchResult,
   type MaterialListCanonicalKey,
+  type MaterialLocatorCanonicalKey,
   type MaterialMetadataCanonicalKey,
+  type MaterialSegmentCanonicalKey,
   type ResearchMaterial,
   type ResearchMaterialKind,
   type ResearchMaterialIngestionStatus,
   type ResearchMaterialList,
+  type ResearchMaterialLocator,
   type ResearchMaterialRow,
   type ResearchMaterialSegment,
   type ResearchMaterialSearchResult,
@@ -111,10 +116,23 @@ function idempotencyKey() {
     ?? `research-material:${Date.now()}:${Math.random().toString(36).slice(2)}`
 }
 
-// Only this adapter binds the list decoder's actual lookup keys to the SDK.
-// The model keeps treating wire values as untrusted so old JSON still decodes.
+// Check the same nested decoder contract for every route that carries source
+// text. Pick checks optional fields too, even when a missing field would fit.
+type PositionKey = Exclude<MaterialLocatorCanonicalKey, 'section_path' | 'speaker'>
+type LocatorPayload = Pick<ResearchMaterialLocatorResponse, MaterialLocatorCanonicalKey> &
+  Partial<Record<PositionKey, number | null>> & {
+    section_path: ResearchMaterialLocator['headingPath']
+    speaker?: ResearchMaterialLocator['speaker']
+  }
+type SegmentPayload = Pick<ResearchMaterialSegmentResponse, MaterialSegmentCanonicalKey> & {
+  locator: LocatorPayload
+  text: ResearchMaterialSegment['text']
+}
+type MaterialPayload = Pick<ListResearchMaterialsResponse['items'][number], MaterialMetadataCanonicalKey> & {
+  segments?: SegmentPayload[] | null
+}
 type MaterialListPayload = Omit<Pick<ListResearchMaterialsResponse, MaterialListCanonicalKey>, 'items'> & {
-  items: Array<Pick<ListResearchMaterialsResponse['items'][number], MaterialMetadataCanonicalKey>>
+  items: MaterialPayload[]
 }
 
 async function readLegacyMaterialList(taskId: string, signal?: AbortSignal): Promise<MaterialListPayload> {
@@ -211,7 +229,7 @@ export async function getResearchMaterial(
     query: parseId ? { parse_id: parseId } : undefined,
     signal,
   })
-  return normalizeResearchMaterial(requireData(result, '研究材料详情暂时无法加载。'))
+  return normalizeResearchMaterial(requireData(result, '研究材料详情暂时无法加载。') satisfies MaterialPayload)
 }
 
 export async function getResearchMaterialSegment(
@@ -228,7 +246,7 @@ export async function getResearchMaterialSegment(
     signal,
   })
   return normalizeResearchMaterialSegment(
-    requireData(result, '原文片段暂时无法加载。'),
+    requireData(result, '原文片段暂时无法加载。') satisfies SegmentPayload,
     materialId,
   )
 }
@@ -246,12 +264,14 @@ export async function searchResearchMaterials(
   })
   const value = requireData(result, '研究材料检索暂时不可用。')
   const payload = typeof value === 'object' && !Array.isArray(value) ? value : null
-  const aliases = record(payload)
+  const aliases: { taskId?: unknown } = record(payload)
   // Read canonical fields against the generated response; legacy aliases and
   // malformed values still go through the material model's runtime defaults.
   const items = Array.isArray(payload?.items) ? payload.items.map((value: ResearchMaterialSearchHitResponse) => {
     const hit = value && typeof value === 'object' && !Array.isArray(value) ? value : null
-    const legacy = record(hit)
+    const legacy: Partial<Record<
+      'materialId' | 'parseId' | 'segmentId' | 'materialKind' | 'materialFormat', unknown
+    >> = record(hit)
     return normalizeResearchMaterialSearchHit({
       materialId: hit?.material_id ?? legacy.materialId,
       parseId: hit?.parse_id ?? legacy.parseId,
@@ -260,7 +280,7 @@ export async function searchResearchMaterials(
       materialKind: hit?.material_kind ?? legacy.materialKind,
       materialFormat: hit?.material_format ?? legacy.materialFormat,
       excerpt: hit?.excerpt,
-      locator: hit?.locator,
+      locator: hit?.locator satisfies LocatorPayload | undefined,
       score: hit?.score,
     })
   }) : []
@@ -297,7 +317,7 @@ export async function uploadResearchMaterial(
     ...(multipart && { bodySerializer: () => multipart.body }),
     signal,
   })
-  return normalizeResearchMaterial(requireData(result, '研究材料上传失败。'))
+  return normalizeResearchMaterial(requireData(result, '研究材料上传失败。') satisfies MaterialPayload)
 }
 
 export async function reparseResearchMaterial(
@@ -311,7 +331,7 @@ export async function reparseResearchMaterial(
     headers: { 'Idempotency-Key': idempotencyKey() },
     signal,
   })
-  return normalizeResearchMaterial(requireData(result, '研究材料重新解析失败。'))
+  return normalizeResearchMaterial(requireData(result, '研究材料重新解析失败。') satisfies MaterialPayload)
 }
 
 export async function deleteResearchMaterial(
@@ -340,7 +360,7 @@ export async function listAgentMaterials(signal?: AbortSignal): Promise<Research
   const items: ResearchMaterial[] = []
   for (let offset = 0; ; offset += 100) {
     const result = await listAgentMaterialsRequest({ client: apiClient, query: { offset, limit: 100 }, signal })
-    const page = requireData(result, '文件列表暂时无法加载。').items
+    const page: MaterialPayload[] = requireData(result, '文件列表暂时无法加载。').items
     items.push(...page.map(normalizeResearchMaterial))
     if (page.length < 100) return items
   }
