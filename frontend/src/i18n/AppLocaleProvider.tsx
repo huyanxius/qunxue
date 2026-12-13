@@ -13,16 +13,32 @@ function storedLocale(): AppLocale {
 }
 
 export function AppLocaleProvider({ children }: PropsWithChildren) {
-  const [locale, setLocale] = useState<AppLocale>(storedLocale)
+  const [initialLocale] = useState(() => {
+    try {
+      return storedLocale()
+    } catch {
+      // Don't overwrite a preference we couldn't read with the default.
+      return undefined
+    }
+  })
+  const [locale, setLocale] = useState<AppLocale>(initialLocale ?? 'zh-CN')
 
   useEffect(() => {
     const previousLanguage = document.documentElement.lang
     document.documentElement.lang = locale === 'en-US' ? 'en' : 'zh-CN'
-    window.localStorage.setItem(localeStorageKey, locale)
     return () => {
       document.documentElement.lang = previousLanguage
     }
   }, [locale])
+
+  useEffect(() => {
+    if (initialLocale === undefined) return
+    try {
+      window.localStorage.setItem(localeStorageKey, locale)
+    } catch {
+      // The selected language remains active even if the cache is full.
+    }
+  }, [initialLocale, locale])
 
   const value = useMemo<AppLocaleContextValue>(() => ({
     locale,
