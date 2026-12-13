@@ -12,6 +12,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 SCRIPT = BACKEND / "scripts" / "evaluate_agent_deep_sent_request.py"
 FIXTURE = BACKEND / "evals" / "agent_deep_sent_request_v1.json"
 MAP_TRANSITION = BACKEND / "evals" / "agent_prompt_policy_v1_recipe_v3_transition.json"
+CONTEXT_TRANSITION = BACKEND / "evals" / "agent_prompt_policy_v1_recipe_v4_transition.json"
 
 # One isolated process avoids repeatedly importing the model SDK in serial CI.
 _REPLAY = """
@@ -21,6 +22,9 @@ import json
 import os
 from pathlib import Path
 from unittest.mock import patch
+import sys
+sys.path.insert(0, 'tests')
+from agent_prompt_recipe_history import before_context
 import evaluate_agent_deep_sent_request as gate
 
 def cli(*args):
@@ -38,8 +42,17 @@ for control in ('sent-drift', 'drop-history', 'extra-read', 'wire-padding'):
 
 original = gate.runtime.PydanticAIKnowledgeRunner
 
-def previous_recipe(**kwargs):
+def map_recipe(**kwargs):
     runner = original(**kwargs)
+    runner._prompt_recipes = before_context(runner)
+    return runner
+
+with patch.object(gate.runtime, 'PydanticAIKnowledgeRunner', map_recipe):
+    for split in ('calibration', 'test'):
+        results['map-' + split] = cli('--split', split)
+
+def previous_recipe(**kwargs):
+    runner = map_recipe(**kwargs)
     role, agent, literal, slots, output = runner._prompt_recipes[0]
     assert role == 'answer'
     map_slots = ('research_map.user_prefix', 'research_map.user_suffix')
@@ -133,7 +146,11 @@ def test_distinct_frozen_splits_pass_the_sent_request_gate(
     assert case["metrics"]["read_dispatches"] == dispatches
     assert case["metrics"]["fixture_tokens"] == tokens
     suite = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    reviewed = json.loads(MAP_TRANSITION.read_text(encoding="utf-8"))["reviewed"]["manifest"]
+    prior_review = json.loads(MAP_TRANSITION.read_text(encoding="utf-8"))["reviewed"]["manifest"]
+    reviewed = json.loads(CONTEXT_TRANSITION.read_text(encoding="utf-8"))["reviewed"]["manifest"]
+    mapped = _case(replay[f"map-{split}"], 0)
+    assert mapped["observed_manifest"] == prior_review["standard"]
+    assert case | {"observed_manifest": mapped["observed_manifest"]} == mapped
     prior = _case(replay[f"previous-{split}"], 0)
     assert prior["observed_manifest"] == suite["reference_manifest"]
     assert case["observed_manifest"] == reviewed["standard"]
@@ -156,7 +173,7 @@ def test_distinct_frozen_splits_pass_the_sent_request_gate(
 
 def test_discriminating_controls_and_unrelated_recipe_change(replay):
     stock = _case(replay["test"], 0)
-    reference = json.loads(MAP_TRANSITION.read_text(encoding="utf-8"))["reviewed"]["manifest"][
+    reference = json.loads(CONTEXT_TRANSITION.read_text(encoding="utf-8"))["reviewed"]["manifest"][
         "standard"
     ]
     assert stock["observed_manifest"] == reference

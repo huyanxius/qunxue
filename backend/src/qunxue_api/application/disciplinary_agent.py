@@ -9,6 +9,7 @@ from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from qunxue_api.modules.agent_conversation import (
+    RESEARCH_TURN_PROMPTS,
     AgentCitation,
     AgentEvidence,
     AgentInterrupted,
@@ -352,11 +353,15 @@ class DisciplinaryAgentApplication:
                     selection = (deep_research_selection or "").strip()
                     if not selection:
                         raise ValueError("research selection must not be empty")
-                    prompt = f"{pending.get('prompt') or prompt}\n\n用户选择的研究重点：{selection}"
+                    prompt = (
+                        str(pending.get("prompt") or prompt)
+                        + RESEARCH_TURN_PROMPTS.selected_focus
+                        + selection
+                    )
                 elif deep_research_action == "skip":
                     prompt = (
                         str(pending.get("prompt") or prompt)
-                        + "\n\n用户跳过了本次澄清，请采用合理默认范围生成研究方案，不要再次询问。"
+                        + RESEARCH_TURN_PROMPTS.skip
                     )
                 elif deep_research_action == "confirm":
                     if existing_run.status != "awaiting_plan_confirmation":
@@ -364,15 +369,15 @@ class DisciplinaryAgentApplication:
                     prompt = str(pending.get("prompt") or prompt)
                     selection = str(pending.get("selected_intent") or "").strip()
                     if selection:
-                        prompt = f"{prompt}\n\n用户确认的研究重点：{selection}"
+                        prompt += RESEARCH_TURN_PROMPTS.confirmed_focus + selection
                     confirmed_plan = {
                         "title": pending["title"],
                         "steps": list(pending["steps"]),
                     }
                     prompt = (
-                        "执行已确认的深入研究。请主动完成多轮知识库检索、网页搜索并读取网页正文，"
-                        "核对证据后直接输出详细研究结论；不要只输出研究起点、计划或‘研究完成’占位语。\n\n"
-                        f"{prompt}\n\n用户确认的研究提案：\n"
+                        RESEARCH_TURN_PROMPTS.execute
+                        + prompt
+                        + RESEARCH_TURN_PROMPTS.proposal
                         + json.dumps(confirmed_plan, ensure_ascii=False)
                     )
             if existing_run.status == "completed" and existing_run.turn_id is not None:
@@ -734,7 +739,7 @@ class DisciplinaryAgentApplication:
                     model_prompt = str(request_snapshot["message"])
                 model_prompt = (
                     user_question_without_discussion_excerpt(model_prompt)
-                    or "请说明你想讨论的问题。"
+                    or RESEARCH_TURN_PROMPTS.no_context
                 )
             conversation_history = current.turns[-8:]
             if reference_knowledge_base_id is not None:
@@ -898,11 +903,7 @@ class DisciplinaryAgentApplication:
                 elif mode == "deep_research":
                     if decision != "conversation" or research_required:
                         raise ValueError("研究意图或提案尚未确认，请重试；尚未开始研究。")
-                    model_prompt += (
-                        "\n\n本轮已判断为非研究交流。自然回应用户，并结合语境简短提醒"
-                        "可以使用普通模式继续聊天；不要宣称已替用户切换模式，"
-                        "不要启动检索或研究，不要使用固定套话。"
-                    )
+                    model_prompt += RESEARCH_TURN_PROMPTS.conversation
             if deep_research_started:
                 enable_deep_research = getattr(tools, "enable_deep_research", None)
                 if callable(enable_deep_research):
