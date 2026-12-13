@@ -1,15 +1,14 @@
-import { workspaceControls } from '../../ui/workspaceControls'
 import { XIcon } from '@phosphor-icons/react'
 
+import { useAppLocale } from '../../i18n/appLocale'
+import { workspaceControls } from '../../ui/workspaceControls'
+import { getMaterialWorkspaceCopy } from './materialWorkspaceCopy'
 import { formatMaterialLocator } from './researchMaterialsModel'
 import type { ResearchMaterialSelectionDraft } from './researchMaterialSelection'
+import './material-workspace-layout.css'
 
-type AnnotationKind = 'descriptive' | 'researcher_reflection'
-
-const KIND_OPTIONS: ReadonlyArray<{ readonly value: AnnotationKind; readonly label: string; readonly hint: string }> = [
-  { value: 'descriptive', label: '描述性材料', hint: '记录材料里发生了什么' },
-  { value: 'researcher_reflection', label: '研究者反思', hint: '记录我对它的判断和警觉' },
-]
+const KIND_OPTIONS = ['descriptive', 'researcher_reflection'] as const
+type AnnotationKind = typeof KIND_OPTIONS[number]
 
 type MaterialAnnotationDrawerProps = {
   readonly draft: ResearchMaterialSelectionDraft
@@ -52,88 +51,90 @@ export function MaterialAnnotationDrawer({
   onCancel,
   onSave,
 }: MaterialAnnotationDrawerProps) {
+  const { locale } = useAppLocale()
+  const { annotation: copy } = getMaterialWorkspaceCopy(locale)
   const reflectionRequired = kind === 'researcher_reflection'
   const canSave = Boolean(note.trim()) && (!reflectionRequired || Boolean(reflection.trim())) && !saving
 
   return (
-    <aside className="qx-annotation" role="region" aria-label="片段标记">
+    <aside className="qx-annotation" role="region" aria-label={copy.region}>
       <header className="qx-annotation__head">
         <div>
-          <span className="qx-eyebrow">已选原文</span>
+          <span className="qx-eyebrow">{copy.selected}</span>
           <p className="qx-annotation__quote">{draft.quote}</p>
-          <small className="qx-annotation__locator">{formatMaterialLocator(draft.locator)}</small>
+          <small className="qx-annotation__locator">{formatMaterialLocator(draft.locator, locale)}</small>
         </div>
-        <button type="button" className="qx-icon-button" aria-label="取消片段标记" onClick={onCancel}>
+        <button type="button" className="qx-icon-button" aria-label={copy.close} onClick={onCancel}>
           <XIcon size={15} aria-hidden="true" />
         </button>
       </header>
 
       <div className="qx-annotation__body">
         <div className="qx-field">
-          <span className="qx-field__label" id="annotation-kind-label">标记类型</span>
+          <span className="qx-field__label" id="annotation-kind-label">{copy.kind}</span>
           <div className="qx-segmented" role="radiogroup" aria-labelledby="annotation-kind-label">
             {KIND_OPTIONS.map((option) => (
               <button
                 type="button"
-                key={option.value}
+                key={option}
                 role="radio"
-                aria-checked={kind === option.value}
-                className={kind === option.value ? 'is-active' : undefined}
-                onClick={() => onKindChange(option.value)}
+                aria-checked={kind === option}
+                className={kind === option ? 'is-active' : undefined}
+                onClick={() => onKindChange(option)}
               >
-                <strong>{option.label}</strong>
-                <small>{option.hint}</small>
+                <strong>{copy[option].label}</strong>
+                <small>{copy[option].hint}</small>
               </button>
             ))}
           </div>
         </div>
 
         <label className="qx-field">
-          <span className="qx-field__label">材料描述</span>
+          <span className="qx-field__label">{copy.description}</span>
           <textarea
             className={workspaceControls.nativeField}
-            aria-label="材料描述"
+            aria-label={copy.description}
             value={note}
             rows={3}
-            placeholder="这段原文在说什么"
+            placeholder={copy.descriptionHint}
             onChange={(event) => onNoteChange(event.target.value)}
           />
         </label>
 
         <label className="qx-field">
           <span className="qx-field__label">
-            研究者反思
-            <small>{reflectionRequired ? '必填' : '可选'}</small>
+            {copy.reflection}
+            <small>{reflectionRequired ? copy.required : copy.optional}</small>
           </span>
           <textarea
             className={workspaceControls.nativeField}
-            aria-label="研究者反思"
+            aria-label={copy.reflection}
             value={reflection}
             rows={2}
-            placeholder="我从这里读出了什么，又该警惕什么"
+            placeholder={copy.reflectionHint}
             onChange={(event) => onReflectionChange(event.target.value)}
           />
         </label>
 
         <div className="qx-field">
-          <span className="qx-field__label">补充背景<small>可选</small></span>
+          <span className="qx-field__label">{copy.context}<small>{copy.optional}</small></span>
           <div className="qx-annotation__context">
             <label>
-              <span>案例</span>
-              <input className={workspaceControls.nativeField} aria-label="案例" value={caseLabel} placeholder="如：家庭 A" onChange={(event) => onCaseLabelChange(event.target.value)} />
+              <span>{copy.caseLabel}</span>
+              <input className={workspaceControls.nativeField} aria-label={copy.caseLabel} value={caseLabel} placeholder={copy.caseHint} onChange={(event) => onCaseLabelChange(event.target.value)} />
             </label>
             <label>
-              <span>时间</span>
-              <input className={workspaceControls.nativeField} aria-label="时间" value={observedAt} placeholder="如：迁移后" onChange={(event) => onObservedAtChange(event.target.value)} />
+              <span>{copy.time}</span>
+              <input className={workspaceControls.nativeField} aria-label={copy.time} value={observedAt} placeholder={copy.timeHint} onChange={(event) => onObservedAtChange(event.target.value)} />
             </label>
           </div>
         </div>
       </div>
 
       <footer className="qx-annotation__foot">
-        <button type="button" className={workspaceControls.action} onClick={onCancel}>取消</button>
+        <button type="button" className={workspaceControls.action} onClick={onCancel}>{copy.cancel}</button>
         <button type="button" className={workspaceControls.primaryAction} disabled={!canSave} onClick={onSave}>
-          {saving ? '正在保存' : '保存片段标记'}
+          {saving ? copy.saving : copy.save}
         </button>
       </footer>
     </aside>

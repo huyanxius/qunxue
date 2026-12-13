@@ -1,0 +1,47 @@
+/* The same library is mounted in a full dialog or a narrow Agent rail. Use
+   its own available width, not the browser width, for long labels and names. */
+.qx-library {
+  container: material-library / inline-size;
+}
+
+.qx-library,
+.qx-library__search-area,
+.qx-library__search-results {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.qx-library .qx-library__add-actions {
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+}
+
+.qx-library .qx-library__kind,
+.qx-library .qx-library__kind select {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.qx-library .qx-library__search-results > button span {
+  flex-wrap: wrap;
+}
+
+.qx-library__search-results {
+  overflow-wrap: anywhere;
+}
+
+@container material-library (max-width: 34rem) {
+  .qx-library .qx-library__open {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: var(--qx-space-1);
+  }
+
+  .qx-library__mark { grid-row: span 2; }
+  .qx-library__status { grid-column: 2; }
+  .qx-library__row-actions { flex-direction: column; }
+}
+
+/* The reader's minimum content width must not push the active draft and
+   its save button past the visible edge of the material panel. */
+.qx-materials__workbench:has(> .qx-annotation) { min-inline-size: 0; }
+.qx-annotation__foot { flex-wrap: wrap; }
