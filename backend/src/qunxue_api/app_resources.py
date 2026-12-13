@@ -20,6 +20,9 @@ from qunxue_api.adapters.sqlite.research_material_repository import SqliteResear
 from qunxue_api.adapters.sqlite.research_method_repository import SqliteMethodPlanRepository
 from qunxue_api.adapters.sqlite.research_start_proposal import SqliteResearchStartProposalRepository
 from qunxue_api.adapters.sqlite.research_task_repository import SqliteResearchTaskRepository
+from qunxue_api.adapters.sqlite.shared_knowledge import SqliteSharedKnowledgeRepository
+from qunxue_api.adapters.sqlite.teaching import SqliteTeachingRepository
+from qunxue_api.adapters.sqlite.teaching_documents import TeachingDocuments
 from qunxue_api.adapters.sqlite.theory_matching import (
     SqliteMatchingRequestRepository,
     SqliteMatchRunRepository,
@@ -209,6 +212,27 @@ class ResearchIntakeResources:
     @cached_property
     def proposals(self) -> SqliteResearchStartProposalRepository:
         return SqliteResearchStartProposalRepository(self._session)
+
+
+class CourseResources:
+    """Bind course reads and teaching writes to the caller's session, never a nested one."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+        self.courses = SqliteSharedKnowledgeRepository(session)
+
+    # Shared-library requests and Agent references need no classroom writers.
+    @cached_property
+    def activities(self) -> SqliteTeachingRepository:
+        return SqliteTeachingRepository(self._session)
+
+    @cached_property
+    def materials(self) -> SqliteResearchMaterialRepository:
+        return SqliteResearchMaterialRepository(self._session)
+
+    @cached_property
+    def documents(self) -> TeachingDocuments:
+        return TeachingDocuments(self._session)
 
 
 class ResearchBatchCodingResources:
