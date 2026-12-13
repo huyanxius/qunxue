@@ -232,4 +232,30 @@ describe('course teaching overview request ownership', () => {
     expect(f.teachingReads()).toHaveLength(0)
     f.expectReadsOnly()
   })
+
+  it.each(['owner', 'reader'] as const)('caches counts without submissions or feedback for %s', async (access) => {
+    const input = { title: '未公开题目', submission_text: '合成作答', practice_answer: '合成练习' }
+    const result = { teacher_feedback: '合成评语', citations: [{ quote: '合成引文' }] }
+    const source = [
+      { id: 'a', kind: 'assignment_review', state: 'ready', input, result },
+      { id: 'b', kind: 'assignment_review', state: 'published', input, result },
+      { id: 'c', kind: 'learning_check', state: 'ready', input, result: { ...result, stage: 'practice' } },
+      { id: 'd', kind: 'learning_check', state: 'ready', input, result: { ...result, stage: 'complete' } },
+    ]
+    const f = renderCourse({ access, read: (path) => path === settingsPath
+      ? settings('合成课程目标') : activities(source) })
+    const count = access === 'owner' ? '1 份作业待处理' : '1 条学习记录未完成'
+    expect(await screen.findByText(count)).toBeVisible()
+    const overview = () => f.client.getQueryCache().getAll().filter((q) => q.queryKey.includes('course-overview'))
+    expect(overview().find((q) => q.queryKey.at(-1) === 'activities')?.state.data).toStrictEqual([
+      { kind: 'assignment_review', state: 'ready' },
+      { kind: 'assignment_review', state: 'published' },
+      { kind: 'learning_check', state: 'ready', result: { stage: 'practice' } },
+      { kind: 'learning_check', state: 'ready', result: { stage: 'complete' } },
+    ])
+    expect(f.teachingReads()).toHaveLength(2)
+    f.expectReadsOnly()
+    f.view.unmount()
+    await waitFor(() => expect(overview()).toHaveLength(0))
+  })
 })
