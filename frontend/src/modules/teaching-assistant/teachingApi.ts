@@ -1,20 +1,16 @@
 import { apiClient } from '../../api/client'
 import * as api from '../../api/generated'
+import {
+  toCourseOverviewActivity, type CourseOverviewActivity, type TeachingSettings, type TeachingSettingsDraft,
+} from './courseOverviewModel'
 import { toStudentHistoryRecord, type StudentHistoryRecord } from './studentHistoryModels'
 
+export type { TeachingSettings, RubricDimension } from './courseOverviewModel'
 export type TeachingActivity = api.TeachingActivity
 export type TeachingInput = api.TeachingInput
-export type TeachingResult = api.TeachingResult
 export type TeachingSource = api.TeachingSource
-export type TeachingSettings = api.TeachingSettings
 export type TeachingScore = api.TeachingScore
-export type TeachingCitation = api.TeachingCitation
-export type RubricDimension = api.RubricDimension
-export type TeachingAnswer = api.TeachingAnswer
-export type TeachingQuestion = api.TeachingQuestion
 export type LearningSummary = api.LearningSummary
-export type CreateTeachingActivity = api.CreateTeachingActivity
-export type UpdateTeachingActivity = api.UpdateTeachingActivity
 
 function unwrap<T>(result: { data?: T; error?: unknown }): T {
   if (result.error || result.data === undefined) {
@@ -24,13 +20,15 @@ function unwrap<T>(result: { data?: T; error?: unknown }): T {
   return result.data
 }
 const headers = (key?: string) => ({ 'Idempotency-Key': key ?? crypto.randomUUID() })
-export async function getTeachingSettings(courseId: string, signal?: AbortSignal) {
+export async function getTeachingSettings(courseId: string, signal?: AbortSignal): Promise<TeachingSettings> {
   signal?.throwIfAborted()
   const result = await api.getTeachingSettings({ client: apiClient, path: { kb_id: courseId }, signal })
   signal?.throwIfAborted()
   return unwrap(result)
 }
-export async function updateTeachingSettings(courseId: string, body: api.UpdateTeachingSettings, key?: string) {
+export async function updateTeachingSettings(
+  courseId: string, body: TeachingSettingsDraft, key?: string,
+): Promise<TeachingSettings> {
   return unwrap(await api.updateTeachingSettings({ client: apiClient, path: { kb_id: courseId }, body, headers: headers(key) }))
 }
 export async function listTeachingActivities(courseId: string, signal?: AbortSignal) {
@@ -38,6 +36,13 @@ export async function listTeachingActivities(courseId: string, signal?: AbortSig
   const result = await api.listTeachingActivities({ client: apiClient, path: { kb_id: courseId }, signal })
   signal?.throwIfAborted()
   return unwrap(result).items
+}
+export async function listCourseOverviewActivities(
+  courseId: string, signal?: AbortSignal,
+): Promise<CourseOverviewActivity[]> {
+  const items = await listTeachingActivities(courseId, signal)
+  signal?.throwIfAborted()
+  return items.map(toCourseOverviewActivity)
 }
 export async function listStudentActivityHistory(courseId: string, signal: AbortSignal): Promise<StudentHistoryRecord[]> {
   const items = await listTeachingActivities(courseId, signal)
