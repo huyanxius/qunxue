@@ -1,3 +1,4 @@
+import { learningControls } from '../../../ui/learningControls'
 import { BrandLoading } from '../../../ui/BrandLoading'
 import { useAppLocale } from '../../../i18n/appLocale'
 import { useEffect, useRef, useState } from 'react'
@@ -55,17 +56,17 @@ export function StudentMaterials({ selectedIds, onChange, disabled = false, onBu
   const message = error && ('detail' in error ? error.detail : 'failedFile' in error ? copy.parseFailed(error.failedFile) : copy.uploadFailed)
   return <fieldset className="student-materials" disabled={disabled || busy}>
     <legend>{copy.name}</legend>
-    <label>{copy.upload}<input type="file" multiple accept={RESEARCH_MATERIAL_ACCEPT} onChange={(event) => {
+    <label>{copy.upload}<input className={learningControls.field} type="file" multiple accept={RESEARCH_MATERIAL_ACCEPT} onChange={(event) => {
       const files = Array.from(event.target.files ?? []); event.target.value = ''
       if (files.length) void upload(files)
     }} /></label>
     {busy ? <BrandLoading compact message={copy.uploading} /> : null}
     {message ? <p className="qx-message is-error" role="alert">{message}</p> : null}
     {materials.map((material) => <label key={material.materialId} className="student-materials__item">
-      <input type="checkbox" aria-label={material.filename} disabled={material.status !== 'ready'} checked={selectedIds.includes(material.materialId)} onChange={() => onChange(selectedIds.includes(material.materialId) ? selectedIds.filter((id) => id !== material.materialId) : [...selectedIds, material.materialId])} />
+      <input className={learningControls.field} type="checkbox" aria-label={material.filename} disabled={material.status !== 'ready'} checked={selectedIds.includes(material.materialId)} onChange={() => onChange(selectedIds.includes(material.materialId) ? selectedIds.filter((id) => id !== material.materialId) : [...selectedIds, material.materialId])} />
       <span>{material.filename} · {copy.states[material.status]}</span>
     </label>)}
-    {!materials.length ? <p className="courses-page__hint">{copy.empty}</p> : null}
+    {!materials.length ? <p className={learningControls.hint}>{copy.empty}</p> : null}
     <button type="button" className="qx-button" onClick={() => { setError(null); setReload((n) => n + 1) }}>{copy.refresh}</button>
   </fieldset>
 }

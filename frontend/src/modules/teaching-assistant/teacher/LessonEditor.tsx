@@ -1,3 +1,4 @@
+import { learningControls } from '../../../ui/learningControls'
 import { useEffect, useState } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
@@ -40,19 +41,19 @@ export function LessonEditor({ activity, busy, onSave, onRevise, onDirty }: {
   const minuteMatches = [...markdown.matchAll(/(\d+)\s*分钟/g)].map((match) => Number(match[1]))
   const total = minuteMatches.reduce((sum, value) => sum + value, 0)
   return <section aria-label={copy.name} className="teaching-manuscript">
-    <div className="courses-page__actions" role="toolbar" aria-label={copy.formatting}>
-      <button type="button" className="courses-page__text-button" onClick={() => editor?.chain().focus().toggleBold().run()}>{copy.bold}</button>
-      <button type="button" className="courses-page__text-button" onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}>{copy.subheading}</button>
-      <button type="button" className="courses-page__text-button" onClick={() => editor?.chain().focus().toggleBulletList().run()}>{copy.list}</button>
+    <div className={learningControls.actions} role="toolbar" aria-label={copy.formatting}>
+      <button type="button" className={learningControls.textButton} onClick={() => editor?.chain().focus().toggleBold().run()}>{copy.bold}</button>
+      <button type="button" className={learningControls.textButton} onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}>{copy.subheading}</button>
+      <button type="button" className={learningControls.textButton} onClick={() => editor?.chain().focus().toggleBulletList().run()}>{copy.list}</button>
       <button type="button" className="research-hub__new" disabled={busy || !dirty} onClick={() => void action(() => onSave(content()))}>{copy.save}</button>
       <button type="button" className="qx-button" disabled={busy || dirty} onClick={() => void action(() => downloadTeachingDocument(activity.input.title || '课堂教案', markdown))}>{copy.download}</button>
     </div>
-    <p className="courses-page__hint">{dirty ? copy.unsaved : copy.saved(activity.version)} · {copy.selectForRevision}</p>
+    <p className={learningControls.hint}>{dirty ? copy.unsaved : copy.saved(activity.version)} · {copy.selectForRevision}</p>
     {minuteMatches.length > 0 && total !== activity.input.duration_minutes && <p role="status">{copy.durationWarning(total, activity.input.duration_minutes ?? '')}</p>}
     <EditorContent editor={editor} />
-    <div className="courses-page__form">
-      <label>{copy.instruction}<textarea value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder={copy.instructionExample} /></label>
-      {selected && <p>{copy.selection(selected.slice(0, 160))} <button type="button" className="courses-page__text-button" onClick={() => setSelected('')}>{copy.clearSelection}</button></p>}
+    <div className={learningControls.form}>
+      <label>{copy.instruction}<textarea className={learningControls.field} value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder={copy.instructionExample} /></label>
+      {selected && <p>{copy.selection(selected.slice(0, 160))} <button type="button" className={learningControls.textButton} onClick={() => setSelected('')}>{copy.clearSelection}</button></p>}
       <button type="button" className="qx-button" disabled={busy || !instruction.trim()} onClick={() => void action(() => onRevise(content(), instruction, selected))}>{copy.revise}</button>
     </div>
     {error && <p role="alert">{error}</p>}
