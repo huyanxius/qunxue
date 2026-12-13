@@ -19,6 +19,10 @@ from qunxue_api.modules.research_framework.document import (
     ResearchDocumentStatus,
     ResearchDocumentVersionAudit,
 )
+from qunxue_api.modules.research_framework.ports import (
+    ResearchDocumentMutationReceipt,
+    ResearchDocumentMutationRepository,
+)
 from qunxue_api.modules.research_framework.proposals import (
     ResearchDocumentProposalAcceptance,
     ResearchDocumentProposalKind,
@@ -66,6 +70,8 @@ __all__ = [
     "ResearchDocumentEvidenceSourceKind",
     "ResearchDocumentFormatting",
     "ResearchDocumentMarkdownExport",
+    "ResearchDocumentMutationReceipt",
+    "ResearchDocumentMutationRepository",
     "ResearchDocumentRepository",
     "ResearchDocumentSection",
     "ResearchDocumentSectionStatus",

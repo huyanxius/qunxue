@@ -32,7 +32,10 @@ from qunxue_api.adapters.theory_evidence import (
 from qunxue_api.modules.knowledge_catalog import KnowledgeCatalog
 from qunxue_api.modules.research_analysis import ResearchAnalysisHandoff, ResearchAnalysisService
 from qunxue_api.modules.research_cycle import CycleEvidence
-from qunxue_api.modules.research_framework import ResearchDocumentProposalSnapshot
+from qunxue_api.modules.research_framework import (
+    ResearchDocumentMutationRepository,
+    ResearchDocumentProposalSnapshot,
+)
 from qunxue_api.modules.research_intake import PhenomenonService, ResearchTaskService
 from qunxue_api.modules.research_method import MethodPlanService, MethodPlanSnapshot
 from qunxue_api.modules.theory_matching import (
@@ -76,8 +79,9 @@ def build_theory_evidence_source(
 
 
 class ResearchDocumentWiring(TypedDict):
-    """Required production wiring apart from the request-owned document and write ledger."""
+    """Required production wiring apart from the caller-owned document service."""
 
+    mutations: ResearchDocumentMutationRepository
     research_tasks: SqliteResearchTaskRepository
     get_theory_plan: Callable[[UUID], ConfirmedTheoryPlanSnapshot | None]
     get_match_run: Callable[[UUID], MatchRunSnapshot | None]
@@ -91,22 +95,36 @@ class ResearchDocumentWiring(TypedDict):
     invalidate_method_plan: Callable[[UUID, str], None]
 
 
+@dataclass(frozen=True, slots=True)
+class ResearchDocumentResources:
+    """Shared collaborators for document editing, validation, and Agent matching."""
+
+    wiring: ResearchDocumentWiring
+    proposals: SqliteResearchDocumentProposalRepository
+    match_runs: SqliteMatchRunRepository
+    matching_requests: SqliteMatchingRequestRepository
+    method_plan_service: MethodPlanService
+
+
 def build_research_document_wiring(
     *,
+    session: Session,
+    mutations: ResearchDocumentMutationRepository,
     task_repository: SqliteResearchTaskRepository,
-    match_runs: SqliteMatchRunRepository,
-    matching_requests: SqliteMatchingRequestRepository,
-    proposals: SqliteResearchDocumentProposalRepository,
     read_formal_analysis: Callable[..., ResearchAnalysisHandoff],
-    method_plans: SqliteMethodPlanRepository,
-    method_plan_service: MethodPlanService,
-) -> ResearchDocumentWiring:
-    """Bind only existing request-local resources; the caller owns the transaction."""
+) -> ResearchDocumentResources:
+    """Bind the document family once; the caller owns the transaction and savepoints."""
+    match_runs = SqliteMatchRunRepository(session)
+    matching_requests = SqliteMatchingRequestRepository(session)
+    proposals = SqliteResearchDocumentProposalRepository(session)
+    method_plans = SqliteMethodPlanRepository(session)
+    method_plan_service = MethodPlanService(method_plans)
 
     def invalidate_method_plan(task_id: UUID, reason: str) -> None:
         method_plan_service.mark_stale_for_task(task_id=task_id, reason=reason)
 
-    return ResearchDocumentWiring(
+    wiring = ResearchDocumentWiring(
+        mutations=mutations,
         research_tasks=task_repository,
         get_theory_plan=match_runs.get_confirmed_plan,
         get_match_run=match_runs.get,
@@ -116,6 +134,13 @@ def build_research_document_wiring(
         formal_analysis_handoff=read_formal_analysis,
         get_method_plan=method_plans.latest_for_task,
         invalidate_method_plan=invalidate_method_plan,
+    )
+    return ResearchDocumentResources(
+        wiring=wiring,
+        proposals=proposals,
+        match_runs=match_runs,
+        matching_requests=matching_requests,
+        method_plan_service=method_plan_service,
     )
 
 
