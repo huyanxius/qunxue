@@ -1,3 +1,5 @@
+import { evidenceCopy } from './frontierEvidenceCopy';
+
 export interface FrontierMedia {
   url: string;
   caption: string;
@@ -119,9 +121,7 @@ export function filterFrontier(
       return byDate || a.id.localeCompare(b.id);
     });
 }
-export function sourceDate(record: FrontierRecord) {
-  if (record.published_at) return `发表 ${record.published_at}`;
-  return record.source_published_at
-    ? `来源更新 ${record.source_published_at}`
-    : "来源更新日期未标明";
+export function sourceDate(record: FrontierRecord, copy = evidenceCopy['zh-CN'].date) {
+  if (record.published_at) return copy.published(record.published_at);
+  return record.source_published_at ? copy.updated(record.source_published_at) : copy.unknown;
 }

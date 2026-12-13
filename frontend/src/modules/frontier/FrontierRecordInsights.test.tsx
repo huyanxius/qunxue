@@ -1,3 +1,4 @@
+import { withLocale } from './__fixtures__/withLocale';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -45,5 +46,30 @@ it('reuses matching cached evidence when reopening and refreshes only on request
   expect(fetchMock).toHaveBeenCalledTimes(2);
   fireEvent.click(screen.getByRole('button', { name: '刷新阅读依据' }));
   expect(await screen.findByText(/文献版本 2/)).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledTimes(4);
+});
+
+it('keeps incompatible versions hidden without fetching again on language change', async () => {
+  let linkVersion = 2;
+  const fetchMock = vi.fn(async (request: Request) => response(request, 1, linkVersion));
+  vi.stubGlobal('fetch', fetchMock);
+  const client = new QueryClient();
+  const reader = <QueryClientProvider client={client}>
+    <FrontierRecordInsights recordId="paper" asOf="2026-10-01"/>
+  </QueryClientProvider>;
+  const view = render(withLocale('zh-CN', reader));
+  expect(await screen.findByRole('alert')).toHaveTextContent('文献版本已变化');
+  view.rerender(withLocale('en-US', reader));
+  expect(screen.getByRole('alert')).toHaveTextContent('The article version has changed.');
+  expect(screen.queryByRole('heading', { name: 'Related knowledge' })).not.toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+
+  linkVersion = 1;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh evidence' }));
+  expect(await screen.findByText(/Article version 1/)).toBeVisible();
+  expect(screen.getByText('No knowledge release available')).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledTimes(4);
+  view.rerender(withLocale('zh-CN', reader));
+  expect(screen.getByText(/文献版本 1/)).toBeVisible();
   expect(fetchMock).toHaveBeenCalledTimes(4);
 });

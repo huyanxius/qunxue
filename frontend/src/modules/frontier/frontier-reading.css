@@ -43,7 +43,7 @@
 .frontier-calendar-month button { border: 0; background: transparent; color: var(--qx-color-ink); padding: 5px 10px; }
 .frontier-calendar-week, .frontier-calendar-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .frontier-calendar-week { margin-bottom: 9px; text-align: center; color: var(--qx-color-muted); font-size: var(--qx-text-locator); }
-.frontier-calendar-days button { aspect-ratio: 1; border: 0; border-radius: var(--qx-radius-control); font-size: var(--qx-text-eyebrow); background: transparent; color: var(--qx-color-ink); }
+.frontier-calendar-days button { min-width: 0; width: 100%; aspect-ratio: 1; border: 0; border-radius: var(--qx-radius-control); font-size: var(--qx-text-eyebrow); background: transparent; color: var(--qx-color-ink); }
 .frontier-calendar-rail button[data-level='1'] { background: var(--qx-color-surface-strong); }
 .frontier-calendar-rail button[data-level='2'] { background: var(--qx-color-muted); color: var(--qx-color-on-accent); }
 .frontier-calendar-rail button[data-level='3'] { background: var(--qx-color-ink); color: var(--qx-color-on-accent); }
@@ -60,7 +60,7 @@
 .frontier-reading-layout button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
 .frontier-reading-layout :is(button, select, input):focus-visible, .frontier-date-actions :is(button, input):focus-visible { outline: 2px solid var(--qx-color-ink); outline-offset: 3px; }
 @container frontier (max-width: 950px) { .frontier-reading-layout { grid-template-columns: minmax(0, 1fr) 232px; gap: 24px; } .frontier-calendar-rail { padding-left: 18px; } .frontier-focus-grid { grid-template-columns: 1fr; } }
-@container frontier (max-width: 700px) { .frontier-reading-layout { grid-template-columns: 1fr; } .frontier-calendar-rail { position: static; border-left: 0; border-top: 1px solid var(--qx-color-rule); padding: 24px 0 0; } .frontier .frontier-reading-date { align-items: start; flex-direction: column; gap: 14px; } }
+@container frontier (max-width: 700px) { .frontier-reading-layout { grid-template-columns: minmax(0, 1fr); } .frontier-calendar-rail { min-width: 0; position: static; border-left: 0; border-top: 1px solid var(--qx-color-rule); padding: 24px 0 0; } .frontier .frontier-reading-date { align-items: start; flex-direction: column; gap: 14px; } }
 .frontier.frontier-feedly .frontier-scroll { padding: 28px 32px 48px; overflow-y: auto; }
 .frontier.frontier-feedly .frontier-workspace, .frontier.frontier-feedly .frontier-workspace[data-topic-open='true'] { display: block; height: auto; min-height: 0; }
 .frontier.frontier-feedly .frontier-index { padding: 0; }
@@ -77,3 +77,35 @@
 .frontier-trend-window, .frontier-trend-scope { font-size: var(--qx-text-eyebrow); line-height: 1.75; color: var(--qx-color-muted); }
 .frontier-trend-scope { margin-bottom: 14px; overflow-wrap: anywhere; }
 .frontier-calendar-results { max-height: min(calc(var(--qx-control-height) * 6), 25dvh); overflow-y: auto; overscroll-behavior: contain; }
+
+
+/* The page shell gives mobile controls a 44px minimum height. Respect that
+   target instead of stacking seven live buttons into a four-pixel grid. */
+.frontier-heat-hint { display: none; }
+.frontier-heat-scroll:focus-visible { outline: 2px solid var(--qx-color-ink); outline-offset: var(--qx-space-1); }
+@media (max-width: 760px) {
+  .frontier-heat-months { display: none; }
+  .frontier-heat-hint { display: block; color: var(--qx-color-ink-soft); font-size: var(--qx-text-meta); }
+  .frontier-heat-scroll {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding-block: var(--qx-space-1);
+  }
+  .frontier-heatmap {
+    grid-template-rows: repeat(7, var(--qx-space-12));
+    grid-auto-columns: var(--qx-space-12);
+    gap: var(--qx-space-1);
+  }
+  .frontier-heatmap > [data-day] {
+    display: grid;
+    place-items: center;
+    font-size: var(--qx-text-locator);
+    font-variant-numeric: tabular-nums;
+  }
+  .frontier-heatmap > [data-day]::after { content: attr(data-day); }
+  .frontier-heatmap > span[data-day], .frontier-heatmap > button[data-level='1'] { color: var(--qx-color-ink-soft); }
+  .frontier-heatmap > button:is([aria-pressed='true'], :focus-visible) {
+    outline-color: currentColor;
+    outline-offset: -2px;
+  }
+}

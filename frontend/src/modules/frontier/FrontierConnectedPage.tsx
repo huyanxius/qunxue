@@ -1,3 +1,4 @@
+import { useFrontierCopy } from './frontierCopy';
 import { BrandLoading } from '../../ui/BrandLoading';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type PropsWithChildren } from 'react';
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -19,8 +20,8 @@ function shanghaiToday() {
 function readingDateError(date: string | undefined, latest: string) {
   if (date === undefined) return '';
   const parsed = new Date(`${date}T12:00:00Z`);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) return '阅读日期无效，请修改地址中的 as_of。';
-  return date > latest ? '阅读日期晚于可读取日期，请修改地址中的 as_of。' : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) return 'invalidDate';
+  return date > latest ? 'futureDate' : '';
 }
 
 // Explicit snapshot injection is limited to review/tests. Service failures never
@@ -33,6 +34,7 @@ export function FrontierConnectedPage(props: Omit<FrontierPageProps, 'data'>) {
   return preview ? <FrontierPage {...props} data={preview} /> : <LiveFrontierPage {...props} />;
 }
 function LiveFrontierPage(props: Omit<FrontierPageProps, 'data'>) {
+  const { page: copy } = useFrontierCopy();
   const client = useQueryClient();
   const [maxReadingDate, setMaxReadingDate] = useState('');
   const [references, setReferences] = useState<{ asOf: string; batches: string[][] }>({ asOf: '', batches: [] });
@@ -125,9 +127,9 @@ function LiveFrontierPage(props: Omit<FrontierPageProps, 'data'>) {
       void fetchNextPage({ cancelRefetch: false });
   }, [ready, props.state.record, props.state.limit, loadedCount, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage]);
   const reload = () => { void client.invalidateQueries({ queryKey: ['frontier'], refetchType: 'active' }); };
-  if (dateError) return <section className="knowledge-surface frontier"><div className="frontier-empty" role="alert"><h1>学术前沿</h1><p>{dateError}</p><button type="button" onClick={props.onOpenLibrary}>返回知识库</button></div></section>;
+  if (dateError) return <section className="knowledge-surface frontier"><div className="frontier-empty" role="alert"><h1>{copy.title}</h1><p>{copy[dateError]}</p><button type="button" onClick={props.onOpenLibrary}>{copy.back}</button></div></section>;
   const listError = list.isError && !list.data || sources.isError && Boolean(props.state.source);
-  if (!asOf) return <section className="knowledge-surface frontier"><div className="frontier-empty" role={listError ? 'alert' : undefined}><h1>学术前沿</h1>{listError ? <p>资料暂时无法读取。</p> : <BrandLoading message="正在读取前沿资料…" />}{listError ? <button type="button" onClick={reload}>重新加载</button> : null}<button type="button" onClick={props.onOpenLibrary}>返回知识库</button></div></section>;
+  if (!asOf) return <section className="knowledge-surface frontier"><div className="frontier-empty" role={listError ? 'alert' : undefined}><h1>{copy.title}</h1>{listError ? <p>{copy.unavailable}</p> : <BrandLoading message={copy.loading} />}{listError ? <button type="button" onClick={reload}>{copy.reload}</button> : null}<button type="button" onClick={props.onOpenLibrary}>{copy.back}</button></div></section>;
   const records = [...new Map(list.data?.pages.flatMap(item => item.records).map(record => [record.id, record]) ?? []).values()];
   const lightTopics = topics.data ?? [];
   const selectedTopic = topicDetail.data?.[0];

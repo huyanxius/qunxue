@@ -230,6 +230,7 @@
 .frontier-topic-row:hover { background: var(--app-surface-subtle); }
 .frontier-topic-row[aria-current='page'] { background: var(--taxonomy-soft); box-shadow: inset 3px 0 var(--taxonomy-ink); }
 .frontier-topic-eyebrow { font-size: 10px; color: var(--app-muted); }
+.frontier-topic-row[aria-current='page'] :is(.frontier-topic-eyebrow, small) { color: var(--qx-color-ink-soft); }
 .frontier-topic-row h3 { margin: 6px 0; color: var(--app-ink); font-size: 15px; font-weight: 550; line-height: 1.5; }
 .frontier-topic-row-copy p { margin: 0 0 9px; font-size: 12px; line-height: 1.8; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .frontier-topic-row small { font-size: 10px; color: var(--app-muted); }
@@ -299,8 +300,8 @@
   .frontier-panel-content { padding: 22px 18px 40px; }
   .frontier-overview-columns { grid-template-columns: minmax(0, 1fr); gap: 20px; }
 }
-.frontier-panel-source-filter { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
-.frontier-panel-source-filter select { min-height: 34px; max-width: 230px; padding: 0 24px 0 10px; border: 1px solid var(--app-border); border-radius: 6px; background: var(--app-canvas); color: var(--app-ink-soft); font-size: 11px; }
+.frontier-panel-source-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+.frontier-panel-source-filter select { min-height: 34px; min-width: 0; max-width: min(100%, 230px); padding: 0 24px 0 10px; border: 1px solid var(--app-border); border-radius: 6px; background: var(--app-canvas); color: var(--app-ink-soft); font-size: 11px; }
 .frontier-panel-source-filter button { min-height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: var(--app-surface); color: var(--app-muted); font-size: 11px; }
 
 /* Actual-PC QA: flat frontier canvas and full-width working panes. */
