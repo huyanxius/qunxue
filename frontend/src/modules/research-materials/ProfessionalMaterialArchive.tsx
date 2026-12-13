@@ -29,7 +29,6 @@ import {
   CONSENT_SCOPES,
   DEIDENTIFICATION_STATUSES,
   MODEL_PROCESSING_SCOPES,
-  profileUpdateFrom,
   RESEARCH_ROLES,
   RESEARCH_STAGES,
   SENSITIVITY_LEVELS,
@@ -39,6 +38,7 @@ import {
   type ProfessionalMaterialArchive,
   type ProfessionalMaterialProfileUpdate,
 } from './professionalMaterialsModel'
+import { useArchiveProfileDraft } from './useArchiveProfileDraft'
 import type { ResearchMaterial } from './researchMaterialsModel'
 
 type ProfessionalMaterialArchiveProps = {
@@ -74,14 +74,18 @@ function download(blob: Blob, filename: string) {
   URL.revokeObjectURL(url)
 }
 
-export function ProfessionalMaterialArchivePanel({
+export function ProfessionalMaterialArchivePanel(props: ProfessionalMaterialArchiveProps) {
+  const owner = JSON.stringify([props.taskId, props.selectedMaterial.materialId])
+  return <ArchiveSession key={owner} {...props} />
+}
+
+function ArchiveSession({
   taskId,
   selectedMaterial,
   materials,
   onMaterialsChanged,
 }: ProfessionalMaterialArchiveProps) {
   const [archive, setArchive] = useState<ProfessionalMaterialArchive | null>(null)
-  const [draft, setDraft] = useState<ProfessionalMaterialProfileUpdate | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -106,45 +110,83 @@ export function ProfessionalMaterialArchivePanel({
   const batchFileRef = useRef<HTMLInputElement>(null)
   const literatureFileRef = useRef<HTMLInputElement>(null)
 
-  const refresh = useCallback(async () => {
+  const activeRead = useRef<AbortController | null>(null)
+  const latestAction = useRef<{ label: string } | null>(null)
+
+  const loadArchive = useCallback(async () => {
+    activeRead.current?.abort()
+    const read = new AbortController()
+    activeRead.current = read
     setLoading(true)
     setError(null)
     try {
-      setArchive(await getProfessionalMaterialArchive(taskId))
+      const result = await getProfessionalMaterialArchive(taskId, read.signal).catch((cause) => {
+        if (!read.signal.aborted) throw cause
+        return null
+      })
+      if (read.signal.aborted || result?.task_id !== taskId) return false
+      setArchive(result)
+      return true
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '研究档案暂时无法加载。')
     } finally {
-      setLoading(false)
+      if (!read.signal.aborted) setLoading(false)
     }
+    return false
   }, [taskId])
 
-  useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => {
+    void loadArchive()
+    return () => {
+      activeRead.current?.abort()
+      activeRead.current = null
+    }
+  }, [loadArchive])
 
   const profile = archive?.profiles.find(
     (item) => item.material_id === selectedMaterial.materialId,
   ) ?? null
+  const { draft, edit, beginSave } = useArchiveProfileDraft(profile)
 
-  useEffect(() => {
-    setDraft(profile ? profileUpdateFrom(profile) : null)
-  }, [profile])
+  function setDraft(next: ProfessionalMaterialProfileUpdate) {
+    edit(next)
+    if (latestAction.current?.label === 'profile') setNotice(null)
+  }
 
-  async function run(label: string, action: () => Promise<void>) {
+  async function run(
+    label: string,
+    action: (publish: typeof setNotice, refresh: () => Promise<void>) => Promise<void>,
+  ) {
+    const submission = label === 'profile' ? beginSave() : null
+    if (label === 'profile' && !submission) return
+    const request = { label }
+    latestAction.current = request
+    let current = true
+    const refresh = async () => {
+      current = activeRead.current !== null && await loadArchive()
+      if (current && submission) current = submission.acknowledge()
+    }
+    const publish: typeof setNotice = (message) => {
+      if (current && request === latestAction.current) setNotice(message)
+    }
+
     setBusy(label)
     setError(null)
     setNotice(null)
     try {
-      await action()
+      await action(publish, refresh)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '操作暂时无法完成。')
     } finally {
-      setBusy(null)
+      submission?.finish()
+      if (request === latestAction.current) setBusy(null)
     }
   }
 
   async function saveProfile(event: FormEvent) {
     event.preventDefault()
     if (!draft) return
-    await run('profile', async () => {
+    await run('profile', async (setNotice, refresh) => {
       await updateProfessionalMaterialProfile(
         taskId, selectedMaterial.materialId, draft,
       )
@@ -156,7 +198,7 @@ export function ProfessionalMaterialArchivePanel({
   async function addBatch(event: FormEvent) {
     event.preventDefault()
     if (!batchName.trim()) return
-    await run('batch', async () => {
+    await run('batch', async (setNotice) => {
       const created = await createMaterialBatch(taskId, batchName)
       setArchive((current) => current
         ? { ...current, batches: [...current.batches, created] }
@@ -169,7 +211,7 @@ export function ProfessionalMaterialArchivePanel({
 
   async function uploadBatchFiles(files: FileList | null) {
     if (!files?.length || !selectedBatchId) return
-    await run('upload', async () => {
+    await run('upload', async (setNotice, refresh) => {
       const response = await uploadMaterialBatch(
         taskId, selectedBatchId, Array.from(files), batchKind,
       )
@@ -187,7 +229,7 @@ export function ProfessionalMaterialArchivePanel({
   async function addCollection(event: FormEvent) {
     event.preventDefault()
     if (!collectionName.trim()) return
-    await run('collection', async () => {
+    await run('collection', async (setNotice) => {
       const created = await createMaterialCollection(taskId, {
         name: collectionName, description: collectionDescription || null,
       })
@@ -203,7 +245,7 @@ export function ProfessionalMaterialArchivePanel({
   async function addCase(event: FormEvent) {
     event.preventDefault()
     if (!caseName.trim()) return
-    await run('case', async () => {
+    await run('case', async (setNotice) => {
       const created = await createResearchCase(taskId, {
         name: caseName,
         attributes: parseAttributes(caseAttributes),
@@ -221,7 +263,7 @@ export function ProfessionalMaterialArchivePanel({
   async function addRelation(event: FormEvent) {
     event.preventDefault()
     if (!relationTarget) return
-    await run('relation', async () => {
+    await run('relation', async (setNotice) => {
       const created = await createMaterialRelation(taskId, {
         source_material_id: selectedMaterial.materialId,
         target_material_id: relationTarget,
@@ -239,7 +281,7 @@ export function ProfessionalMaterialArchivePanel({
 
   async function importLiterature(file: File | null) {
     if (!file) return
-    await run('literature-import', async () => {
+    await run('literature-import', async (setNotice, refresh) => {
       const created = await importLiteratureEntries(taskId, file, literatureFormat)
       if (literatureFileRef.current) literatureFileRef.current.value = ''
       await refresh()
@@ -248,7 +290,7 @@ export function ProfessionalMaterialArchivePanel({
   }
 
   async function exportLiterature(format: LiteratureFormat) {
-    await run(`export-${format}`, async () => {
+    await run(`export-${format}`, async (setNotice) => {
       const blob = await exportLiteratureEntries(taskId, format)
       const extension = format === 'csl_json' ? 'json' : format === 'bibtex' ? 'bib' : 'ris'
       download(blob, `qunxue-literature.${extension}`)
@@ -259,7 +301,7 @@ export function ProfessionalMaterialArchivePanel({
   async function addByDoi(event: FormEvent) {
     event.preventDefault()
     if (!doi.trim()) return
-    await run('doi', async () => {
+    await run('doi', async (setNotice, refresh) => {
       const candidate = await resolveDoiMetadata(taskId, doi)
       await createLiteratureEntry(taskId, {
         item_type: candidate.item_type,
