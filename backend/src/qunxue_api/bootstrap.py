@@ -2,7 +2,7 @@ import asyncio
 import logging
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager, contextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
 from datetime import UTC, datetime, timedelta
 from threading import Lock
 from uuid import UUID, uuid4
@@ -120,6 +120,7 @@ from qunxue_api.adapters.sqlite.theory_matching import (
     SqliteMatchingRequestRepository,
     SqliteMatchRunRepository,
 )
+from qunxue_api.adapters.sqlite.transcription_dispatch import SqliteTranscriptionDispatch
 from qunxue_api.adapters.theory_evidence import (
     CatalogTheoryLexicalRetriever,
     TheoryModelContext,
@@ -319,6 +320,16 @@ def create_app(
         else AppResources(theory_evidence_source_factory=build_theory_evidence_source)
     )
 
+    transcription_dispatch = None
+    if resolved_settings.transcription_execution == "worker":
+        if resources.transcription_job_provider is None:
+            raise ValueError("worker transcription requires a checkpointed provider")
+        transcription_dispatch = SqliteTranscriptionDispatch(
+            resolved_database,
+            provider=resources.transcription_job_provider,
+            wait_seconds=resolved_settings.transcription_timeout_seconds,
+        )
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if billing_runtime is not None:
@@ -331,6 +342,8 @@ def create_app(
                 before=now - BILLING_HOLD_RECOVERY_AGE,
             )
         async with (
+            (transcription_dispatch.lifespan()
+             if transcription_dispatch is not None else nullcontext()),
             research_material_ingestion_lifespan() as schedule_ingestion,
             background_task_lifespan(app),
         ):
@@ -693,7 +706,11 @@ def create_app(
                 research_tasks=SqliteResearchTaskRepository(session),
                 parser=parse_material,
                 search=SqliteResearchMaterialSearchRepository(session),
-                transcription_available=resolved_settings.has_transcription_provider,
+                transcription_available=(
+                    transcription_dispatch.available if transcription_dispatch is not None
+                    else resolved_settings.transcription_execution == "legacy"
+                    and resolved_settings.has_transcription_provider
+                ),
                 commit=session.commit,
                 rollback=session.rollback,
             )
@@ -858,7 +875,12 @@ def create_app(
             content={"error": {"code": "VALIDATION_ERROR", "message": str(error)}},
         )
 
-    transcription_provider = _build_transcription_provider(resolved_settings)
+    app.state.transcription_dispatch = transcription_dispatch
+    transcription_provider = (
+        _build_transcription_provider(resolved_settings)
+        if resolved_settings.transcription_execution == "legacy"
+        else UnavailableTranscriptionProvider()
+    )
 
     @contextmanager
     def transcription_application_scope() -> Iterator[TranscriptionApplication]:
@@ -868,6 +890,7 @@ def create_app(
                 archive=SqliteProfessionalMaterialRepository(session),
                 research_tasks=SqliteResearchTaskRepository(session),
                 provider=transcription_provider,
+                jobs=transcription_dispatch,
                 importer=parse_imported_transcript,
                 commit=session.commit,
             )

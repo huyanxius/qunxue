@@ -226,6 +226,8 @@ class Settings(BaseSettings):
     web_read_enabled: bool = True
     model_sft_resource_header: str = "X-LoRA-ID"
     model_sft_resource_id: SecretStr | None = None
+    # No automatic opt-in from the presence of synchronous provider credentials.
+    transcription_execution: Literal["legacy", "paused", "worker"] = "legacy"
     transcription_base_url: str | None = None
     transcription_api_key: SecretStr | None = None
     transcription_model: str | None = None

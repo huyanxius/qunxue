@@ -93,7 +93,7 @@ def check_error(response, status, code):
 def db_counts(app):
     with app.state.database.engine.connect() as connection:
         version = connection.scalar(text("SELECT version_num FROM alembic_version"))
-        assert version == "20261129_0464"
+        assert version == "20261213_0466"
         return (
             connection.scalar(select(func.count()).select_from(receipts)),
             connection.scalar(
