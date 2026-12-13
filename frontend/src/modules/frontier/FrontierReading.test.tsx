@@ -1,3 +1,4 @@
+import { withLocale } from './__fixtures__/withLocale';
 import { useState } from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -74,4 +75,41 @@ it('keeps journal-weighted shares and their delta separate from pooled sample co
   fireEvent.click(within(trends).getByText('查看样本与测量方法'));
   expect(within(trends).getByText('未分类：前期 10 篇，当期 5 篇。')).toBeVisible();
   expect(within(trends).getByText(/frontier_topic_measurement_v2/)).toBeVisible();
+});
+
+it('preserves the date, focus, draft and open date ranges when switching language', () => {
+  const view = render(withLocale('zh-CN', <Harness />));
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '未提交 · care' } });
+  fireEvent.click(screen.getByText('期刊与日期范围'));
+  const heat = within(screen.getByRole('group', { name: '按周浏览发表记录' }));
+  const day = heat.getByRole('button', { name: '2026-10-01，1篇资料' });
+  day.focus();
+  fireEvent.click(day);
+
+  view.rerender(withLocale('en-US', <Harness />));
+  expect(screen.getByRole('searchbox')).toHaveValue('未提交 · care');
+  expect(screen.getByText('October 1')).toBeVisible();
+  expect(screen.getByLabelText('Reading date')).toHaveValue('2026-10-01');
+  expect(screen.getByRole('button', { name: 'Next day' })).toBeDisabled();
+  expect(heat.getByRole('button', { name: '2026-10-01, 1 record', pressed: true })).toBe(day);
+  expect(day).toHaveFocus();
+  const results = screen.getByRole('region', { name: 'Published on 2026-10-01' });
+  expect(within(results).getByRole('button', { name: '照护网络研究' })).toBeVisible();
+  expect(screen.getByText(/By month: 2 · By issue: 3/)).toBeVisible();
+  expect(screen.getByText('20.0% → 40.0%')).toBeVisible();
+  expect(screen.getByText('+20.0 percentage points')).toBeVisible();
+  expect(screen.getByText(/Previous: 2 of 10 matched. Current: 4 of 10 matched./)).toBeVisible();
+});
+
+it('does not infer a trend from incomplete coverage or a missing percentage', () => {
+  for (const comparison of [
+    { ...report, comparability: 'insufficient_coverage' as const, delta_pp: 99 },
+    { ...report, current_share: null, delta_pp: 99 },
+    { ...report, previous_share: undefined, delta_pp: 99 },
+  ]) {
+    const view = render(withLocale('en-US', <Harness comparison={comparison} />));
+    expect(screen.getByText(/Not enough comparable coverage/)).toBeVisible();
+    expect(screen.queryByText(/99.0|NaN/)).not.toBeInTheDocument();
+    view.unmount();
+  }
 });

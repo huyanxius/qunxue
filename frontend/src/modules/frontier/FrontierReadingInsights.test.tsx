@@ -1,3 +1,4 @@
+import { withLocale } from './__fixtures__/withLocale';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import { FrontierReadingPriority } from './FrontierReadingPriority';
@@ -49,4 +50,23 @@ it('renders citation-only reading support without an empty source quote', () => 
   expect(screen.getByText('来源定位')).toBeVisible();
   expect(screen.queryByText('研究问题摘录')).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: /摘要第一段/ })).toHaveAttribute('href', 'https://publisher.example/article');
+});
+
+it('keeps reviewer text, excerpts and pinned releases intact and never substitutes a missing score or level', () => {
+  const evidence = (value: number | null) => <FrontierReadingPriority priority={readingPriorityView({
+    ...priority, assessment: { ...priority.assessment, status: 'assessed', academic_value: value },
+  })}/>;
+  const related = <FrontierKnowledgeLinks links={knowledgeLinksView({ ...links, knowledge_release_level: null })}/>;
+  const view = render(withLocale('zh-CN', <>{evidence(null)}{related}</>));
+  fireEvent.click(screen.getByText('缺失字段与评分依据'));
+  view.rerender(withLocale('en-US', <>{evidence(null)}{related}</>));
+  expect(screen.getByText('No overall score available')).toBeVisible();
+  expect(screen.getByText(/Release level not specified/)).toBeVisible();
+  expect(screen.queryByText(/Working version|Review score/)).not.toBeInTheDocument();
+  expect(screen.getByText('未核验研究方法')).toBeVisible();
+  expect(screen.getByText('研究问题摘录')).toBeVisible();
+  expect(screen.getByRole('link', { name: '摘要第一段 · View source' })).toHaveAttribute('href', 'https://publisher.example/article');
+  expect(screen.getByRole('link', { name: '社会行动' })).toHaveAttribute('href', '/knowledge/D1%3AC1?knowledge_release_id=release%3Atest');
+  view.rerender(withLocale('en-US', <>{evidence(0)}{related}</>));
+  expect(screen.getByText('Review score: 0')).toBeVisible();
 });

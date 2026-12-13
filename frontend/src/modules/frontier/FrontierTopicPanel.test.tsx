@@ -1,3 +1,4 @@
+import { withLocale } from './__fixtures__/withLocale'
 import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
@@ -63,4 +64,28 @@ it('restores the selected view from a direct URL and rejects unknown view values
   expect(state.topicView).toBe('analysis')
   expect(readFrontierState(writeFrontierState(state))).toEqual(state)
   expect(readFrontierState(new URLSearchParams('view=missing')).topicView).toBeUndefined()
+})
+
+it('retains the topic URL, keyboard focus, citation order and source titles across locales', () => {
+  const pane = <Harness initial={{ topic: topic.id }} />
+  const view = render(withLocale('zh-CN', pane))
+  fireEvent.keyDown(screen.getByRole('tab', { name: '概览' }), { key: 'ArrowRight' })
+  const state = screen.getByTestId('url-state').textContent
+  const citations = () => within(screen.getByRole('tabpanel')).getAllByRole('button', { name: /阅读文献|Read article/ })
+    .map(button => [button.textContent, button.title])
+  const original = citations()
+  expect(original[0]).toEqual(['1', papers[0].title])
+
+  view.rerender(withLocale('en-US', pane))
+  const selected = screen.getByRole('tab', { name: 'Analysis', selected: true })
+  expect(selected).toHaveFocus()
+  expect(screen.getByTestId('url-state').textContent).toBe(state)
+  expect(citations()).toEqual(original)
+  expect(screen.getByText('先理解组织安排如何进入照护关系。')).toBeVisible()
+  fireEvent.keyDown(selected, { key: 'End' })
+  const sources = screen.getByRole('tab', { name: 'Papers', selected: true })
+  expect(sources).toHaveFocus()
+  expect(screen.getAllByRole('article')).toHaveLength(2)
+  fireEvent.keyDown(sources, { key: 'Home' })
+  expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toHaveFocus()
 })
