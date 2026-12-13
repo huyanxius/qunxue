@@ -3,9 +3,10 @@
 import logging
 import math
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from functools import partial
+from typing import Protocol, runtime_checkable
 from urllib.error import HTTPError
 
 from qunxue_api.adapters.research_agent.embedding import EmbeddingProviderError
@@ -420,6 +421,35 @@ class HybridRetriever:
             (item for item in candidates if item.score >= self._min_lexical_score),
             key=lambda item: (-item.score, item.citation_id),
         )[: self._recall_limit]
+
+
+class TransientChunkSearch(Protocol):
+    def __call__(
+        self, *, query: str, chunks: tuple[RetrievalChunk, ...], limit: int
+    ) -> HybridRetrievalResult: ...
+
+
+@runtime_checkable
+class _TransientSource(Protocol):
+    @property
+    def search_chunks(self) -> TransientChunkSearch: ...
+
+
+def bind_transient_search(
+    retriever: object,
+    *,
+    cache_factory: Callable[[], DocumentVectorCache] | None,
+) -> TransientChunkSearch | None:
+    """Bind an authorized, per-request cache only to the configured hybrid provider.
+
+    Lexical and custom readers can rank the supplied chunks. Merely naming a
+    parameter vector_cache is not permission to access the underlying session.
+    """
+    if isinstance(retriever, HybridRetriever) and cache_factory is not None:
+        return partial(retriever.search_chunks, vector_cache=cache_factory())
+    if isinstance(retriever, _TransientSource) and callable(retriever.search_chunks):
+        return retriever.search_chunks
+    return None
 
 
 def _log_degradation(stage: str, error: Exception) -> None:

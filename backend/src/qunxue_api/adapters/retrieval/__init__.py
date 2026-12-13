@@ -13,6 +13,7 @@ from .hybrid import (
     HybridRetrievalTrace,
     HybridRetriever,
     RetrievalStageHit,
+    bind_transient_search,
 )
 from .index_builder import RetrievalIndexBuilder
 from .release_corpus import (
@@ -48,6 +49,7 @@ __all__ = [
     "SqliteRetrievalIndex",
     "THEORY_PROFILE_CHUNK_SCHEMA_VERSION",
     "VectorSearchHit",
+    "bind_transient_search",
     "build_knowledge_entry_chunks",
     "build_theory_profile_chunks",
 ]

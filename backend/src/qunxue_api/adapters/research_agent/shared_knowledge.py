@@ -1,10 +1,13 @@
 """Feed an authorized document set to the existing transient-chunk retriever."""
 
 from dataclasses import replace
-from inspect import signature
 
 from qunxue_api.adapters.research_agent.retrieval import lexical_relevance_score
-from qunxue_api.adapters.retrieval import RetrievalChunk, RetrievalPipelineUnavailable
+from qunxue_api.adapters.retrieval import (
+    RetrievalChunk,
+    RetrievalPipelineUnavailable,
+    bind_transient_search,
+)
 from qunxue_api.modules.agent_conversation import AgentEvidence
 
 
@@ -33,30 +36,29 @@ class SharedKnowledgeReferences:
                 )
                 chunks.append(chunk)
                 coordinates[key] = (doc, segment)
-        search = getattr(self.retriever, "search_chunks", None)
         mode, failure = "lexical", None
         degraded_reason = None
-        if callable(search) and chunks:
+        selected = None
+        if chunks:
             try:
-                options = {}
-                if "vector_cache" in signature(search).parameters:
-                    options["vector_cache"] = self.application.repository.vector_cache(documents)
-                result = search(
-                    query=query,
-                    chunks=tuple(chunks),
-                    limit=8,
-                    **options,
+                search = bind_transient_search(
+                    self.retriever,
+                    cache_factory=lambda: self.application.repository.vector_cache(documents),
                 )
-                # Custom retrievers can only return identities in the authorized set.
-                selected = [
-                    hit.chunk.chunk_id for hit in result.hits if hit.chunk.chunk_id in coordinates
-                ]
-                mode = result.mode
-                degraded_reason = result.degraded_reason
+                if search is not None:
+                    result = search(query=query, chunks=tuple(chunks), limit=8)
+                    # Custom readers can return only identities in the authorized set.
+                    selected = [
+                        hit.chunk.chunk_id
+                        for hit in result.hits
+                        if hit.chunk.chunk_id in coordinates
+                    ]
+                    mode = result.mode
+                    degraded_reason = result.degraded_reason
             except RetrievalPipelineUnavailable:
                 selected = []
                 failure = "课程资料检索暂时失败，本轮未取得教师依据。"
-        else:
+        if selected is None:
             ranked = sorted(
                 (
                     (lexical_relevance_score(query, title=c.title, text=c.text), c.chunk_id)
