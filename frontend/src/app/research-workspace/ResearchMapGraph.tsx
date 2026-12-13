@@ -40,7 +40,8 @@ import type {
 } from '../../modules/research-workspace'
 import { arrangeResearchCanvas, researchCanvasStages, CANVAS_CARD_SIZE, CANVAS_COLUMN_GAP } from '../../modules/research-workspace'
 import { canvasSuggestions } from '../../modules/research-agent'
-import { CanvasCardEditor, type CanvasCardDraft } from './CanvasCardEditor'
+import { CanvasCardEditor } from './CanvasCardEditor'
+import { canvasCardKey, useCanvasCardOwner } from './canvasCardSession'
 import type { ResearchMapCanvasProps } from './ResearchMapFrame'
 import { getResearchMapCopy } from './researchMapCopy'
 
@@ -134,7 +135,15 @@ export function ResearchMapGraph({
   visible,
 }: ResearchMapCanvasProps & { canvasRef: RefObject<HTMLElement | null>; visible: boolean }) {
   const copy = getResearchMapCopy(useAppLocale().locale)
-  const draftCache = useRef(new Map<string, CanvasCardDraft>())
+  const editor = useCanvasCardOwner(conversation, onConversationChange)
+  const suggestions = useMemo(() => {
+    const forNode = canvasSuggestions(conversation)
+    const matching = new Set<string>()
+    for (const node of conversation?.research_map?.nodes ?? []) {
+      if (forNode(node).length) matching.add(node.id)
+    }
+    return { matching, forNode }
+  }, [conversation])
   const [flowNodes, setFlowNodes] = useState<ArgumentFlowNode[]>([])
   const [flowEdges, setFlowEdges] = useState<Edge[]>([])
   const [listOpen, setListOpen] = useState(false)
@@ -150,6 +159,7 @@ export function ResearchMapGraph({
   onContinueNodeRef.current = onContinueNode
 
   const selectedNode = projection.nodes.find((node) => node.id === selectedNodeId) ?? null
+  const editable = selectedNode && conversation?.research_map?.nodes.find((node) => node.id === selectedNode.id)
   const hasDocumentNodes = projection.nodes.some((node) => node.kind === 'document')
   const visibleProjection = useMemo(
     () => filterProjection(projection, selectedNodeId, focusDepth),
@@ -174,7 +184,7 @@ export function ResearchMapGraph({
     const nodes: ArgumentFlowNode[] = projection.nodes.map(node => ({
       id: node.id, type: 'argument', position: positions.get(node.id)!, selected: node.id === selectedNodeId,
       hidden: !visibleIds.has(node.id), style: CANVAS_CARD_SIZE,
-      data: { node, hasSuggestion: !!conversation?.research_map?.nodes.some(item => item.id === node.id && canvasSuggestions(conversation, item).length > 0), onFocus: value => { onSelectNodeRef.current?.(value); setFocusDepth(1) }, onContinue: value => onContinueNodeRef.current?.(value) },
+      data: { node, hasSuggestion: suggestions.matching.has(node.id), onFocus: value => { onSelectNodeRef.current?.(value); setFocusDepth(1) }, onContinue: value => onContinueNodeRef.current?.(value) },
       ariaLabel: copy.node.label(copy.node.kinds[node.kind], node.title),
     }))
     if (projection.nodes.length) researchCanvasStages.forEach((stage, index) => {
@@ -201,7 +211,7 @@ export function ResearchMapGraph({
           strokeDasharray: edge.relation === 'challenges' ? '5 4' : undefined },
       }
     }))
-  }, [projection, visibleProjection, selectedNodeId, allRelations, layoutRevision, conversation, copy])
+  }, [projection, visibleProjection, selectedNodeId, allRelations, layoutRevision, suggestions, copy])
 
   useEffect(() => {
     if (!listOpen) return
@@ -303,7 +313,15 @@ export function ResearchMapGraph({
                     {selectedNode.citationIds.map((id, index) => <button type="button" key={id} onClick={() => onOpenCitation?.(id)}>{copy.inspector.evidenceItem(index + 1)}<ArrowUpRightIcon size={12} /></button>)}
                   </div>
                 ) : null}
-                {conversation && onConversationChange && conversation.research_map?.nodes.some(node => node.id === selectedNode.id) ? <CanvasCardEditor key={`${conversation.conversation_id}:${selectedNode.id}`} draftCache={draftCache.current} conversation={conversation} node={conversation.research_map.nodes.find(node => node.id === selectedNode.id)!} onSaved={onConversationChange} /> : <p className="research-map__formal-note">{copy.inspector.formalRecord}</p>}
+                {conversation && onConversationChange && editable ? (
+                  <CanvasCardEditor
+                    key={canvasCardKey(conversation, editable)}
+                    {...editor}
+                    conversation={conversation}
+                    node={editable}
+                    suggestions={suggestions.forNode(editable)}
+                  />
+                ) : <p className="research-map__formal-note">{copy.inspector.formalRecord}</p>}
                 <button type="button" className="research-map__inspector-primary" onClick={() => onContinueNode?.(selectedNode)}>{copy.inspector.continue}<ArrowUpRightIcon size={14} /></button>
               </aside>
             ) : null}
