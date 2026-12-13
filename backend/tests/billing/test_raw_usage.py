@@ -8,7 +8,7 @@ from pydantic_ai import Agent
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from qunxue_api.adapters.model.routing import ModelEndpoint, ModelRouteExecutor
-from qunxue_api.adapters.research_agent.pydantic_runner import _RetryingOpenAIChatModel
+from qunxue_api.adapters.research_agent.sdk_provider import AgentChatModel
 
 
 @pytest.mark.parametrize("missing", [False, True])
@@ -86,7 +86,7 @@ def test_real_sdk_preserves_usage_including_cached_and_reasoning_subset(reasonin
                 http_client=http,
                 max_retries=0,
             )
-            model = _RetryingOpenAIChatModel(
+            model = AgentChatModel(
                 "test-model",
                 provider=OpenAIProvider(openai_client=client),
                 route_executor=ModelRouteExecutor(

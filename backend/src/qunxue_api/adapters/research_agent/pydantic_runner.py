@@ -7,9 +7,7 @@ from collections.abc import AsyncIterable, Callable, Mapping, Sequence
 from contextlib import nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import replace
-from typing import Literal, cast
-from urllib.parse import urlsplit
-from uuid import UUID, uuid4
+from typing import Literal
 
 from openai import AsyncOpenAI
 from openai.types.shared import ReasoningEffort
@@ -23,36 +21,20 @@ from pydantic_ai import (
     RunContext,
     ToolDefinition,
 )
-from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
 from pydantic_ai.messages import (
-    ModelMessage,
     ModelRequest,
     ModelResponse,
     TextPart,
     TextPartDelta,
     UserPromptPart,
 )
-from pydantic_ai.models import ModelRequestParameters
-from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
-from pydantic_ai.providers.openai import OpenAIProvider
-from pydantic_ai.settings import merge_model_settings
+from pydantic_ai.models.openai import OpenAIChatModelSettings
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai.usage import UsageLimits
 
-from qunxue_api.adapters.model import (
-    ModelAttemptFailure,
-    ModelAttemptResult,
-    ModelEndpoint,
-    ModelRouteContext,
-    ModelRouteExecutor,
-    ModelRoutesUnavailable,
-)
+from qunxue_api.adapters.model import ModelRouteExecutor
 from qunxue_api.adapters.model.material_access import model_material_access_scope
-from qunxue_api.adapters.model.metering import MeteredOpenAIChatModel
-from qunxue_api.adapters.model.sdk_routed_response import (
-    RoutedSDKCompletion,
-    RoutedSDKResponseOpenAIChatModel,
-)
+from qunxue_api.adapters.model.sdk_compat import result_model, result_usage
 from qunxue_api.adapters.research_agent.catalog_tools import (
     KnowledgeToolRegistry,
 )
@@ -75,6 +57,14 @@ from qunxue_api.adapters.research_agent.sdk_memory_tools import (
     planner_memory_instructions,
     register_memory_tools,
 )
+from qunxue_api.adapters.research_agent.sdk_provider import (
+    AgentModelRouteError as AgentModelRouteError,
+)
+from qunxue_api.adapters.research_agent.sdk_provider import (
+    AgentSDKEndpoint,
+    agent_route_scope,
+    build_agent_model,
+)
 from qunxue_api.adapters.retrieval.errors import RetrievalPipelineUnavailable
 from qunxue_api.modules.agent_conversation import (
     AgentEvidence,
@@ -86,7 +76,6 @@ from qunxue_api.modules.agent_conversation import (
     AgentToolContext,
     AgentToolEvent,
     AgentTurn,
-    current_agent_request_id,
 )
 
 _LEGACY_THEORY_PLAN_SAVE = "save_confirmed_theory_plan"
@@ -537,118 +526,6 @@ def _insufficient_evidence_answer() -> str:
     )
 
 
-class _RetryingOpenAIChatModel(RoutedSDKResponseOpenAIChatModel):
-    """Bridge Pydantic AI serialization onto the shared route executor."""
-
-    def __init__(
-        self,
-        *args,
-        route_executor: ModelRouteExecutor | None,
-        fallback_models: Mapping[str, OpenAIChatModel] | None = None,
-        **kwargs,
-    ) -> None:
-        super().__init__(*args, **kwargs)
-        self._route_executor = route_executor
-        self._endpoint_models = {"primary": self, **(fallback_models or {})}
-
-    async def _completions_create(
-        self,
-        messages: list[ModelMessage],
-        stream: bool,
-        model_settings: OpenAIChatModelSettings,
-        model_request_parameters: ModelRequestParameters,
-    ):
-        if self._route_executor is None:
-            raise RuntimeError("a shared model route executor is required")
-        correlation = _agent_route_correlation.get() or {}
-        context = ModelRouteContext(
-            trace_id=uuid4(),
-            request_id=current_agent_request_id() or uuid4(),
-            operation="agent_completion",
-            task_id=_uuid_correlation(correlation.get("task_id")),
-            agent_run_id=_uuid_correlation(correlation.get("agent_run_id")),
-            capability="agent_completion",
-        )
-        runtime_overrides = self._runtime_route_settings(model_settings)
-
-        async def attempt(endpoint: ModelEndpoint) -> ModelAttemptResult[RoutedSDKCompletion]:
-            try:
-                model = self._endpoint_models[endpoint.endpoint_id]
-            except KeyError as error:
-                raise RuntimeError(
-                    f"no Agent model configured for endpoint {endpoint.endpoint_id}"
-                ) from error
-            # Match Pydantic AI's shallow merge contract: endpoint defaults are
-            # the base and per-call settings take precedence without mutation.
-            endpoint_settings = cast(
-                OpenAIChatModelSettings,
-                merge_model_settings(model.settings, runtime_overrides) or {},
-            )
-            try:
-                value = await MeteredOpenAIChatModel._completions_create(
-                    model,
-                    messages,
-                    stream,
-                    endpoint_settings,
-                    model_request_parameters,
-                )
-            except (ModelHTTPError, ModelAPIError) as error:
-                raise ModelAttemptFailure(
-                    code=_model_attempt_failure_code(error),
-                    retryable=_is_retryable_model_error(error),
-                ) from error
-            input_tokens, output_tokens = _completion_usage(value)
-            return ModelAttemptResult(
-                value=RoutedSDKCompletion(value, model, endpoint_settings),
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-            )
-
-        try:
-            routed = await self._route_executor.execute_async(
-                context=context,
-                invoke=attempt,
-            )
-        except ModelAttemptFailure as failure:
-            raise AgentModelRouteError.from_attempt(failure) from None
-        except ModelRoutesUnavailable:
-            raise AgentModelRouteError("agent_model_unavailable") from None
-        self._bind_route_completion(routed.value)
-        return routed.value.value
-
-
-class AgentModelRouteError(RuntimeError):
-    """Safe, stable failure raised after an Agent model route cannot complete."""
-
-    _MESSAGES = {
-        "agent_model_unavailable": (
-            "Agent model providers are temporarily unavailable."
-        ),
-        "agent_model_request_rejected": "Agent model request was rejected.",
-    }
-
-    def __init__(self, code: str) -> None:
-        if code not in self._MESSAGES:
-            code = "agent_model_unavailable"
-        self.code = code
-        super().__init__(f"{code}: {self._MESSAGES[code]}")
-
-    @classmethod
-    def from_attempt(cls, failure: ModelAttemptFailure) -> "AgentModelRouteError":
-        code = (
-            "agent_model_request_rejected"
-            if failure.code == "model_request_rejected"
-            else "agent_model_unavailable"
-        )
-        return cls(code)
-
-
-_agent_route_correlation: ContextVar[Mapping[str, UUID | None] | None] = ContextVar(
-    "agent_route_correlation",
-    default=None,
-)
-
-
 class PydanticAIKnowledgeRunner:
     def __init__(
         self,
@@ -671,85 +548,45 @@ class PydanticAIKnowledgeRunner:
             model=model,
         )
 
-        def settings_for(
-            endpoint_url: str,
-            endpoint_model: str,
-        ) -> OpenAIChatModelSettings:
-            endpoint_settings: OpenAIChatModelSettings = {
-                "timeout": timeout_seconds,
-                "max_tokens": 2400,
-            }
-            if extra_headers:
-                endpoint_settings["extra_headers"] = dict(extra_headers)
-            if _is_deepseek_flash(
-                base_url=endpoint_url,
-                model=endpoint_model,
-            ):
-                endpoint_settings["extra_body"] = {"thinking": {"type": "enabled"}}
-                endpoint_settings["openai_reasoning_effort"] = "high"
-            elif reasoning_effort is not None:
-                endpoint_settings["openai_reasoning_effort"] = reasoning_effort
-            return endpoint_settings
-
-        primary_model_settings = settings_for(base_url, model)
         self._usage_limits = UsageLimits(request_limit=12, tool_calls_limit=20)
         self._deep_research_usage_limits = UsageLimits(
             request_limit=48,
             tool_calls_limit=100,
         )
 
-        def build_model(
-            endpoint_url: str,
-            endpoint_key: str | None,
-            endpoint_model: str,
-            endpoint_id: str,
-        ) -> OpenAIChatModel:
-            provider = OpenAIProvider(
-                openai_client=AsyncOpenAI(
+        fallbacks: dict[str, AgentSDKEndpoint] = {}
+        for index, fallback in enumerate(fallback_endpoints, start=1):
+            endpoint_url, endpoint_key = fallback[:2]
+            endpoint_model = fallback[2] if len(fallback) == 3 else model
+            fallbacks[f"fallback-{index}"] = AgentSDKEndpoint(
+                model=endpoint_model,
+                base_url=endpoint_url,
+                client=AsyncOpenAI(
                     base_url=endpoint_url,
                     api_key=endpoint_key,
                     max_retries=0,
                 )
             )
-            return MeteredOpenAIChatModel(
-                endpoint_model,
-                provider=provider,
-                require_billing=require_billing,
-                settings=cast(
-                    OpenAIChatModelSettings,
-                    merge_model_settings(
-                        settings_for(endpoint_url, endpoint_model),
-                        (fallback_model_settings or {}).get(endpoint_id),
-                    ),
-                ),
-            )
-
-        fallback_models: dict[str, OpenAIChatModel] = {}
-        for index, fallback in enumerate(fallback_endpoints, start=1):
-            endpoint_url, endpoint_key = fallback[:2]
-            endpoint_model = fallback[2] if len(fallback) == 3 else model
-            fallback_models[f"fallback-{index}"] = build_model(
-                endpoint_url,
-                endpoint_key,
-                endpoint_model,
-                f"fallback-{index}",
-            )
-        expected_endpoint_ids = ("primary", *fallback_models)
+        expected_endpoint_ids = ("primary", *fallbacks)
         if route_executor is not None and route_executor.endpoint_ids != expected_endpoint_ids:
             raise ValueError("Agent model endpoints must match the shared route executor")
 
-        model_instance = _RetryingOpenAIChatModel(
-            model,
-            provider=OpenAIProvider(
-                openai_client=AsyncOpenAI(
+        model_instance = build_agent_model(
+            primary=AgentSDKEndpoint(
+                model=model,
+                base_url=base_url,
+                client=AsyncOpenAI(
                     base_url=base_url,
                     api_key=api_key,
                     max_retries=0,
                 )
             ),
-            settings=primary_model_settings,
+            fallbacks=fallbacks,
+            timeout_seconds=timeout_seconds,
+            extra_headers=extra_headers,
+            fallback_model_settings=fallback_model_settings,
+            reasoning_effort=reasoning_effort,
             route_executor=route_executor,
-            fallback_models=fallback_models,
             require_billing=require_billing,
         )
         task_instructions = (
@@ -1080,24 +917,23 @@ class PydanticAIKnowledgeRunner:
         if self._task_agent is not None:
             return "conversation"
         conversation = _model_conversation_history(tools, conversation)
-        route_token = _agent_route_correlation.set(_agent_route_context_from_tools(tools))
-        policy_token = self._planning_policy.set((research_required, skip_clarification))
-        try:
-            operation = self._planner_agent.run(
-                _compose_agent_prompt(
-                    prompt=prompt, research_map=None, document_context=None,
-                ) + "\n\n服务端规划状态：" + json.dumps({
-                    "mode": mode, "research_required": research_required,
-                    "skip_clarification": skip_clarification,
-                }, ensure_ascii=False),
-                message_history=_agent_message_history(conversation),
-                deps=tools,
-                usage_limits=UsageLimits(request_limit=3, tool_calls_limit=0),
-            )
-            decision = _run_cancellable(operation, is_cancelled).output
-        finally:
-            self._planning_policy.reset(policy_token)
-            _agent_route_correlation.reset(route_token)
+        with agent_route_scope(tools):
+            policy_token = self._planning_policy.set((research_required, skip_clarification))
+            try:
+                operation = self._planner_agent.run(
+                    _compose_agent_prompt(
+                        prompt=prompt, research_map=None, document_context=None,
+                    ) + "\n\n服务端规划状态：" + json.dumps({
+                        "mode": mode, "research_required": research_required,
+                        "skip_clarification": skip_clarification,
+                    }, ensure_ascii=False),
+                    message_history=_agent_message_history(conversation),
+                    deps=tools,
+                    usage_limits=UsageLimits(request_limit=3, tool_calls_limit=0),
+                )
+                decision = _run_cancellable(operation, is_cancelled).output
+            finally:
+                self._planning_policy.reset(policy_token)
         if on_title is not None and decision.title.strip():
             on_title(decision.title)
         if decision.request_type == "conversation":
@@ -1737,8 +1573,7 @@ class PydanticAIKnowledgeRunner:
         tools: AgentToolContext,
     ) -> AgentRunResult:
         conversation = _model_conversation_history(tools, conversation)
-        route_token = _agent_route_correlation.set(_agent_route_context_from_tools(tools))
-        try:
+        with agent_route_scope(tools):
             if self._task_agent is not None:
                 result = self._task_agent.run_sync(
                     prompt, usage_limits=UsageLimits(request_limit=2)
@@ -1746,8 +1581,8 @@ class PydanticAIKnowledgeRunner:
                 return _text_result(
                     result.output,
                     tools=tools,
-                    model=_result_model(result, self._model),
-                    usage=_result_usage(result),
+                    model=result_model(result, self._model),
+                    usage=result_usage(result),
                 )
             retrieved_evidence = self._preload_bound_research_evidence(
                 prompt=prompt,
@@ -1771,11 +1606,9 @@ class PydanticAIKnowledgeRunner:
             return _text_result(
                 result.output,
                 tools=tools,
-                model=_result_model(result, self._model),
-                usage=_result_usage(result),
+                model=result_model(result, self._model),
+                usage=result_usage(result),
             )
-        finally:
-            _agent_route_correlation.reset(route_token)
 
     @model_material_access_scope()
     def run_stream(
@@ -1793,7 +1626,6 @@ class PydanticAIKnowledgeRunner:
         conversation = _model_conversation_history(tools, conversation)
         token = self._active_tool_event.set(on_tool_event)
         cancel_token = self._active_cancelled.set(is_cancelled)
-        route_token = _agent_route_correlation.set(_agent_route_context_from_tools(tools))
         visible_stream = VisibleTextStream(on_delta)
 
         async def stream_text(
@@ -1812,60 +1644,60 @@ class PydanticAIKnowledgeRunner:
                     visible_stream.push(event.delta.content_delta)
 
         try:
-            if is_cancelled is not None and is_cancelled():
-                raise AgentInterrupted("Agent run was interrupted before retrieval")
-            retrieved_evidence = self._preload_bound_research_evidence(
-                prompt=prompt,
-                conversation=conversation,
-                tools=tools,
-            )
-            if is_cancelled is not None and is_cancelled():
-                raise AgentInterrupted("Agent run was interrupted after retrieval")
-            if not getattr(tools, "deep_research_enabled", False) and is_cancelled is None:
-                with self._answer_tool_scope(tools):
-                    result = self._agent.run_sync(
-                        _compose_agent_prompt(
-                            prompt=prompt,
-                            research_map=_model_research_map(tools),
-                            document_context=getattr(tools, "document_prompt_context", None),
-                            material_context=getattr(tools, "material_prompt_context", None),
-                            retrieved_evidence=retrieved_evidence,
-                            shared_context=getattr(tools, "shared_reference_context", None),
-                        ),
-                        message_history=_agent_message_history(conversation),
-                        deps=tools,
-                        usage_limits=self._usage_limits_for(tools),
-                        event_stream_handler=stream_text,
-                    )
-            else:
-                result = _run_cancellable(
-                    self._run_answer(
-                        _compose_agent_prompt(
-                            prompt=prompt,
-                            research_map=_model_research_map(tools),
-                            document_context=getattr(tools, "document_prompt_context", None),
-                            material_context=getattr(tools, "material_prompt_context", None),
-                            retrieved_evidence=retrieved_evidence,
-                            shared_context=getattr(tools, "shared_reference_context", None),
-                        ),
-                        message_history=_agent_message_history(conversation),
-                        deps=tools,
-                        usage_limits=self._usage_limits_for(tools),
-                        event_stream_handler=stream_text,
-                    ),
-                    is_cancelled,
-                    on_checkpoint=on_checkpoint,
-                    can_cancel=can_cancel,
+            with agent_route_scope(tools):
+                if is_cancelled is not None and is_cancelled():
+                    raise AgentInterrupted("Agent run was interrupted before retrieval")
+                retrieved_evidence = self._preload_bound_research_evidence(
+                    prompt=prompt,
+                    conversation=conversation,
+                    tools=tools,
                 )
-            visible_stream.finish()
-            return _text_result(
-                str(result.output),
-                tools=tools,
-                model=_result_model(result, self._model),
-                usage=_result_usage(result),
-            )
+                if is_cancelled is not None and is_cancelled():
+                    raise AgentInterrupted("Agent run was interrupted after retrieval")
+                if not getattr(tools, "deep_research_enabled", False) and is_cancelled is None:
+                    with self._answer_tool_scope(tools):
+                        result = self._agent.run_sync(
+                            _compose_agent_prompt(
+                                prompt=prompt,
+                                research_map=_model_research_map(tools),
+                                document_context=getattr(tools, "document_prompt_context", None),
+                                material_context=getattr(tools, "material_prompt_context", None),
+                                retrieved_evidence=retrieved_evidence,
+                                shared_context=getattr(tools, "shared_reference_context", None),
+                            ),
+                            message_history=_agent_message_history(conversation),
+                            deps=tools,
+                            usage_limits=self._usage_limits_for(tools),
+                            event_stream_handler=stream_text,
+                        )
+                else:
+                    result = _run_cancellable(
+                        self._run_answer(
+                            _compose_agent_prompt(
+                                prompt=prompt,
+                                research_map=_model_research_map(tools),
+                                document_context=getattr(tools, "document_prompt_context", None),
+                                material_context=getattr(tools, "material_prompt_context", None),
+                                retrieved_evidence=retrieved_evidence,
+                                shared_context=getattr(tools, "shared_reference_context", None),
+                            ),
+                            message_history=_agent_message_history(conversation),
+                            deps=tools,
+                            usage_limits=self._usage_limits_for(tools),
+                            event_stream_handler=stream_text,
+                        ),
+                        is_cancelled,
+                        on_checkpoint=on_checkpoint,
+                        can_cancel=can_cancel,
+                    )
+                visible_stream.finish()
+                return _text_result(
+                    str(result.output),
+                    tools=tools,
+                    model=result_model(result, self._model),
+                    usage=result_usage(result),
+                )
         finally:
-            _agent_route_correlation.reset(route_token)
             self._active_tool_event.reset(token)
             self._active_cancelled.reset(cancel_token)
 
@@ -2074,85 +1906,6 @@ class PydanticAIKnowledgeRunner:
             )
         )
         return result
-
-
-def _is_deepseek_flash(*, base_url: str, model: str) -> bool:
-    return urlsplit(base_url).hostname == "api.deepseek.com" and model.lower() in {
-        "deepseek-flash", "deepseek-v4-flash",
-    }
-
-
-def _is_transient_unknown_provider(error: ModelHTTPError) -> bool:
-    if error.status_code != 400:
-        return False
-    body = error.body
-    message: object | None = None
-    if isinstance(body, Mapping):
-        message = body.get("message")
-        nested_error = body.get("error")
-        if message is None and isinstance(nested_error, Mapping):
-            message = nested_error.get("message")
-    return isinstance(message, str) and "unknown provider for model" in message.lower()
-
-
-def _is_retryable_model_error(error: ModelHTTPError | ModelAPIError) -> bool:
-    if isinstance(error, ModelHTTPError):
-        return (
-            _is_transient_unknown_provider(error)
-            or error.status_code in {401, 402, 403, 404, 408, 409, 429}
-            or error.status_code >= 500
-        )
-    return True
-
-
-def _model_attempt_failure_code(error: ModelHTTPError | ModelAPIError) -> str:
-    if not isinstance(error, ModelHTTPError):
-        return "model_unavailable"
-    if error.status_code == 429:
-        return "model_rate_limited"
-    if (
-        _is_transient_unknown_provider(error)
-        or error.status_code in {401, 402, 403, 404, 408, 409}
-        or error.status_code >= 500
-    ):
-        return "model_unavailable"
-    return "model_request_rejected"
-
-
-def _uuid_correlation(value: object) -> UUID | None:
-    return value if isinstance(value, UUID) else None
-
-
-def _agent_route_context_from_tools(
-    tools: AgentToolContext,
-) -> Mapping[str, UUID | None] | None:
-    get_context = getattr(tools, "agent_route_context", None)
-    if not callable(get_context):
-        return None
-    raw_context = get_context()
-    if not isinstance(raw_context, Mapping):
-        return None
-    return {
-        "user_id": _uuid_correlation(raw_context.get("user_id")),
-        "task_id": _uuid_correlation(raw_context.get("task_id")),
-        "agent_run_id": _uuid_correlation(raw_context.get("agent_run_id")),
-    }
-
-
-def _completion_usage(completion: object) -> tuple[int | None, int | None]:
-    usage = getattr(completion, "usage", None)
-    if usage is None:
-        return (None, None)
-    input_tokens = getattr(usage, "prompt_tokens", None)
-    if input_tokens is None:
-        input_tokens = getattr(usage, "input_tokens", None)
-    output_tokens = getattr(usage, "completion_tokens", None)
-    if output_tokens is None:
-        output_tokens = getattr(usage, "output_tokens", None)
-    return (
-        int(input_tokens) if input_tokens is not None else None,
-        int(output_tokens) if output_tokens is not None else None,
-    )
 
 
 _EVIDENCE_REQUIRED_MARKERS = (
@@ -2933,35 +2686,6 @@ def _text_result(
         model=model,
         input_tokens=usage[0],
         output_tokens=usage[1],
-    )
-
-
-def _result_model(result, fallback):
-    """Keep the delivered response identity when a route selected a fallback."""
-    messages = result.all_messages() if callable(getattr(result, "all_messages", None)) else ()
-    for message in reversed(messages):
-        model = getattr(message, "model_name", None)
-        if isinstance(model, str) and model:
-            return model
-    return fallback
-
-
-def _result_usage(result: object) -> tuple[int, int]:
-    raw_usage = getattr(result, "usage", None)
-    if raw_usage is None:
-        return (0, 0)
-    usage = (
-        raw_usage
-        if hasattr(raw_usage, "input_tokens")
-        else raw_usage()
-        if callable(raw_usage)
-        else None
-    )
-    if usage is None:
-        return (0, 0)
-    return (
-        max(0, int(getattr(usage, "input_tokens", 0))),
-        max(0, int(getattr(usage, "output_tokens", 0))),
     )
 
 

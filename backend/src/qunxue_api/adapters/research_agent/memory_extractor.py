@@ -11,9 +11,8 @@ from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.usage import UsageLimits
 
 from qunxue_api.adapters.model.metering import MeteredOpenAIChatModel
+from qunxue_api.adapters.model.sdk_compat import is_deepseek_flash
 from qunxue_api.modules.agent_memory import LearningBatch, MemoryCandidate, redact_sensitive
-
-from .pydantic_runner import _is_deepseek_flash
 
 _INSTRUCTIONS = (Path(__file__).parent / "prompts" / "memory_extraction.md").read_text()
 
@@ -76,7 +75,7 @@ class PydanticMemoryExtractor:
                 self._model, provider=OpenAIProvider(openai_client=client), require_billing=True
             )
             settings = {"timeout": self._timeout, "max_tokens": 1500}
-            if _is_deepseek_flash(base_url=self._base_url, model=self._model):
+            if is_deepseek_flash(base_url=self._base_url, model=self._model):
                 settings["extra_body"] = {"thinking": {"type": "disabled"}}
             if self._extra_headers:
                 settings["extra_headers"] = self._extra_headers

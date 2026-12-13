@@ -1225,7 +1225,8 @@ def test_agent_builds_independent_settings_without_leaking_deepseek_options_to_f
     fallback = primary._endpoint_models["fallback-1"]
 
     assert primary.settings is not fallback.settings
-    assert primary.settings["extra_body"] == {"thinking": {"type": "enabled"}}
+    assert primary._primary_settings["extra_body"] == {"thinking": {"type": "enabled"}}
+    assert "extra_body" not in primary.settings  # The routed SDK facade is not the primary.
     assert "extra_body" not in fallback.settings
     assert fallback.model_name == "gpt-5.6-sol"
 
