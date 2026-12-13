@@ -4,6 +4,7 @@ import type { CSSProperties, ReactNode } from 'react'
 
 import type { AgentCitation, AgentToolStep } from '../../modules/research-agent'
 import { useAppLocale } from '../../i18n/appLocale'
+import { railIconButton } from '../../ui/railControls'
 import { formatResearchContextElapsed, getResearchContextRailCopy } from './researchContextRailCopy'
 import './research-context-rail.css'
 
@@ -57,9 +58,6 @@ type ResearchContextRailProps = {
 const toolLabel = (tool: string) => tool.replaceAll('_', ' ')
 
 const TOOL_DETAIL_PREVIEW_LIMIT = 180
-
-// 吸顶标题的行高，和 research-context-rail.css 里 summary 的 min-height 保持一致。
-const RAIL_STICKY_HEIGHT = 44
 
 function summarizeToolDetail(detail: string | null | undefined) {
   const normalized = detail?.trim() ?? ''
@@ -166,7 +164,7 @@ function RailSection({ title, count, index, meta, emptyHint, children }: RailSec
         className="research-context-rail__section-head"
         aria-controls={bodyId}
         aria-expanded={open}
-        style={{ '--rail-sticky-top': `${index * RAIL_STICKY_HEIGHT}px`, '--rail-sticky-layer': String(9 - index) } as CSSProperties}
+        style={{ '--rail-sticky-index': index, '--rail-sticky-layer': String(9 - index) } as CSSProperties}
         onClick={() => setOpen((current) => !current)}
       >
         <CaretRightIcon className="research-context-rail__section-caret" size={12} weight="bold" aria-hidden="true" />
@@ -208,11 +206,11 @@ export function ResearchContextRail({
     <aside className="research-context-rail research-context-rail--sections" aria-label={panel.title}>
       <header className="research-context-rail__header">
         {showBasis ? (
-          <button className="research-context-rail__back" type="button" onClick={onBack}>
+          <button className={`research-context-rail__back ${railIconButton}`} type="button" onClick={onBack}>
             <ArrowLeftIcon size={15} aria-hidden="true" /><strong>{panel.basis}</strong>
           </button>
         ) : <strong>{panel.title}</strong>}
-        <button className="research-context-rail__close" type="button" aria-label={panel.back} onClick={onClose}>
+        <button className={`research-context-rail__close ${railIconButton}`} type="button" aria-label={panel.back} onClick={onClose}>
           <XIcon size={18} aria-hidden="true" />
         </button>
       </header>

@@ -1,0 +1,22 @@
+/* The history and context rails share an icon target but can sit on different surfaces. */
+button.qx-rail-icon {
+  display: grid;
+  place-items: center;
+  width: var(--qx-icon-control-size);
+  height: var(--qx-icon-control-size);
+  border: 0;
+  border-radius: var(--qx-radius-compact);
+  color: var(--qx-rail-action-muted, var(--qx-color-muted));
+  background: transparent;
+  cursor: pointer;
+}
+
+button.qx-rail-icon:hover {
+  color: var(--qx-rail-action-ink, var(--qx-color-ink));
+  background: var(--qx-rail-action-hover, var(--qx-shell-surface-strong));
+}
+
+button.qx-rail-icon:focus-visible {
+  outline: var(--qx-focus-width, var(--ui-qunxue-focus-width)) solid var(--qx-rail-focus);
+  outline-offset: var(--qx-rail-focus-gap);
+}

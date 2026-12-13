@@ -44,6 +44,8 @@ describe('ResearchContextRail', () => {
     const panel = screen.getByRole('region', { name: '研究面板' })
     expect(within(panel).getAllByRole('group').map((group) => group.getAttribute('aria-label')))
       .toEqual(['知识库', '网页', '用户文件', '工作流程'])
+    const headers = within(panel).getAllByRole('button').filter((button) => button.hasAttribute('aria-controls'))
+    expect(headers.map((button) => button.style.getPropertyValue('--rail-sticky-index'))).toEqual(['0', '1', '2', '3'])
 
     fireEvent.click(screen.getByRole('button', { name: '返回对话' }))
     expect(onClose).toHaveBeenCalledOnce()
