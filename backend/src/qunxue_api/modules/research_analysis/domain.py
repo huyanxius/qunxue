@@ -8,6 +8,7 @@ cannot silently move a code or memo to different text.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -439,6 +440,18 @@ class AnalysisCodingPlanItem:
             rationale=_required(rationale, "coding rationale"),
         )
 
+    def require_current_source(self, *, content_hash: str | None, text: str | None) -> None:
+        if (
+            text is None
+            or content_hash != self.segment_content_hash
+            or text[self.quote_start : self.quote_end] != self.quote
+        ):
+            raise ValueError("coding plan source anchor is no longer readable")
+
+    def require_confirmed_target(self, code: AnalysisCode | None) -> None:
+        if code is None or code.status is not AnalysisCodeStatus.CONFIRMED:
+            raise ValueError("coding plan target code is no longer confirmed")
+
 
 @dataclass(frozen=True, slots=True)
 class AnalysisCodingPlan:
@@ -506,7 +519,7 @@ class AnalysisCodingPlan:
         *,
         expected_version: int,
         decisions: tuple[tuple[UUID, str, str], ...],
-    ) -> dict[UUID, tuple[str, str]]:
+    ) -> CodingPlanReview:
         """Validate one explicit choice per item on a currently reviewable plan."""
 
         if self.version != expected_version:
@@ -528,7 +541,104 @@ class AnalysisCodingPlan:
             if not decision_reason:
                 raise ValueError("coding plan decision reason is required")
             normalized[item_id] = (decision, decision_reason)
-        return normalized
+        return CodingPlanReview(
+            plan=self,
+            confirmed_items=tuple(
+                item for item in self.items if normalized[item.item_id][0] == "confirmed"
+            ),
+            reasons=tuple(normalized[item.item_id][1] for item in self.items),
+        )
+
+    def revoke(
+        self, *, expected_version: int, reason: str, now: datetime
+    ) -> tuple[AnalysisCodingPlan, tuple[ReleasedCodingAssignment, ...]]:
+        """Only this plan's applied links may be removed. Keep anchors for the audit trail."""
+
+        if self.version != expected_version:
+            raise ResearchAnalysisVersionConflict("stale coding plan version")
+        if self.status not in {
+            AnalysisCodingPlanStatus.APPLIED,
+            AnalysisCodingPlanStatus.PARTIALLY_APPLIED,
+        }:
+            raise ValueError("only an applied coding plan can be revoked")
+        reason = reason.strip()
+        if not reason:
+            raise ValueError("coding plan revocation reason is required")
+        items: list[AnalysisCodingPlanItem] = []
+        released: list[ReleasedCodingAssignment] = []
+        for item in self.items:
+            if (
+                item.status is AnalysisCodingPlanItemStatus.APPLIED
+                and item.annotation_id is not None
+            ):
+                released.append(
+                    ReleasedCodingAssignment(item.item_id, item.code_id, item.annotation_id)
+                )
+                item = replace(
+                    item, status=AnalysisCodingPlanItemStatus.REVOKED, decision_reason=reason
+                )
+            items.append(item)
+        revoked = replace(
+            self,
+            items=tuple(items),
+            status=AnalysisCodingPlanStatus.REVOKED,
+            version=self.version + 1,
+            decided_at=now,
+            decision_reason=reason,
+        )
+        return revoked, tuple(released)
+
+
+@dataclass(frozen=True, slots=True)
+class ReleasedCodingAssignment:
+    item_id: UUID
+    code_id: UUID
+    annotation_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class CodingPlanReview:
+    """An immutable, plan-ordered choice set, independent of request order."""
+
+    plan: AnalysisCodingPlan
+    confirmed_items: tuple[AnalysisCodingPlanItem, ...]
+    reasons: tuple[str, ...]
+
+    def complete(self, *, annotation_ids: Mapping[UUID, UUID], now: datetime) -> AnalysisCodingPlan:
+        """Do not mark a plan decided if any requested assignment is missing or extra."""
+
+        links = dict(annotation_ids)
+        if links.keys() != {item.item_id for item in self.confirmed_items} or len(
+            set(links.values())
+        ) != len(links):
+            raise ValueError("coding plan assignments must match confirmed items")
+        items = tuple(
+            replace(
+                item,
+                status=(
+                    AnalysisCodingPlanItemStatus.APPLIED
+                    if item.item_id in links
+                    else AnalysisCodingPlanItemStatus.REJECTED
+                ),
+                annotation_id=links.get(item.item_id),
+                decision_reason=reason,
+            )
+            for item, reason in zip(self.plan.items, self.reasons, strict=True)
+        )
+        if not links:
+            status = AnalysisCodingPlanStatus.REJECTED
+        elif len(links) == len(items):
+            status = AnalysisCodingPlanStatus.APPLIED
+        else:
+            status = AnalysisCodingPlanStatus.PARTIALLY_APPLIED
+        return replace(
+            self.plan,
+            items=items,
+            status=status,
+            version=self.plan.version + 1,
+            decided_at=now,
+            decision_reason="用户逐条确认编码计划",
+        )
 
 
 @dataclass(frozen=True, slots=True)

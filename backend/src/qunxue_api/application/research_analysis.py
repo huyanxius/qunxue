@@ -24,7 +24,6 @@ from qunxue_api.modules.research_analysis import (
     AnalysisCodeStatus,
     AnalysisCodingPlan,
     AnalysisCodingPlanItem,
-    AnalysisCodingPlanItemStatus,
     AnalysisCodingPlanStatus,
     AnalysisMemo,
     AnalysisMemoKind,
@@ -435,42 +434,20 @@ class ResearchAnalysisApplication:
         plan = self._analysis.get_coding_plan(user_id=user_id, task_id=task_id, plan_id=plan_id)
         if plan is None:
             raise LookupError(plan_id)
-        claim = AnalysisWriteRequest.create(
-            user_id=user_id,
-            task_id=task_id,
-            namespace="api",
+        claim, replay = self._plan_claim(
+            plan,
             idempotency_key=idempotency_key,
             operation="decide_coding_plan",
-            result_kind="coding_plan",
-            result_id=plan_id,
-            request_hash=_request_hash(
-                {
-                    "plan_id": plan_id,
-                    "expected_version": expected_version,
-                    "decisions": decisions,
-                }
-            ),
-            now=self._clock(),
+            payload={
+                "plan_id": plan_id,
+                "expected_version": expected_version,
+                "decisions": decisions,
+            },
         )
-        prior_write = self._analysis.get_write(
-            user_id=user_id,
-            task_id=task_id,
-            namespace=claim.namespace,
-            idempotency_key=claim.idempotency_key,
-        )
-        if prior_write is not None:
-            # Keep the existing identity check and legacy replays ahead of review rules.
-            self._analysis.reserve_write(claim)
-            if plan.status is not AnalysisCodingPlanStatus.CANDIDATE:
-                return plan
-        normalized = plan.prepare_review(expected_version=expected_version, decisions=decisions)
-        if prior_write is None:
-            self._analysis.reserve_write(claim)
-        now = self._clock()
-        for item in plan.items:
-            decision, _ = normalized[item.item_id]
-            if decision != "confirmed":
-                continue
+        if replay and plan.status is not AnalysisCodingPlanStatus.CANDIDATE:
+            return plan
+        review = plan.prepare_review(expected_version=expected_version, decisions=decisions)
+        for item in review.confirmed_items:
             block = self._materials.get_segment(
                 item.material_id,
                 item.parse_id,
@@ -478,42 +455,19 @@ class ResearchAnalysisApplication:
                 user_id=user_id,
                 task_id=task_id,
             )
-            if (
-                block is None
-                or block.content_hash != item.segment_content_hash
-                or block.text[item.quote_start : item.quote_end] != item.quote
-            ):
-                raise ValueError("coding plan source anchor is no longer readable")
-            target = self._analysis.get_code(user_id=user_id, task_id=task_id, code_id=item.code_id)
-            if target is None or target.status is not AnalysisCodeStatus.CONFIRMED:
-                raise ValueError("coding plan target code is no longer confirmed")
-        updated_items: list[AnalysisCodingPlanItem] = []
-        applied_count = 0
-        rejected_count = 0
-        for item in plan.items:
-            decision, reason = normalized[item.item_id]
-            if decision == "rejected":
-                updated_items.append(
-                    replace(
-                        item, status=AnalysisCodingPlanItemStatus.REJECTED, decision_reason=reason
-                    )
-                )
-                rejected_count += 1
-                self._record_audit(
-                    user_id=user_id,
-                    task_id=task_id,
-                    actor="user",
-                    action="coding_item.rejected",
-                    entity_kind="coding_plan_item",
-                    entity_id=item.item_id,
-                    plan_id=plan_id,
-                    item_id=item.item_id,
-                    code_id=item.code_id,
-                    idempotency_key=idempotency_key,
-                    provenance={},
-                    payload={"reason": reason},
-                )
-                continue
+            item.require_current_source(
+                content_hash=block.content_hash if block is not None else None,
+                text=block.text if block is not None else None,
+            )
+            item.require_confirmed_target(
+                self._analysis.get_code(user_id=user_id, task_id=task_id, code_id=item.code_id)
+            )
+
+        if not replay:
+            self._analysis.reserve_write(claim)
+        now = self._clock()
+        annotation_ids: dict[UUID, UUID] = {}
+        for item in review.confirmed_items:
             annotation = self._write_annotation(
                 user_id=user_id,
                 task_id=task_id,
@@ -532,45 +486,25 @@ class ResearchAnalysisApplication:
             self._analysis.add_code(
                 code.attach_annotation(annotation_id=annotation.annotation_id, now=now)
             )
-            updated_items.append(
-                replace(
-                    item,
-                    status=AnalysisCodingPlanItemStatus.APPLIED,
-                    annotation_id=annotation.annotation_id,
-                    decision_reason=reason,
-                )
-            )
-            applied_count += 1
+            annotation_ids[item.item_id] = annotation.annotation_id
+
+        value = review.complete(annotation_ids=annotation_ids, now=now)
+        for item in value.items:
             self._record_audit(
                 user_id=user_id,
                 task_id=task_id,
                 actor="user",
-                action="coding_item.applied",
+                action=f"coding_item.{item.status.value}",
                 entity_kind="coding_plan_item",
                 entity_id=item.item_id,
                 plan_id=plan_id,
                 item_id=item.item_id,
-                annotation_id=annotation.annotation_id,
+                annotation_id=item.annotation_id,
                 code_id=item.code_id,
                 idempotency_key=idempotency_key,
                 provenance={},
-                payload={"reason": reason},
+                payload={"reason": item.decision_reason},
             )
-        status = (
-            AnalysisCodingPlanStatus.APPLIED
-            if applied_count == len(plan.items)
-            else AnalysisCodingPlanStatus.REJECTED
-            if rejected_count == len(plan.items)
-            else AnalysisCodingPlanStatus.PARTIALLY_APPLIED
-        )
-        value = replace(
-            plan,
-            items=tuple(updated_items),
-            status=status,
-            version=plan.version + 1,
-            decided_at=now,
-            decision_reason="用户逐条确认编码计划",
-        )
         self._analysis.add_coding_plan(value)
         self._record_audit(
             user_id=user_id,
@@ -582,7 +516,7 @@ class ResearchAnalysisApplication:
             plan_id=plan_id,
             idempotency_key=idempotency_key,
             provenance={},
-            payload={"status": status.value},
+            payload={"status": value.status.value},
         )
         return value
 
@@ -681,52 +615,24 @@ class ResearchAnalysisApplication:
         plan = self._analysis.get_coding_plan(user_id=user_id, task_id=task_id, plan_id=plan_id)
         if plan is None:
             raise LookupError(plan_id)
-        prior_write = self._analysis.get_write(
-            user_id=user_id, task_id=task_id, namespace="api", idempotency_key=idempotency_key
-        )
-        self._reserve_write(
-            user_id=user_id,
-            task_id=task_id,
-            namespace="api",
+        claim, replay = self._plan_claim(
+            plan,
             idempotency_key=idempotency_key,
             operation="revoke_coding_plan",
-            result_kind="coding_plan",
-            result_id=plan_id,
             payload={"plan_id": plan_id, "expected_version": expected_version, "reason": reason},
         )
-        if prior_write is not None and plan.status is AnalysisCodingPlanStatus.REVOKED:
+        if replay and plan.status is AnalysisCodingPlanStatus.REVOKED:
             return plan
-        if plan.version != expected_version:
-            raise ValueError("stale coding plan version")
-        if plan.status not in {
-            AnalysisCodingPlanStatus.APPLIED,
-            AnalysisCodingPlanStatus.PARTIALLY_APPLIED,
-        }:
-            raise ValueError("only an applied coding plan can be revoked")
-        normalized_reason = reason.strip()
-        if not normalized_reason:
-            raise ValueError("coding plan revocation reason is required")
         now = self._clock()
-        items: list[AnalysisCodingPlanItem] = []
-        for item in plan.items:
-            if (
-                item.status is not AnalysisCodingPlanItemStatus.APPLIED
-                or item.annotation_id is None
-            ):
-                items.append(item)
-                continue
+        value, released = plan.revoke(expected_version=expected_version, reason=reason, now=now)
+        if not replay:
+            self._analysis.reserve_write(claim)
+        for item in released:
             code = self._analysis.get_code(user_id=user_id, task_id=task_id, code_id=item.code_id)
             if code is None:
                 raise LookupError(item.code_id)
             self._analysis.add_code(
                 code.detach_annotation(annotation_id=item.annotation_id, now=now)
-            )
-            items.append(
-                replace(
-                    item,
-                    status=AnalysisCodingPlanItemStatus.REVOKED,
-                    decision_reason=normalized_reason,
-                )
             )
             self._record_audit(
                 user_id=user_id,
@@ -741,16 +647,8 @@ class ResearchAnalysisApplication:
                 code_id=item.code_id,
                 idempotency_key=idempotency_key,
                 provenance={},
-                payload={"reason": normalized_reason},
+                payload={"reason": value.decision_reason},
             )
-        value = replace(
-            plan,
-            items=tuple(items),
-            status=AnalysisCodingPlanStatus.REVOKED,
-            version=plan.version + 1,
-            decided_at=now,
-            decision_reason=normalized_reason,
-        )
         self._analysis.add_coding_plan(value)
         self._record_audit(
             user_id=user_id,
@@ -762,10 +660,40 @@ class ResearchAnalysisApplication:
             plan_id=plan_id,
             idempotency_key=idempotency_key,
             provenance={},
-            payload={"reason": normalized_reason},
+            payload={"reason": value.decision_reason},
         )
-        self._commit()
         return value
+
+    def _plan_claim(
+        self,
+        plan: AnalysisCodingPlan,
+        *,
+        idempotency_key: str,
+        operation: str,
+        payload: dict[str, object],
+    ) -> tuple[AnalysisWriteRequest, bool]:
+        """Check old receipts before today's rules; reserve fresh keys only after validation."""
+
+        claim = AnalysisWriteRequest.create(
+            user_id=plan.user_id,
+            task_id=plan.task_id,
+            namespace="api",
+            idempotency_key=idempotency_key,
+            operation=operation,
+            result_kind="coding_plan",
+            result_id=plan.plan_id,
+            request_hash=_request_hash(payload),
+            now=self._clock(),
+        )
+        prior = self._analysis.get_write(
+            user_id=plan.user_id,
+            task_id=plan.task_id,
+            namespace=claim.namespace,
+            idempotency_key=claim.idempotency_key,
+        )
+        if prior is not None:
+            self._analysis.reserve_write(claim)
+        return claim, prior is not None
 
     def list_audit_events(self, *, user_id: UUID, task_id: UUID) -> tuple[AnalysisAuditEvent, ...]:
         self._require_task(user_id=user_id, task_id=task_id)
