@@ -3,6 +3,7 @@
   "strategy": "expand-only",
   "rollback_compatible": true,
   "approved_additions": [
-    "versions/20261129_0464_agent_theory_plan_confirmation_receipts.py"
+    "versions/20261213_0465_research_material_transcription_jobs.py",
+    "versions/20261213_0466_transcription_ownership_and_read_grants.py"
   ]
 }

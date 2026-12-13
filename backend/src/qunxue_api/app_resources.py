@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Protocol, TypedDict
 from uuid import UUID
@@ -41,6 +41,7 @@ from qunxue_api.modules.theory_matching import (
     TheoryEvidenceSource,
     TheoryMatchingService,
 )
+from qunxue_api.modules.transcription import CheckpointedTranscriptionProvider
 
 
 class ConfirmedAnalysisEvidenceReader(Protocol):
@@ -60,6 +61,9 @@ class TheoryEvidenceSourceFactory(Protocol):
 @dataclass(frozen=True, slots=True)
 class AppResources:
     theory_evidence_source_factory: TheoryEvidenceSourceFactory
+    transcription_job_provider: CheckpointedTranscriptionProvider | None = field(
+        default=None, repr=False
+    )
 
 
 def build_theory_evidence_source(

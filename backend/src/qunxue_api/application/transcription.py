@@ -22,6 +22,7 @@ from qunxue_api.modules.transcription import (
     ParsedTranscript,
     ProcessingLocation,
     TranscriptionError,
+    TranscriptionJobGateway,
     TranscriptionPolicyDenied,
     TranscriptionProvider,
     TranscriptionStatus,
@@ -46,6 +47,7 @@ class TranscriptionApplication:
         research_tasks: ResearchTaskRepository,
         provider: TranscriptionProvider,
         importer: Callable[..., ParsedTranscript],
+        jobs: TranscriptionJobGateway | None = None,
         clock: Callable[[], datetime] | None = None,
         commit: Callable[[], None] | None = None,
     ) -> None:
@@ -53,6 +55,7 @@ class TranscriptionApplication:
         self._archive = archive
         self._research_tasks = research_tasks
         self._provider = provider
+        self._jobs = jobs
         self._importer = importer
         self._clock = clock or (lambda: datetime.now(UTC))
         self._commit = commit or (lambda: None)
@@ -63,21 +66,22 @@ class TranscriptionApplication:
         material = self._media(user_id=user_id, task_id=task_id, material_id=material_id)
         versions = self._versions(material=material, user_id=user_id, task_id=task_id)
         current = next((item for item in versions if item.is_current), None)
+        automatic = self._jobs if self._jobs is not None else self._provider
         if material.status is MaterialStatus.PARSING:
             status = TranscriptionStatus.PROCESSING
         elif material.status is MaterialStatus.FAILED:
             status = TranscriptionStatus.FAILED
         elif current is not None:
             status = TranscriptionStatus.READY
-        elif self._provider.available:
+        elif automatic.available:
             status = TranscriptionStatus.NOT_STARTED
         else:
             status = TranscriptionStatus.UNAVAILABLE
         return TranscriptionWorkspace(
             material_id=material.material_id,
             status=status,
-            automatic_available=self._provider.available,
-            automatic_provider=self._provider.name,
+            automatic_available=automatic.available,
+            automatic_provider=automatic.name,
             current_version=current,
             versions=versions,
             error_code=material.last_error_code,
@@ -158,6 +162,25 @@ class TranscriptionApplication:
         idempotency_key: str,
     ) -> TranscriptVersion:
         material = self._media(user_id=user_id, task_id=task_id, material_id=material_id)
+        if self._jobs is not None:
+            # Release the read snapshot before admission; every worker transition
+            # uses its own transaction and must be visible to the final read.
+            self._commit()
+            parse_id = self._jobs.start(
+                user_id=user_id,
+                task_id=task_id,
+                material_id=material_id,
+                idempotency_key=idempotency_key,
+                expected_base_parse_id=material.current_parse_id,
+            )
+            current = self._media(user_id=user_id, task_id=task_id, material_id=material_id)
+            self._require_manual_access(current)
+            parsed = self._materials.get_parse(
+                material_id, parse_id, user_id=user_id, task_id=task_id
+            )
+            if parsed is None or parsed.status is not MaterialStatus.READY:
+                raise TranscriptVersionConflict("转写版本暂不可用，请稍后刷新。")
+            return self._from_parse(parsed, current_id=current.current_parse_id)
         if not self._provider.available:
             raise TranscriptionUnavailable("automatic transcription is not configured")
         self._require_provider_access(material)

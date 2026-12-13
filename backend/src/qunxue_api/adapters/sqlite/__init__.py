@@ -5,6 +5,9 @@ from qunxue_api.adapters.sqlite import (
     agent_theory_plan_confirmation_receipt_model as agent_theory_plan_confirmation_receipt_model,
 )
 from qunxue_api.adapters.sqlite import frontier_models as frontier_models
+from qunxue_api.adapters.sqlite import (
+    research_material_transcription_job_model as research_material_transcription_job_model,
+)
 from qunxue_api.adapters.sqlite.account_management_model import (
     AccountAuditEventRow,
     AccountMutationRequestRow,
