@@ -1,0 +1,188 @@
+/* 三个账户入口使用同一套控件。保留原生表单、自动填充以及窄屏外壳的触控规则。 */
+.account-form label,
+.account-field {
+  display: grid;
+  gap: 9px;
+  color: var(--qx-portal-muted);
+  font-size: var(--qx-text-portal-field);
+  font-weight: 680;
+}
+
+.account-field label {
+  display: block;
+}
+
+.account-form input,
+.account-primary {
+  min-height: var(--qx-portal-control-height);
+  border-radius: var(--qx-radius-control);
+}
+
+.account-form input {
+  width: 100%;
+  padding: 11px 18px;
+  border: 1px solid var(--qx-portal-field-line);
+  color: var(--qx-portal-ink);
+  background: var(--qx-portal-field);
+  box-shadow: var(--qx-portal-field-shadow);
+  caret-color: var(--qx-portal-link);
+  font: inherit;
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow var(--qx-motion-base) var(--qx-ease),
+    transform var(--qx-motion-base) var(--qx-ease);
+}
+
+.account-form input:focus-visible {
+  border-color: var(--qx-portal-focus);
+  outline: 0;
+  background: var(--qx-portal-field-focus);
+  box-shadow: var(--qx-portal-focus-shadow);
+  transform: translateY(-1px);
+}
+
+.account-form input:-webkit-autofill,
+.account-form input:-webkit-autofill:hover,
+.account-form input:-webkit-autofill:focus {
+  border-color: var(--qx-portal-field-line);
+  -webkit-text-fill-color: var(--qx-portal-ink);
+  box-shadow: var(--qx-portal-autofill-shadow);
+}
+
+.account-password-field {
+  position: relative;
+}
+
+.account-form .account-password-field__input {
+  padding-right: 58px;
+}
+
+.account-password-field__toggle {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  display: grid;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--qx-portal-muted);
+  background: transparent;
+  cursor: pointer;
+  place-items: center;
+  transform: translateY(-50%);
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.account-password-field__toggle:hover {
+  color: var(--qx-portal-ink);
+  background: var(--qx-portal-accent-soft);
+}
+
+.account-password-field__toggle:focus-visible {
+  outline: 2px solid var(--qx-portal-focus);
+  outline-offset: 2px;
+}
+
+.account-password-field__toggle svg {
+  width: 20px;
+  height: 20px;
+}
+
+.account-primary {
+  margin-top: var(--qx-space-2);
+  padding: 0 20px;
+  border: 1px solid var(--qx-portal-action-line);
+  color: var(--qx-portal-on-action);
+  background: var(--qx-portal-ink);
+  box-shadow: var(--qx-portal-action-shadow);
+  cursor: pointer;
+  font-weight: 720;
+  transition:
+    background-color 180ms ease,
+    box-shadow 260ms var(--qx-ease),
+    opacity 180ms ease,
+    transform 220ms var(--qx-ease);
+}
+
+.account-primary:hover:not(:disabled) {
+  color: var(--qx-portal-on-action-hover);
+  background: var(--qx-portal-action-hover);
+  box-shadow: var(--qx-portal-action-hover-shadow);
+  transform: translateY(-2px);
+}
+
+.account-primary:active:not(:disabled) {
+  transform: translateY(1px) scale(0.99);
+}
+
+.account-primary:disabled {
+  cursor: wait;
+  opacity: 0.58;
+}
+
+.account-register-summary button,
+.account-secondary {
+  min-height: var(--qx-portal-target-height);
+  border: 0;
+  color: var(--qx-portal-muted);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+
+.account-register-summary button {
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: var(--qx-space-1);
+}
+
+.account-secondary:disabled {
+  cursor: default;
+  opacity: 0.66;
+}
+
+.account-form small,
+.account-switch {
+  font-size: var(--qx-text-portal-help);
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+.account-form small {
+  color: var(--qx-color-muted);
+}
+
+.account-switch {
+  color: var(--qx-portal-muted);
+}
+
+.account-switch a {
+  display: inline-flex;
+  min-height: var(--qx-portal-target-height);
+  align-items: center;
+  color: var(--qx-portal-link);
+  text-underline-offset: var(--qx-space-1);
+}
+
+.account-error,
+.account-notice {
+  margin: 0;
+  padding: 13px 15px;
+  border: 0;
+  border-radius: var(--qx-radius-control);
+  font-size: var(--qx-text-portal-field);
+  line-height: 1.6;
+}
+
+.account-error {
+  color: var(--qx-color-danger);
+  background: var(--qx-color-danger-soft);
+}
+
+.account-notice {
+  color: var(--qx-portal-notice);
+  background: var(--qx-portal-notice-soft);
+}

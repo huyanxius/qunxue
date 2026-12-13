@@ -70,6 +70,46 @@
   --qx-color-notice-line: var(--ui-color-notice-line);
   --qx-color-notice-soft: var(--ui-qunxue-color-notice-soft);
 
+  /* 登录、注册和找回密码共用的纸面。提示沿用根主题，错误沿用所在外壳的危险色。 */
+  --qx-portal-canvas: light-dark(#f6f7f3, #1b1b1a);
+  --qx-portal-wash: light-dark(rgb(116 118 111 / 8%), rgb(147 149 142 / 8%));
+  --qx-portal-text: light-dark(#1f292c, #e0e5e6);
+  --qx-portal-ink: light-dark(#151515, #e3e3e3);
+  --qx-portal-muted: light-dark(#686b67, #aaaca9);
+  --qx-portal-brand-caption: light-dark(var(--qx-portal-muted), #acada8);
+  --qx-portal-link: light-dark(#65451d, #dac9b4);
+  --qx-portal-focus: light-dark(#745a35, #b6a287);
+  --qx-portal-accent: light-dark(#745a35, #ac9677);
+  --qx-portal-accent-soft: light-dark(rgb(116 90 53 / 8%), rgb(172 150 119 / 8%));
+  --qx-portal-rule: light-dark(rgb(21 21 21 / 12%), rgb(158 158 158 / 12%));
+  --qx-portal-track: light-dark(rgb(21 21 21 / 12%), rgb(227 227 227 / 12%));
+  --qx-portal-field-line: light-dark(rgb(21 21 21 / 14%), rgb(158 158 158 / 14%));
+  --qx-portal-field: light-dark(rgb(250 250 246 / 82%), rgb(28 28 26 / 82%));
+  --qx-portal-field-focus: light-dark(rgb(255 255 252 / 94%), rgb(34 34 32 / 94%));
+  --qx-portal-field-shadow: inset 0 1px 0 light-dark(rgb(255 255 255 / 72%), transparent), 0 10px 30px rgb(21 21 21 / 4%);
+  --qx-portal-focus-shadow: 0 0 0 4px rgb(116 90 53 / 10%), 0 18px 46px rgb(21 21 21 / 7%);
+  --qx-portal-autofill-shadow: inset 0 0 0 1000px light-dark(#f7f6ef, transparent), 0 10px 30px rgb(21 21 21 / 4%);
+  --qx-portal-action-line: light-dark(#151515, #9e9e9e);
+  --qx-portal-on-action: light-dark(#f7f7f3, #1b1b1a);
+  --qx-portal-action-hover: light-dark(#2b2c28, #c8cac4);
+  --qx-portal-on-action-hover: light-dark(#fff, #212121);
+  --qx-portal-action-shadow: 0 16px 36px rgb(21 21 21 / 14%);
+  --qx-portal-action-hover-shadow: 0 20px 44px rgb(21 21 21 / 19%);
+  --qx-portal-notice: var(--qx-color-notice);
+  --qx-portal-notice-soft: var(--qx-color-notice-soft);
+  --qx-portal-mark-shadow: 0 32px 70px rgb(12 43 65 / 32%);
+  --qx-portal-mark-radius: 17px;
+  --qx-portal-control-height: 54px;
+  --qx-portal-target-height: 44px;
+  --qx-text-portal-title: clamp(1.75rem, 3vw, 2.35rem);
+  --qx-text-portal-brand: 0.94rem;
+  --qx-text-portal-brand-caption: 0.5rem;
+  --qx-text-portal-field: 0.78rem;
+  --qx-text-portal-help: 0.84rem;
+  --qx-text-portal-progress: 0.72rem;
+  --qx-text-portal-summary: 0.76rem;
+  --qx-text-portal-address: 0.9rem;
+
   --qx-font-ui: var(--ui-font-sans);
   --qx-font-reading: var(--ui-qunxue-font-reading);
 
