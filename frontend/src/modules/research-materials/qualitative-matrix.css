@@ -1,0 +1,8 @@
+/* A long evidence label belongs to its own cell, not the adjacent case. */
+.qual-matrix .qual-matrix__row > * {
+  overflow-wrap: anywhere;
+}
+
+.qual-matrix .qual-matrix__row > :is([role="columnheader"], [role="rowheader"]) {
+  color: var(--qx-color-ink-soft);
+}

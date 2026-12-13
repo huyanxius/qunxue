@@ -264,7 +264,7 @@ export function ResearchAnalysisWorkspace({
         && onSetMethod ? (
           <QualitativeWorkspacePanel
             snapshot={snapshot}
-            codebookLocale={manualLocale ?? locale}
+            locale={manualLocale ?? locale}
             onConfigureCodebook={onConfigureCodebook}
             onTransitionCodebook={onTransitionCodebook}
             onCreateTheme={onCreateTheme}
