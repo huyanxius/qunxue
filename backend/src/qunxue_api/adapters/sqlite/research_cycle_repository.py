@@ -58,6 +58,16 @@ class SqliteResearchCycleRepository:
         self._session.flush()
         return value
 
+    def by_content_hash(self, task_id: UUID, content_hash: str) -> ResearchCycleSnapshot | None:
+        """Read the exact saved method basis. Never save a projection or fall back to latest."""
+        row = self._session.scalar(
+            select(ResearchCycleSnapshotRow).where(
+                ResearchCycleSnapshotRow.task_id == str(task_id),
+                ResearchCycleSnapshotRow.content_hash == content_hash,
+            )
+        )
+        return _from_row(row) if row is not None else None
+
     def latest(self, task_id: UUID) -> ResearchCycleSnapshot | None:
         row = self._session.scalar(
             select(ResearchCycleSnapshotRow)

@@ -959,6 +959,10 @@ def create_app(
                 mutations=SqliteResearchDocumentMutationRepository(session),
                 get_framework=documents.latest,
                 get_theory_plan=matches.get_confirmed_plan,
+                read_formal_analysis=build_research_analysis_application(
+                    session, task_repository=task_repository
+                ).formal_handoff,
+                read_cycle_basis=SqliteResearchCycleRepository(session).by_content_hash,
                 get_cycle_snapshot=lambda user_id, task_id: cycle_application.current(
                     user_id=user_id,
                     task_id=task_id,
