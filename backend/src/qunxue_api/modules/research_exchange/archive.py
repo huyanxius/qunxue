@@ -15,6 +15,7 @@ from qunxue_api.modules.research_exchange.model import (
     ExchangeLossSeverity,
     ExchangeReport,
 )
+from qunxue_api.modules.research_exchange.snapshot import JsonSnapshots
 
 _ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 _MAX_ARCHIVE_BYTES = 4 * 1024 * 1024 * 1024
@@ -42,7 +43,8 @@ class ResearchProjectArchive:
     sha256: str
 
 
-@dataclass(frozen=True, slots=True)
+@JsonSnapshots("recovery_manifest", "audit_events")
+@dataclass(frozen=True)
 class OpenedResearchProjectArchive:
     valid: bool
     errors: tuple[str, ...]

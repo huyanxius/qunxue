@@ -8,6 +8,8 @@ from enum import StrEnum
 from typing import Protocol
 from uuid import UUID, uuid4
 
+from qunxue_api.modules.research_exchange.snapshot import JsonSnapshots
+
 
 def _utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
@@ -46,7 +48,8 @@ class ResearchExchangeStatus(StrEnum):
     FAILED = "failed"
 
 
-@dataclass(frozen=True, slots=True)
+@JsonSnapshots("payload")
+@dataclass(frozen=True)
 class ResearchAuditEvent:
     event_id: UUID
     user_id: UUID
@@ -90,12 +93,13 @@ class ResearchAuditEvent:
             object_version=object_version.strip() if object_version else None,
             actor_type=AuditActorType(actor_type),
             actor_id=actor_id.strip() if actor_id else None,
-            payload=dict(payload),
+            payload=payload,
             occurred_at=_utc(occurred_at),
         )
 
 
-@dataclass(frozen=True, slots=True)
+@JsonSnapshots("loss_report")
+@dataclass(frozen=True)
 class ResearchExchangeRun:
     exchange_id: UUID
     user_id: UUID
@@ -155,7 +159,7 @@ class ResearchExchangeRun:
             self,
             status=ResearchExchangeStatus.COMPLETED,
             artifact_sha256=digest,
-            loss_report=dict(loss_report),
+            loss_report=loss_report,
             completed_at=_utc(now),
             error_code=None,
         )
