@@ -4,14 +4,35 @@ import {
   getMaterialTranscription as getMaterialTranscriptionRequest,
   importMaterialTranscript as importMaterialTranscriptRequest,
   startMaterialTranscription as startMaterialTranscriptionRequest,
+  type TranscriptSegmentResponse,
+  type TranscriptVersionResponse,
+  type TranscriptionWorkspaceResponse,
 } from '../../api/generated'
 import {
   normalizeTranscriptionWorkspace,
   normalizeTranscriptVersion,
   type TranscriptSegment,
+  type TranscriptSegmentCanonicalKey,
   type TranscriptVersion,
+  type TranscriptVersionCanonicalKey,
   type TranscriptionWorkspace,
+  type TranscriptionWorkspaceCanonicalKey,
 } from './transcriptionModel'
+
+// Current and historical reads and all three write receipts use the same
+// version decoder. Keep generated types on this side of the module boundary.
+type SegmentPayload = Pick<TranscriptSegmentResponse, TranscriptSegmentCanonicalKey> & {
+  start_ms: TranscriptSegment['startMs']
+  end_ms: TranscriptSegment['endMs']
+  text: TranscriptSegment['text']
+}
+type VersionPayload = Pick<TranscriptVersionResponse, TranscriptVersionCanonicalKey> & {
+  segments: SegmentPayload[]
+}
+type WorkspacePayload = Pick<TranscriptionWorkspaceResponse, TranscriptionWorkspaceCanonicalKey> & {
+  current_version: VersionPayload | null
+  versions: VersionPayload[]
+}
 
 function idempotencyKey(prefix: string) {
   return globalThis.crypto?.randomUUID?.()
@@ -41,7 +62,7 @@ export async function getTranscriptionWorkspace(
     path: { task_id: taskId, material_id: materialId },
     signal,
   })
-  return normalizeTranscriptionWorkspace(requireData(result, '转录时间轴暂时无法加载。'))
+  return normalizeTranscriptionWorkspace(requireData(result, '转录时间轴暂时无法加载。') satisfies WorkspacePayload)
 }
 
 export async function importTranscript(
@@ -55,7 +76,7 @@ export async function importTranscript(
     headers: { 'Idempotency-Key': idempotencyKey('transcript-import') },
     body: { file },
   })
-  return normalizeTranscriptVersion(requireData(result, '转录稿导入失败。'))
+  return normalizeTranscriptVersion(requireData(result, '转录稿导入失败。') satisfies VersionPayload)
 }
 
 export async function createCorrectedTranscriptVersion(
@@ -80,7 +101,7 @@ export async function createCorrectedTranscriptVersion(
       })),
     },
   })
-  return normalizeTranscriptVersion(requireData(result, '转录校订保存失败。'))
+  return normalizeTranscriptVersion(requireData(result, '转录校订保存失败。') satisfies VersionPayload)
 }
 
 export async function startAutomaticTranscription(
@@ -92,5 +113,5 @@ export async function startAutomaticTranscription(
     path: { task_id: taskId, material_id: materialId },
     headers: { 'Idempotency-Key': idempotencyKey('transcription-run') },
   })
-  return normalizeTranscriptVersion(requireData(result, '自动转写启动失败。'))
+  return normalizeTranscriptVersion(requireData(result, '自动转写启动失败。') satisfies VersionPayload)
 }

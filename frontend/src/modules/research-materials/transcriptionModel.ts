@@ -32,10 +32,29 @@ export type TranscriptionWorkspace = {
   versions: TranscriptVersion[]
 }
 
-type RawRecord = Record<string, unknown>
+// Canonical keys are bound to the SDK in transcriptionApi. The remaining
+// keys below are only the spellings accepted from older saved responses.
+export type TranscriptSegmentCanonicalKey =
+  | 'segment_id' | 'ordinal' | 'speaker' | 'start_ms' | 'end_ms' | 'text'
+export type TranscriptVersionCanonicalKey =
+  | 'version_id' | 'material_id' | 'version' | 'source' | 'provider'
+  | 'created_from_version_id' | 'created_at' | 'is_current' | 'segments'
+export type TranscriptionWorkspaceCanonicalKey =
+  | 'material_id' | 'status' | 'automatic_available' | 'automatic_provider'
+  | 'error_code' | 'current_version' | 'versions'
 
-function record(value: unknown): RawRecord {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as RawRecord : {}
+type CompatibleSegment = Partial<Record<TranscriptSegmentCanonicalKey |
+  'segmentId' | 'startMs' | 'endMs', unknown
+>>
+type CompatibleVersion = Partial<Record<TranscriptVersionCanonicalKey |
+  'versionId' | 'materialId' | 'createdFromVersionId' | 'createdAt' | 'isCurrent', unknown
+>>
+type CompatibleWorkspace = Partial<Record<TranscriptionWorkspaceCanonicalKey |
+  'materialId' | 'automaticAvailable' | 'automaticProvider' | 'errorCode' | 'currentVersion', unknown
+>>
+
+function record(value: unknown): object {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
 }
 
 function stringValue(value: unknown, fallback = ''): string {
@@ -51,7 +70,7 @@ function nullableNumber(value: unknown): number | null {
 }
 
 function normalizeSegment(value: unknown, index: number): TranscriptSegment {
-  const raw = record(value)
+  const raw: CompatibleSegment = record(value)
   return {
     segmentId: stringValue(raw.segment_id ?? raw.segmentId, `segment-${index + 1}`),
     ordinal: typeof raw.ordinal === 'number' ? raw.ordinal : index,
@@ -63,7 +82,7 @@ function normalizeSegment(value: unknown, index: number): TranscriptSegment {
 }
 
 function normalizeVersion(value: unknown): TranscriptVersion {
-  const raw = record(value)
+  const raw: CompatibleVersion = record(value)
   const source = raw.source === 'automatic' || raw.source === 'manual_correction'
     ? raw.source
     : 'imported'
@@ -83,7 +102,7 @@ function normalizeVersion(value: unknown): TranscriptVersion {
 }
 
 export function normalizeTranscriptionWorkspace(value: unknown): TranscriptionWorkspace {
-  const raw = record(value)
+  const raw: CompatibleWorkspace = record(value)
   const status = ['not_started', 'unavailable', 'processing', 'ready', 'failed'].includes(String(raw.status))
     ? raw.status as TranscriptionStatus
     : 'unavailable'

@@ -100,16 +100,27 @@ export type ResearchMaterialSearchResult = {
   items: ResearchMaterialSearchHit[]
 }
 
-type RawRecord = Record<string, unknown>
-
-// Names read by the decoder. The API adapter checks these against the generated
-// list contract; only older aliases may be looked up outside that contract.
+// The adapter checks these keys against the SDK. Keep legacy spellings out of
+// that check, and keep values unknown until each decoder validates them.
 export type MaterialListCanonicalKey = 'items' | 'task_id'
 export type MaterialMetadataCanonicalKey =
   | 'material_id' | 'task_id' | 'filename' | 'media_type' | 'size_bytes' | 'status' | 'version'
   | 'parse_version' | 'segment_count' | 'segments' | 'updated_at' | 'error_code'
   | 'ingestion_job_id' | 'ingestion_status' | 'unavailable_reason' | 'material_kind'
 
+export type MaterialSegmentCanonicalKey =
+  | 'segment_id' | 'material_id' | 'parse_id' | 'ordinal' | 'kind' | 'text' | 'locator'
+export type MaterialLocatorCanonicalKey =
+  | 'page' | 'section_path' | 'paragraph' | 'line_start' | 'line_end' | 'char_start' | 'char_end'
+  | 'block_index' | 'time_start_ms' | 'time_end_ms' | 'speaker'
+
+type CompatibleMaterialSegment = Partial<Record<MaterialSegmentCanonicalKey |
+  'segmentId' | 'materialId' | 'parseId' | 'excerpt', unknown
+>>
+type CompatibleMaterialLocator = Partial<Record<MaterialLocatorCanonicalKey |
+  'heading_path' | 'headingPath' | 'lineStart' | 'lineEnd' | 'charStart' | 'charEnd' |
+  'blockIndex' | 'blockId' | 'block_id' | 'timeStartMs' | 'timeEndMs', unknown
+>>
 type CompatibleMaterialList = Partial<Record<MaterialListCanonicalKey | 'taskId', unknown>>
 type CompatibleMaterialMetadata = Partial<Record<MaterialMetadataCanonicalKey |
   'materialId' | 'taskId' | 'original_filename' | 'originalFilename' | 'mediaType' | 'sizeBytes' |
@@ -117,10 +128,8 @@ type CompatibleMaterialMetadata = Partial<Record<MaterialMetadataCanonicalKey |
   'unavailableReason' | 'materialKind', unknown
 >>
 
-function record(value: unknown): RawRecord {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as RawRecord
-    : {}
+function record(value: unknown): object {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
 }
 
 function stringValue(value: unknown, fallback = ''): string {
@@ -163,7 +172,7 @@ function normalizeIngestionStatus(
 
 /** Normalize server locators while preserving only positions the parser supplied. */
 export function normalizeMaterialLocator(value: unknown): ResearchMaterialLocator {
-  const raw = record(value)
+  const raw: CompatibleMaterialLocator = record(value)
   const rawHeadingPath = raw.section_path ?? raw.heading_path ?? raw.headingPath
   const headingPath = Array.isArray(rawHeadingPath)
     ? rawHeadingPath.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
@@ -191,7 +200,7 @@ export function normalizeMaterialLocator(value: unknown): ResearchMaterialLocato
 }
 
 function normalizeSegment(value: unknown, materialId: string, index: number): ResearchMaterialSegment {
-  const raw = record(value)
+  const raw: CompatibleMaterialSegment = record(value)
   return {
     segmentId: stringValue(raw.segment_id ?? raw.segmentId, `${materialId}:segment:${index + 1}`),
     materialId: stringValue(raw.material_id ?? raw.materialId, materialId),
@@ -208,7 +217,7 @@ export function normalizeResearchMaterialSegment(
   value: unknown,
   fallbackMaterialId = '',
 ): ResearchMaterialSegment {
-  const raw = record(value)
+  const raw: CompatibleMaterialSegment = record(value)
   const materialId = stringValue(raw.material_id ?? raw.materialId, fallbackMaterialId)
   return normalizeSegment(raw, materialId, 0)
 }
@@ -237,7 +246,7 @@ function normalizeResearchMaterialRow(value: unknown): ResearchMaterialRow {
 }
 
 export function normalizeResearchMaterial(value: unknown): ResearchMaterial {
-  const raw = record(value)
+  const raw: CompatibleMaterialMetadata = record(value)
   const row = normalizeResearchMaterialRow(raw)
   const segments = Array.isArray(raw.segments)
     ? raw.segments.map((item, index) => normalizeSegment(item, row.materialId, index))
