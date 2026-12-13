@@ -1,7 +1,8 @@
+import json
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from qunxue_api.adapters.sqlite.research_project_audit_model import (
@@ -18,9 +19,7 @@ from qunxue_api.modules.research_exchange import (
 )
 
 
-def _utc(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
+def _utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
@@ -70,30 +69,76 @@ class SqliteResearchProjectAuditRepository:
                 object_version=row.object_version,
                 actor_type=AuditActorType(row.actor_type),
                 actor_id=row.actor_id,
-                payload=dict(row.payload),
+                payload=row.payload,
                 occurred_at=_utc(row.occurred_at),
             )
             for row in rows
         )
 
     def save_exchange(self, value: ResearchExchangeRun) -> ResearchExchangeRun:
-        row = self._session.get(ResearchProjectExchangeRunRow, str(value.exchange_id))
+        identity = {
+            "exchange_id": str(value.exchange_id),
+            "user_id": str(value.user_id),
+            "task_id": str(value.task_id),
+            "direction": value.direction.value,
+            "format": value.format,
+            "format_version": value.format_version,
+            "idempotency_key": value.idempotency_key,
+        }
+        changes: dict[str, object] = {
+            "status": value.status.value,
+            "completed_at": value.completed_at,
+            "error_code": value.error_code,
+        }
+        row = self._session.get(
+            ResearchProjectExchangeRunRow, identity["exchange_id"], populate_existing=True
+        )
+        if row is not None and (
+            any(getattr(row, field) != expected for field, expected in identity.items())
+            or _utc(row.created_at) != _utc(value.created_at)
+        ):
+            raise ValueError("exchange identity cannot be reassigned")
+
+        report = value.loss_report
+        if row is None or row.artifact_sha256 is None:
+            changes.update(artifact_sha256=value.artifact_sha256, loss_report=report)
+        elif (
+            row.artifact_sha256 != value.artifact_sha256
+            # JSON distinguishes true, 1 and 1.0 even though Python considers them equal.
+            or json.dumps(row.loss_report, sort_keys=True) != json.dumps(report, sort_keys=True)
+        ):
+            raise ValueError("recorded artifact and loss report cannot be replaced")
+        elif (
+            row.status == value.status.value
+            and row.error_code == value.error_code
+            and (_utc(row.completed_at) if row.completed_at is not None else None)
+            == value.completed_at
+        ):
+            # Replaying the original outcome must not acquire a SQLite writer lock.
+            return value
+
         if row is None:
-            row = ResearchProjectExchangeRunRow(exchange_id=str(value.exchange_id))
-            self._session.add(row)
-        row.user_id = str(value.user_id)
-        row.task_id = str(value.task_id)
-        row.direction = value.direction.value
-        row.format = value.format
-        row.format_version = value.format_version
-        row.idempotency_key = value.idempotency_key
-        row.status = value.status.value
-        row.artifact_sha256 = value.artifact_sha256
-        row.loss_report = value.loss_report
-        row.created_at = value.created_at
-        row.completed_at = value.completed_at
-        row.error_code = value.error_code
-        self._session.flush()
+            self._session.add(
+                ResearchProjectExchangeRunRow(**identity, **changes, created_at=value.created_at)
+            )
+            self._session.flush()
+            return value
+
+        # A second session can finalize after our SELECT. Only the first writer of
+        # an unbound receipt may set its hash and report; never reassign its scope.
+        saved = self._session.scalar(
+            update(ResearchProjectExchangeRunRow)
+            .filter_by(**identity)
+            .where(
+                ResearchProjectExchangeRunRow.created_at == row.created_at,
+                ResearchProjectExchangeRunRow.status == row.status,
+                ResearchProjectExchangeRunRow.artifact_sha256 == row.artifact_sha256,
+            )
+            .values(**changes)
+            .returning(ResearchProjectExchangeRunRow.exchange_id)
+        )
+        if saved is None:
+            raise ValueError("concurrent exchange result cannot be replaced")
         return value
 
     def get_exchange(
@@ -118,9 +163,9 @@ class SqliteResearchProjectAuditRepository:
             idempotency_key=row.idempotency_key,
             status=ResearchExchangeStatus(row.status),
             artifact_sha256=row.artifact_sha256,
-            loss_report=dict(row.loss_report) if row.loss_report is not None else None,
+            loss_report=row.loss_report,
             created_at=_utc(row.created_at),
-            completed_at=_utc(row.completed_at),
+            completed_at=_utc(row.completed_at) if row.completed_at is not None else None,
             error_code=row.error_code,
         )
 

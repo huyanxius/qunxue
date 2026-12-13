@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from uuid import UUID
 
+from qunxue_api.modules.research_exchange.snapshot import JsonSnapshots
+
 
 class QdpxSourceKind(StrEnum):
     TEXT = "text"
@@ -124,7 +126,8 @@ class QdpxMemo:
     user_id: UUID | None = None
 
 
-@dataclass(frozen=True, slots=True)
+@JsonSnapshots("attributes")
+@dataclass(frozen=True)
 class QdpxCase:
     case_id: UUID
     name: str

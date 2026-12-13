@@ -166,13 +166,17 @@ def _variable_type(values: list[QdpxScalar]) -> str:
 
 
 def _variable_definitions(project: QdpxProject) -> dict[str, tuple[UUID, str]]:
-    names = sorted({name for case in project.cases for name in case.attributes})
+    # Read each owned map once. A missing attribute, like None, contributes no type.
+    columns: dict[str, list[QdpxScalar]] = {}
+    for case in project.cases:
+        for name, value in case.attributes.items():
+            columns.setdefault(name, []).append(value)
     return {
         name: (
             uuid5(_VARIABLE_NAMESPACE, f"{project.name}\0{name}"),
-            _variable_type([case.attributes.get(name) for case in project.cases]),
+            _variable_type(columns[name]),
         )
-        for name in names
+        for name in sorted(columns)
     }
 
 
@@ -250,9 +254,10 @@ def _project_xml(project: QdpxProject) -> tuple[bytes, tuple[ExchangeLoss, ...]]
         for case in project.cases:
             node = _element(cases, "Case", guid=case.case_id, name=case.name)
             _text(node, "Description", case.description)
-            for name in sorted(case.attributes):
+            attributes = case.attributes
+            for name in sorted(attributes):
                 variable_id, variable_type = variable_defs[name]
-                value = case.attributes[name]
+                value = attributes[name]
                 if value is None:
                     losses.append(
                         ExchangeLoss(
