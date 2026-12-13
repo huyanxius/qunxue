@@ -12,11 +12,12 @@ import type {
   RelationCandidateResponse,
   StructuralConnectionResponse,
 } from '../../api/generated/types.gen'
+import { GraphReadError } from './graphReadError'
 import type { KnowledgeGraphFocusEntry } from './types'
 
 function requireRelease(actual: string, expected: string) {
   if (actual !== expected) {
-    throw new Error('知识图谱返回了不同发布版本，请重新进入知识库')
+    throw new GraphReadError('wrongRelease')
   }
 }
 
@@ -44,7 +45,7 @@ function focusEntry(entry: {
 
 export async function readCurrentKnowledgeGraphRelease() {
   const { data } = await getCurrentKnowledgeRelease({ client: apiClient })
-  if (!data || data.level === 'working') throw new Error('当前知识发布不可浏览')
+  if (!data || data.level === 'working') throw new GraphReadError('releaseUnavailable')
   return data.knowledge_release_id
 }
 
@@ -62,7 +63,7 @@ export async function searchKnowledgeGraphEntries(input: {
       limit: 20,
     },
   })
-  if (!data) throw new Error('知识搜索暂时不可用')
+  if (!data) throw new GraphReadError('searchUnavailable')
   requireRelease(data.knowledge_release_id, input.releaseId)
   return {
     entries: data.entries.map(focusEntry),
@@ -79,7 +80,7 @@ export async function readKnowledgeGraphFocusEntry(input: {
     path: { knowledge_id: input.knowledgeId },
     query: { knowledge_release_id: input.releaseId },
   })
-  if (!data) throw new Error('未找到当前发布中的知识条目')
+  if (!data) throw new GraphReadError('entryMissing')
   requireRelease(data.knowledge_release_id, input.releaseId)
   return focusEntry(data)
 }
@@ -93,7 +94,7 @@ export async function readKnowledgeGraphEntry(input: {
     path: { knowledge_id: input.knowledgeId },
     query: { knowledge_release_id: input.releaseId },
   })
-  if (!data) throw new Error('未找到关系端点知识条目')
+  if (!data) throw new GraphReadError('endpointMissing')
   requireRelease(data.knowledge_release_id, input.releaseId)
   return { knowledgeId: data.knowledge_id, title: data.title }
 }
@@ -115,7 +116,7 @@ export async function readStructuralConnectionPage(input: {
       limit: 50,
     },
   })
-  if (!data) throw new Error('知识结构暂时不可用')
+  if (!data) throw new GraphReadError('structureUnavailable')
   requireRelease(data.knowledge_release_id, input.releaseId)
   return {
     connections: data.connections,
@@ -141,7 +142,7 @@ export async function readIncidentCandidatePage(input: {
       limit: 50,
     },
   })
-  if (!data) throw new Error('候选关系暂时不可用')
+  if (!data) throw new GraphReadError('candidateUnavailable')
   requireRelease(data.knowledge_release_id, input.releaseId)
   return {
     candidates: data.candidates,
@@ -168,7 +169,7 @@ export async function readIncidentRelationPage(input: {
       limit: 50,
     },
   })
-  if (!data) throw new Error('知识关系暂时不可用')
+  if (!data) throw new GraphReadError('relationUnavailable')
   requireRelease(data.knowledge_release_id, input.releaseId)
   return {
     relations: data.relations,
