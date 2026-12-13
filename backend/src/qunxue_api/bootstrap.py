@@ -53,13 +53,9 @@ from qunxue_api.adapters.research_agent import (
     PydanticAIKnowledgeRunner,
     SiliconFlowRerankerProvider,
 )
-from qunxue_api.adapters.research_agent.course_organization import (
-    CourseKnowledgeGenerator,
-    CourseOrganizationWorker,
-)
-from qunxue_api.adapters.research_agent.memory_extractor import PydanticMemoryExtractor
-from qunxue_api.adapters.research_agent.memory_overview import PydanticMemoryOverview
+from qunxue_api.adapters.research_agent.course_organization import CourseOrganizationWorker
 from qunxue_api.adapters.research_agent.memory_tools import AgentMemoryTools
+from qunxue_api.adapters.research_agent.operator_resources import build_operator_resources
 from qunxue_api.adapters.research_agent.prompt_manifest import classroom_prompt_manifest
 from qunxue_api.adapters.research_agent.shared_knowledge import SharedKnowledgeReferences
 from qunxue_api.adapters.research_agent.theory_presentation_tools import (
@@ -521,12 +517,13 @@ def create_app(
     )
     # Classroom activities are sponsored. Normal conversations always use the wallet.
     phase_policies = {**resolved_settings.billing_phase_policies, "teaching": "operator"}
-    app.state.billing_operations = SqliteBillingOperations(
+    billing_operations = SqliteBillingOperations(
         resolved_database,
         billing_runtime,
         exempt_user_ids=lambda: getattr(app.state, "credit_exempt_user_ids", ()),
         phase_policies=phase_policies,
     )
+    app.state.billing_operations = billing_operations
     app.state.model_provider = resolved_model_provider
     app.state.model_gateway = ModelGateway(
         provider=resolved_model_provider,
@@ -1315,51 +1312,26 @@ def create_app(
             yield MemoryService(repository, model_items=repository.list_for_model)
 
     app.state.memory_service_scope = memory_service_scope
-    # These capabilities may spend the operator's budget even at zero user balance.
-    operator_policies = {
-        phase: "operator"
-        for phase in ("memory_overview", "memory_learning", "course_knowledge")
-        if phase_policies.get(phase) == "operator"
-    }
-    operator_billing = app.state.billing_operations if billing_runtime else None
-
-    overview_generator = None
-    if operator_billing is not None and "memory_overview" in operator_policies:
-        endpoint = model_endpoints[0]
-        overview_generator = PydanticMemoryOverview(
-            base_url=endpoint.base_url,
-            api_key=endpoint.api_key,
-            model=endpoint.model,
-            extra_headers=endpoint.extra_headers,
-            timeout_seconds=min(resolved_settings.model_timeout_seconds, 45),
-        )
-    app.state.memory_overview = MemoryOverview(
-        overview_generator, billing=operator_billing if overview_generator is not None else None
+    operator_resources = build_operator_resources(
+        endpoints=model_endpoints,
+        route_executor=model_router,
+        billing=billing_operations,
+        memory_learning_enabled=resolved_settings.memory_learning_enabled,
+        model_timeout_seconds=resolved_settings.model_timeout_seconds,
     )
+    overview_generator, overview_billing = operator_resources.overview
+    app.state.memory_overview = MemoryOverview(overview_generator, billing=overview_billing)
 
     @contextmanager
     def memory_learning_scope():
         with resolved_database.session() as memory_session:
             yield SqliteMemoryLearningRepository(memory_session)
 
-    memory_extractor = None
-    if (
-        operator_billing is not None
-        and "memory_learning" in operator_policies
-        and resolved_settings.memory_learning_enabled
-    ):
-        memory_endpoint = model_endpoints[0]
-        memory_extractor = PydanticMemoryExtractor(
-            base_url=memory_endpoint.base_url,
-            api_key=memory_endpoint.api_key,
-            model=memory_endpoint.model,
-            extra_headers=memory_endpoint.extra_headers,
-            timeout_seconds=min(resolved_settings.model_timeout_seconds, 45),
-        )
+    memory_extractor, learning_billing = operator_resources.learning
     app.state.memory_worker = MemoryLearningWorker(
         memory_learning_scope,
         extractor=memory_extractor,
-        billing=operator_billing if memory_extractor is not None else None,
+        billing=learning_billing,
         idle_seconds=resolved_settings.memory_learning_idle_seconds,
         daily_calls=resolved_settings.memory_learning_daily_calls,
         daily_tokens=resolved_settings.memory_learning_daily_tokens,
@@ -1372,17 +1344,13 @@ def create_app(
             model=resolved_settings.embedding_model,
             timeout_seconds=resolved_settings.embedding_timeout_seconds,
         )
-    course_generator = (
-        CourseKnowledgeGenerator(model_endpoints, route_executor=app.state.model_router)
-        if operator_billing is not None and "course_knowledge" in operator_policies
-        else None
-    )
+    course_generator, course_billing = operator_resources.course
     app.state.course_organization_worker = CourseOrganizationWorker(
         resolved_database,
         generate=course_generator,
         embedder=course_embedder,
         embedding_model=resolved_settings.embedding_model,
-        billing=operator_billing if course_generator is not None else None,
+        billing=course_billing,
     )
     app.include_router(shared_knowledge_router)
     app.include_router(teaching_router)
