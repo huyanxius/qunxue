@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -9,20 +8,7 @@ from sqlalchemy.orm import Session
 from qunxue_api.adapters.sqlite.research_document_model import (
     ResearchDocumentMutationRequestRow,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class ResearchDocumentMutationReceipt:
-    """Persisted idempotency receipt returned by the SQLite adapter."""
-
-    request_id: UUID
-    user_id: UUID
-    idempotency_key: str
-    operation: str
-    request_hash: str
-    status: str
-    result_id: UUID | None = None
-    result_version: int | None = None
+from qunxue_api.modules.research_framework import ResearchDocumentMutationReceipt
 
 
 class SqliteResearchDocumentMutationRepository:

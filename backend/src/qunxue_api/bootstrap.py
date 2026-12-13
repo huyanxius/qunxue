@@ -905,9 +905,11 @@ def create_app(
             documents = ResearchDocumentService(
                 repository=SqliteResearchDocumentRepository(session)
             )
-            document_application = build_research_document_application(session, documents=documents)
+            resources, document_application = build_research_document_application(
+                session, documents=documents
+            )
             yield ResearchProjectExchangeApplication(
-                research_tasks=SqliteResearchTaskRepository(session),
+                research_tasks=resources.wiring["research_tasks"],
                 materials=SqliteResearchMaterialRepository(session),
                 professional_archive=SqliteProfessionalMaterialRepository(session),
                 analysis=SqliteResearchAnalysisRepository(session),
@@ -1007,24 +1009,20 @@ def create_app(
 
     def build_research_document_application(
         session: Session, *, documents: ResearchDocumentService
-    ) -> ResearchDocumentApplication:
-        match_runs = SqliteMatchRunRepository(session)
-        method_plans = SqliteMethodPlanRepository(session)
-        method_plan_service = MethodPlanService(method_plans)
-        matching_requests = SqliteMatchingRequestRepository(session)
-        proposals = SqliteResearchDocumentProposalRepository(session)
-        analysis_application = build_research_analysis_application(session)
-        return ResearchDocumentApplication(
-            documents=documents,
+    ):
+        tasks = SqliteResearchTaskRepository(session)
+        analysis = build_research_analysis_application(session, task_repository=tasks)
+        resources = build_research_document_wiring(
+            session=session,
             mutations=SqliteResearchDocumentMutationRepository(session),
-            **build_research_document_wiring(
-                task_repository=SqliteResearchTaskRepository(session),
-                match_runs=match_runs,
-                matching_requests=matching_requests,
-                proposals=proposals,
-                read_formal_analysis=analysis_application.formal_handoff,
-                method_plans=method_plans,
-                method_plan_service=method_plan_service,
+            task_repository=tasks,
+            read_formal_analysis=analysis.formal_handoff,
+        )
+        return (
+            resources,
+            ResearchDocumentApplication(
+                documents=documents,
+                **resources.wiring,
             ),
         )
 
@@ -1034,7 +1032,8 @@ def create_app(
             documents = ResearchDocumentService(
                 repository=SqliteResearchDocumentRepository(session)
             )
-            yield build_research_document_application(session, documents=documents)
+            _, application = build_research_document_application(session, documents=documents)
+            yield application
 
     app.state.research_document_application_scope = research_document_application_scope
 
@@ -1046,39 +1045,20 @@ def create_app(
             documents = ResearchDocumentService(
                 repository=SqliteResearchDocumentRepository(session)
             )
-            match_runs = SqliteMatchRunRepository(session)
-            method_plans = SqliteMethodPlanRepository(session)
-            method_plan_service = MethodPlanService(method_plans)
-            matching_requests = SqliteMatchingRequestRepository(session)
-            proposal_repository = SqliteResearchDocumentProposalRepository(session)
-            analysis_application = build_research_analysis_application(session)
-            document_application = ResearchDocumentApplication(
-                documents=documents,
-                mutations=SqliteResearchDocumentMutationRepository(session),
-                **build_research_document_wiring(
-                    task_repository=SqliteResearchTaskRepository(session),
-                    match_runs=match_runs,
-                    matching_requests=matching_requests,
-                    proposals=proposal_repository,
-                    read_formal_analysis=analysis_application.formal_handoff,
-                    method_plans=method_plans,
-                    method_plan_service=method_plan_service,
-                ),
+            resources, document_application = build_research_document_application(
+                session, documents=documents
             )
+            wiring = resources.wiring
             yield ResearchDocumentProposalApplication(
                 _build_research_document_proposal_service(
                     session=session,
-                    repository=proposal_repository,
+                    repository=resources.proposals,
                     documents=documents,
                     document_application=document_application,
                 ),
-                research_tasks=SqliteResearchTaskRepository(session),
-                mutations=SqliteResearchDocumentMutationRepository(session),
-                invalidate_method_plan=(
-                    lambda task_id, reason: method_plan_service.mark_stale_for_task(
-                        task_id=task_id, reason=reason
-                    )
-                ),
+                research_tasks=wiring["research_tasks"],
+                mutations=wiring["mutations"],
+                invalidate_method_plan=wiring["invalidate_method_plan"],
             )
 
     app.state.research_document_proposal_application_scope = (
@@ -1106,15 +1086,16 @@ def create_app(
             document_service = ResearchDocumentService(
                 repository=SqliteResearchDocumentRepository(session)
             )
-            match_runs = SqliteMatchRunRepository(session)
-            method_plans = SqliteMethodPlanRepository(session)
-            method_plan_service = MethodPlanService(method_plans)
-            matching_requests = SqliteMatchingRequestRepository(session)
-            proposal_repository = SqliteResearchDocumentProposalRepository(session)
             material_repository = SqliteResearchMaterialRepository(session)
             analysis_application = build_research_analysis_application(
                 session,
                 task_repository=task_repository,
+            )
+            resources = build_research_document_wiring(
+                session=session,
+                mutations=SqliteResearchDocumentMutationRepository(session),
+                task_repository=task_repository,
+                read_formal_analysis=analysis_application.formal_handoff,
             )
             model_context = bind_theory_model_context(
                 has_owned_materials=material_repository.has_owned_materials,
@@ -1123,10 +1104,10 @@ def create_app(
             matching_application = assemble_theory_matching_application(
                 analysis_application=analysis_application,
                 model_context=model_context,
-                match_runs=match_runs,
-                matching_requests=matching_requests,
+                match_runs=resources.match_runs,
+                matching_requests=resources.matching_requests,
                 task_repository=task_repository,
-                method_plan_service=method_plan_service,
+                method_plan_service=resources.method_plan_service,
                 rollback=session.rollback,
                 billing=None,
                 commit=None,
@@ -1147,20 +1128,11 @@ def create_app(
             )
             document_application = ResearchDocumentApplication(
                 documents=document_service,
-                mutations=SqliteResearchDocumentMutationRepository(session),
-                **build_research_document_wiring(
-                    task_repository=task_repository,
-                    match_runs=match_runs,
-                    matching_requests=matching_requests,
-                    proposals=proposal_repository,
-                    read_formal_analysis=analysis_application.formal_handoff,
-                    method_plans=method_plans,
-                    method_plan_service=method_plan_service,
-                ),
+                **resources.wiring,
             )
             proposal_service = _build_research_document_proposal_service(
                 session=session,
-                repository=proposal_repository,
+                repository=resources.proposals,
                 documents=document_service,
                 document_application=document_application,
             )
