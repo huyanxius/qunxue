@@ -2,7 +2,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import fields, is_dataclass, replace
 from datetime import datetime
 from enum import Enum
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
 from qunxue_api.modules.agent_conversation import AgentEvidence, AgentMaterialAttachment
@@ -29,6 +29,10 @@ from qunxue_api.modules.research_materials import (
 from qunxue_api.modules.theory_matching import ConfirmedTheoryPlanSnapshot
 
 from .catalog_tools import KnowledgeToolRegistry
+
+if TYPE_CHECKING:
+    from qunxue_api.adapters.retrieval.hybrid import DocumentVectorCache
+    from qunxue_api.adapters.retrieval.sqlite_index import RetrievalChunk
 
 
 class ResearchDocumentReader(Protocol):
@@ -91,6 +95,12 @@ class ResearchMaterialReader(Protocol):
     ) -> bool: ...
 
     def has_owned_materials(self, *, user_id: UUID) -> bool: ...
+
+
+class MaterialVectorCacheFactory(Protocol):
+    def __call__(
+        self, *, user_id: UUID, parse_ids: Mapping[UUID, UUID]
+    ) -> "DocumentVectorCache": ...
 
 
 class ResearchMaterialSearchReader(Protocol):
@@ -239,7 +249,7 @@ class ResearchDocumentToolRegistry(KnowledgeToolRegistry):
         workflow: ResearchWorkflowCoordinator | None = None,
         materials: ResearchMaterialReader | None = None,
         material_search: ResearchMaterialSearchReader | None = None,
-        material_vector_cache_factory=None,
+        material_vector_cache_factory: MaterialVectorCacheFactory | None = None,
         analysis: ResearchAnalysisAgentFacade | None = None,
         allows_saved_model_result: (
             Callable[[UUID, ConfirmedTheoryPlanSnapshot], bool] | None
@@ -777,7 +787,7 @@ class ResearchDocumentToolRegistry(KnowledgeToolRegistry):
         if not normalized_query:
             return []
         safe_limit = max(1, min(int(limit), 50))
-        chunks: list[object] = []
+        chunks: list[RetrievalChunk] = []
         metadata: dict[str, tuple[ResearchMaterial, MaterialBlock]] = {}
         if self._material_scope is not None:
             rows = tuple(
@@ -1202,28 +1212,28 @@ class ResearchDocumentToolRegistry(KnowledgeToolRegistry):
         self,
         *,
         query: str,
-        chunks: Sequence[object],
+        chunks: Sequence["RetrievalChunk"],
         limit: int,
         task_id: UUID,
     ):
-        search_chunks = getattr(self._material_retriever, "search_chunks", None)
-        if callable(search_chunks):
-            from inspect import signature
+        from qunxue_api.adapters.retrieval import (
+            RetrievalPipelineUnavailable,
+            bind_transient_search,
+        )
 
-            from qunxue_api.adapters.retrieval import RetrievalPipelineUnavailable
-
-            cache_factory = self._material_vector_cache_factory
-            options = {}
-            if (
-                self._material_scope
-                and callable(cache_factory)
-                and "vector_cache" in signature(search_chunks).parameters
-            ):
-                options["vector_cache"] = cache_factory(
-                    user_id=self._user_id, parse_ids=self._material_scope
-                )
+        cache_factory = self._material_vector_cache_factory
+        owner, scope = self._user_id, self._material_scope
+        search = bind_transient_search(
+            self._material_retriever,
+            cache_factory=(
+                (lambda: cache_factory(user_id=owner, parse_ids=scope))
+                if owner is not None and scope and cache_factory is not None
+                else None
+            ),
+        )
+        if search is not None:
             try:
-                return search_chunks(query=query, chunks=tuple(chunks), limit=limit, **options)
+                return search(query=query, chunks=tuple(chunks), limit=limit)
             except RetrievalPipelineUnavailable:
                 # Keep a source-grounded lexical path when optional model retrieval is unavailable.
                 pass
