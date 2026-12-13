@@ -1,4 +1,3 @@
-import { BrandLoading } from '../../ui/BrandLoading'
 import {
   ArrowDownIcon,
   BookOpenTextIcon,
@@ -11,6 +10,14 @@ import {
 } from '@phosphor-icons/react'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 
+import { useAppLocale } from '../../i18n/appLocale'
+import { BrandLoading } from '../../ui/BrandLoading'
+import {
+  formatArchiveNotice,
+  getProfessionalArchiveCopy,
+  type ArchiveNotice,
+  type ProfessionalArchiveCopy,
+} from './professionalArchiveCopy'
 import {
   createLiteratureEntry,
   createMaterialBatch,
@@ -20,12 +27,12 @@ import {
   exportLiteratureEntries,
   getProfessionalMaterialArchive,
   importLiteratureEntries,
+  ProfessionalMaterialsApiError,
   resolveDoiMetadata,
   updateProfessionalMaterialProfile,
   uploadMaterialBatch,
 } from './professionalMaterialsApi'
 import {
-  archiveLabel,
   CONSENT_SCOPES,
   DEIDENTIFICATION_STATUSES,
   MODEL_PROCESSING_SCOPES,
@@ -40,6 +47,7 @@ import {
   type ProfessionalMaterialProfileUpdate,
 } from './professionalMaterialsModel'
 import type { ResearchMaterial } from './researchMaterialsModel'
+import './professional-archive-layout.css'
 
 type ProfessionalMaterialArchiveProps = {
   readonly taskId: string
@@ -52,9 +60,19 @@ const MATERIAL_RELATION_TYPES: readonly MaterialRelationType[] = [
   'derived_from', 'supplements', 'translation_of', 'version_of', 'describes', 'related',
 ]
 
-const RELATION_LABELS: Record<MaterialRelationType, string> = {
-  derived_from: '源自', supplements: '补充', translation_of: '译自',
-  version_of: '另一版本', describes: '描述', related: '相关',
+const BATCH_KINDS: readonly MaterialKind[] = [
+  'paper', 'interview_transcript', 'observation_record', 'field_note', 'other',
+]
+
+type ArchiveError = { cause: unknown; when: 'loading' | 'action' }
+
+function failureText(error: ArchiveError, copy: ProfessionalArchiveCopy) {
+  const { cause } = error
+  if (cause instanceof ProfessionalMaterialsApiError && cause.fallbackKey) {
+    return copy.failures[cause.fallbackKey]
+  }
+  if (cause instanceof Error) return cause.message
+  return error.when === 'loading' ? copy.failures.load : copy.operationFailed
 }
 
 function parseAttributes(value: string): Record<string, string> {
@@ -80,12 +98,14 @@ export function ProfessionalMaterialArchivePanel({
   materials,
   onMaterialsChanged,
 }: ProfessionalMaterialArchiveProps) {
+  const { locale } = useAppLocale()
+  const copy = getProfessionalArchiveCopy(locale)
   const [archive, setArchive] = useState<ProfessionalMaterialArchive | null>(null)
   const [draft, setDraft] = useState<ProfessionalMaterialProfileUpdate | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [error, setError] = useState<ArchiveError | null>(null)
+  const [notice, setNotice] = useState<ArchiveNotice | null>(null)
   const [batchName, setBatchName] = useState('')
   const [selectedBatchId, setSelectedBatchId] = useState('')
   const [batchKind, setBatchKind] = useState<MaterialKind>('other')
@@ -112,7 +132,7 @@ export function ProfessionalMaterialArchivePanel({
     try {
       setArchive(await getProfessionalMaterialArchive(taskId))
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '研究档案暂时无法加载。')
+      setError({ cause, when: 'loading' })
     } finally {
       setLoading(false)
     }
@@ -135,7 +155,7 @@ export function ProfessionalMaterialArchivePanel({
     try {
       await action()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '操作暂时无法完成。')
+      setError({ cause, when: 'action' })
     } finally {
       setBusy(null)
     }
@@ -149,7 +169,7 @@ export function ProfessionalMaterialArchivePanel({
         taskId, selectedMaterial.materialId, draft,
       )
       await refresh()
-      setNotice('材料档案已保存。')
+      setNotice('profile')
     })
   }
 
@@ -163,7 +183,7 @@ export function ProfessionalMaterialArchivePanel({
         : current)
       setSelectedBatchId(created.batch_id)
       setBatchName('')
-      setNotice('批次已建立，可以一次加入多份材料。')
+      setNotice('batch')
     })
   }
 
@@ -178,9 +198,7 @@ export function ProfessionalMaterialArchivePanel({
       await refresh()
       onMaterialsChanged()
       const failed = response.items.filter((item) => item.status === 'failed').length
-      setNotice(failed
-        ? `${response.items.length - failed} 份已加入，${failed} 份需要处理。`
-        : `${response.items.length} 份材料已加入批次。`)
+      setNotice({ total: response.items.length, failed })
     })
   }
 
@@ -196,7 +214,7 @@ export function ProfessionalMaterialArchivePanel({
         : current)
       setCollectionName('')
       setCollectionDescription('')
-      setNotice('材料集合已建立。')
+      setNotice('collection')
     })
   }
 
@@ -214,7 +232,7 @@ export function ProfessionalMaterialArchivePanel({
         : current)
       setCaseName('')
       setCaseAttributes('')
-      setNotice('个案已与当前材料关联。')
+      setNotice('researchCase')
     })
   }
 
@@ -233,7 +251,7 @@ export function ProfessionalMaterialArchivePanel({
         : current)
       setRelationTarget('')
       setRelationNote('')
-      setNotice('材料关系已记录。')
+      setNotice('relation')
     })
   }
 
@@ -243,7 +261,7 @@ export function ProfessionalMaterialArchivePanel({
       const created = await importLiteratureEntries(taskId, file, literatureFormat)
       if (literatureFileRef.current) literatureFileRef.current.value = ''
       await refresh()
-      setNotice(`已导入 ${created.length} 条文献，疑似重复项会保留供核对。`)
+      setNotice({ imported: created.length })
     })
   }
 
@@ -252,7 +270,7 @@ export function ProfessionalMaterialArchivePanel({
       const blob = await exportLiteratureEntries(taskId, format)
       const extension = format === 'csl_json' ? 'json' : format === 'bibtex' ? 'bib' : 'ris'
       download(blob, `qunxue-literature.${extension}`)
-      setNotice('文献条目已导出。')
+      setNotice('export')
     })
   }
 
@@ -271,91 +289,245 @@ export function ProfessionalMaterialArchivePanel({
       })
       setDoi('')
       await refresh()
-      setNotice('DOI 元数据已核对并加入文献条目。')
+      setNotice('doi')
     })
   }
 
   if (loading && !archive) {
-    return <BrandLoading message="正在清点研究档案" />
+    return <BrandLoading message={copy.loading} />
   }
+  const errorText = error ? failureText(error, copy) : null
   if (!archive || !draft) {
-    return <p className="professional-archive__message is-error" role="alert"><WarningCircleIcon size={16} />{error || '当前材料档案暂时无法打开。'}</p>
+    return (
+      <p className="professional-archive__message is-error" role="alert">
+        <WarningCircleIcon size={16} />{errorText || copy.unavailable}
+      </p>
+    )
   }
 
+  // A selection is a draft, not an access decision. Only report the persisted
+  // archive flags; external model restrictions say nothing about other searches.
   const inventory = archive.inventory
+  const manual = profile?.allows_manual_reading
   const currentRestricted = inventory.restricted_material_ids.includes(selectedMaterial.materialId)
+    || profile?.allows_external_model_processing === false
   const currentPending = inventory.pending_deidentification_material_ids.includes(
     selectedMaterial.materialId,
   )
   const otherMaterials = materials.filter(
     (item) => item.materialId !== selectedMaterial.materialId,
   )
+  const { inventory: ledger, profile: fields, batch, organize, relation, literature } = copy
+  const policyOptions = (values: readonly (keyof ProfessionalArchiveCopy['choices'])[]) =>
+    values.map((value) => <option key={value} value={value}>{copy.choices[value]}</option>)
 
   return (
     <div className="professional-archive">
-      <section className="professional-archive__ledger" aria-label="档案清点">
-        <header><span>档案清点</span><strong>{archive.profiles.length} / {materials.length}</strong></header>
+      <section className="professional-archive__ledger" aria-label={ledger.heading}>
+        <header><span>{ledger.heading}</span><strong>{archive.profiles.length} / {materials.length}</strong></header>
         <dl>
-          <div><dt>待编目</dt><dd>{inventory.catalog_pending_material_ids.length}</dd></div>
-          <div><dt>待去标识化</dt><dd>{inventory.pending_deidentification_material_ids.length}</dd></div>
-          <div><dt>限制模型处理</dt><dd>{inventory.restricted_material_ids.length}</dd></div>
-          <div><dt>疑似重复文献</dt><dd>{inventory.suspected_duplicate_literature_ids.length}</dd></div>
+          <div><dt>{ledger.catalog}</dt><dd>{inventory.catalog_pending_material_ids.length}</dd></div>
+          <div><dt>{ledger.pending}</dt><dd>{inventory.pending_deidentification_material_ids.length}</dd></div>
+          <div><dt>{ledger.restricted}</dt><dd>{inventory.restricted_material_ids.length}</dd></div>
+          <div><dt>{ledger.duplicates}</dt><dd>{inventory.suspected_duplicate_literature_ids.length}</dd></div>
         </dl>
       </section>
 
-      {currentRestricted || currentPending ? (
+      {currentRestricted || currentPending || manual === false ? (
         <p className="qx-notice-surface professional-archive__guardrail" role="status">
           <ShieldCheckIcon size={17} />
-          <span><strong>当前材料仍可人工阅读。</strong>{currentPending ? ' 完成去标识化，' : ''}{currentRestricted ? '明确模型处理范围后，才会进入 Agent 检索。' : ''}</span>
+          <span>
+            {manual === true ? <strong>{ledger.canRead}</strong> : null}
+            {manual === false ? <strong>{ledger.cannotRead}</strong> : null}
+            {currentPending ? ledger.deidentificationPending : null}
+            {currentPending && currentRestricted ? ' ' : null}
+            {currentRestricted ? ledger.externalRestricted : null}
+          </span>
         </p>
       ) : null}
-      {error ? <p className="professional-archive__message is-error" role="alert"><WarningCircleIcon size={15} />{error}</p> : null}
-      {notice ? <p className="professional-archive__message is-success" role="status"><CheckCircleIcon size={15} />{notice}</p> : null}
+      {errorText ? <p className="professional-archive__message is-error" role="alert"><WarningCircleIcon size={15} />{errorText}</p> : null}
+      {notice ? (
+        <p className="professional-archive__message is-success" role="status">
+          <CheckCircleIcon size={15} />{formatArchiveNotice(notice, copy.notices)}
+        </p>
+      ) : null}
 
       <form className="professional-archive__profile" onSubmit={saveProfile}>
-        <header><div><span>当前材料</span><h4>身份、伦理与处理范围</h4></div><small>{selectedMaterial.filename}</small></header>
+        <header>
+          <div><span>{fields.current}</span><h4>{fields.heading}</h4></div>
+          <small>{selectedMaterial.filename}</small>
+        </header>
         <div className="professional-archive__form-grid">
-          <label><span>研究角色</span><select value={draft.research_role} onChange={(event) => setDraft({ ...draft, research_role: event.target.value as typeof draft.research_role })}>{RESEARCH_ROLES.map((value) => <option key={value} value={value}>{archiveLabel(value)}</option>)}</select></label>
-          <label><span>专业类型</span><input value={draft.specific_type} onChange={(event) => setDraft({ ...draft, specific_type: event.target.value })} placeholder="如：半结构访谈" /></label>
-          <label><span>研究阶段</span><select value={draft.stage} onChange={(event) => setDraft({ ...draft, stage: event.target.value as typeof draft.stage })}>{RESEARCH_STAGES.map((value) => <option key={value} value={value}>{archiveLabel(value)}</option>)}</select></label>
-          <label><span>敏感性</span><select value={draft.sensitivity} onChange={(event) => setDraft({ ...draft, sensitivity: event.target.value as typeof draft.sensitivity })}>{SENSITIVITY_LEVELS.map((value) => <option key={value} value={value}>{archiveLabel(value)}</option>)}</select></label>
-          <label><span>同意范围</span><select value={draft.consent_scope} onChange={(event) => setDraft({ ...draft, consent_scope: event.target.value as typeof draft.consent_scope })}>{CONSENT_SCOPES.map((value) => <option key={value} value={value}>{archiveLabel(value)}</option>)}</select></label>
-          <label><span>去标识化</span><select value={draft.deidentification_status} onChange={(event) => setDraft({ ...draft, deidentification_status: event.target.value as typeof draft.deidentification_status })}>{DEIDENTIFICATION_STATUSES.map((value) => <option key={value} value={value}>{archiveLabel(value)}</option>)}</select></label>
-          <label><span>模型处理</span><select value={draft.model_processing_scope} onChange={(event) => setDraft({ ...draft, model_processing_scope: event.target.value as typeof draft.model_processing_scope })}>{MODEL_PROCESSING_SCOPES.map((value) => <option key={value} value={value}>{archiveLabel(value)}</option>)}</select></label>
-          <label><span>批次</span><select value={draft.batch_id ?? ''} onChange={(event) => setDraft({ ...draft, batch_id: event.target.value || null })}><option value="">未归批次</option>{archive.batches.map((item) => <option key={item.batch_id} value={item.batch_id}>{item.name}</option>)}</select></label>
-          <label className="professional-archive__wide"><span>标签 <small>用逗号分隔</small></span><input value={draft.tags.join('，')} onChange={(event) => setDraft({ ...draft, tags: event.target.value.split(/[，,]/).map((item) => item.trim()).filter(Boolean) })} placeholder="迁移，照护" /></label>
+          <label>
+            <span>{fields.role}</span>
+            <select value={draft.research_role} onChange={(event) => setDraft({ ...draft, research_role: event.target.value as typeof draft.research_role })}>
+              {policyOptions(RESEARCH_ROLES)}
+            </select>
+          </label>
+          <label>
+            <span>{fields.type}</span>
+            <input value={draft.specific_type} onChange={(event) => setDraft({ ...draft, specific_type: event.target.value })} placeholder={fields.typeHint} />
+          </label>
+          <label>
+            <span>{fields.stage}</span>
+            <select value={draft.stage} onChange={(event) => setDraft({ ...draft, stage: event.target.value as typeof draft.stage })}>
+              {policyOptions(RESEARCH_STAGES)}
+            </select>
+          </label>
+          <label>
+            <span>{fields.sensitivity}</span>
+            <select value={draft.sensitivity} onChange={(event) => setDraft({ ...draft, sensitivity: event.target.value as typeof draft.sensitivity })}>
+              {policyOptions(SENSITIVITY_LEVELS)}
+            </select>
+          </label>
+          <label>
+            <span>{fields.consent}</span>
+            <select value={draft.consent_scope} onChange={(event) => setDraft({ ...draft, consent_scope: event.target.value as typeof draft.consent_scope })}>
+              {policyOptions(CONSENT_SCOPES)}
+            </select>
+          </label>
+          <label>
+            <span>{fields.deidentification}</span>
+            <select value={draft.deidentification_status} onChange={(event) => setDraft({ ...draft, deidentification_status: event.target.value as typeof draft.deidentification_status })}>
+              {policyOptions(DEIDENTIFICATION_STATUSES)}
+            </select>
+          </label>
+          <label>
+            <span>{fields.processing}</span>
+            <select value={draft.model_processing_scope} onChange={(event) => setDraft({ ...draft, model_processing_scope: event.target.value as typeof draft.model_processing_scope })}>
+              {policyOptions(MODEL_PROCESSING_SCOPES)}
+            </select>
+          </label>
+          <label>
+            <span>{fields.batch}</span>
+            <select value={draft.batch_id ?? ''} onChange={(event) => setDraft({ ...draft, batch_id: event.target.value || null })}>
+              <option value="">{fields.unassigned}</option>
+              {archive.batches.map((item) => <option key={item.batch_id} value={item.batch_id}>{item.name}</option>)}
+            </select>
+          </label>
+          <label className="professional-archive__wide">
+            <span>{fields.tags} <small>{fields.separator}</small></span>
+            <input
+              value={draft.tags.join('，')}
+              onChange={(event) => setDraft({ ...draft, tags: event.target.value.split(/[，,]/).map((item) => item.trim()).filter(Boolean) })}
+              placeholder={fields.tagsHint}
+            />
+          </label>
         </div>
-        {archive.collections.length ? <fieldset><legend>材料集合</legend>{archive.collections.map((item) => <label key={item.collection_id}><input type="checkbox" checked={(draft.collection_ids ?? []).includes(item.collection_id)} onChange={(event) => setDraft({ ...draft, collection_ids: event.target.checked ? [...(draft.collection_ids ?? []), item.collection_id] : (draft.collection_ids ?? []).filter((id) => id !== item.collection_id) })} />{item.name}</label>)}</fieldset> : null}
-        <footer><button type="submit" disabled={busy === 'profile'}>{busy === 'profile' ? '正在保存' : '保存材料档案'}</button></footer>
+        {archive.collections.length ? (
+          <fieldset>
+            <legend>{fields.collections}</legend>
+            {archive.collections.map((item) => (
+              <label key={item.collection_id}>
+                <input
+                  type="checkbox"
+                  checked={(draft.collection_ids ?? []).includes(item.collection_id)}
+                  onChange={(event) => setDraft({
+                    ...draft,
+                    collection_ids: event.target.checked
+                      ? [...(draft.collection_ids ?? []), item.collection_id]
+                      : (draft.collection_ids ?? []).filter((id) => id !== item.collection_id),
+                  })}
+                />
+                {item.name}
+              </label>
+            ))}
+          </fieldset>
+        ) : null}
+        <footer><button type="submit" disabled={busy === 'profile'}>{busy === 'profile' ? fields.saving : fields.save}</button></footer>
       </form>
 
       <div className="professional-archive__operations">
         <section>
-          <header><FileArrowUpIcon size={17} /><div><strong>批次与多文件</strong><small>每份文件独立返回结果</small></div></header>
-          <form onSubmit={addBatch}><input aria-label="新批次名称" value={batchName} onChange={(event) => setBatchName(event.target.value)} placeholder="如：2026 春季田野" /><button disabled={!batchName.trim() || busy === 'batch'}>建立批次</button></form>
-          <div className="professional-archive__inline-controls"><select aria-label="选择批次" value={selectedBatchId} onChange={(event) => setSelectedBatchId(event.target.value)}><option value="">选择批次</option>{archive.batches.map((item) => <option key={item.batch_id} value={item.batch_id}>{item.name}</option>)}</select><select aria-label="批量材料类型" value={batchKind} onChange={(event) => setBatchKind(event.target.value as MaterialKind)}><option value="paper">论文</option><option value="interview_transcript">访谈转录</option><option value="observation_record">观察记录</option><option value="field_note">田野笔记</option><option value="other">其他</option></select><button type="button" disabled={!selectedBatchId || busy === 'upload'} onClick={() => batchFileRef.current?.click()}>{busy === 'upload' ? '正在上传' : '选择多份文件'}</button><input ref={batchFileRef} hidden multiple type="file" onChange={(event) => { void uploadBatchFiles(event.target.files) }} /></div>
-          {uploadResults.length ? <ul className="professional-archive__results">{uploadResults.map((item, index) => <li key={`${item.filename}:${index}`} data-status={item.status}><span>{item.filename}</span><small>{item.status === 'created' ? '已加入' : item.message || '未加入'}</small></li>)}</ul> : null}
+          <header><FileArrowUpIcon size={17} /><div><strong>{batch.heading}</strong><small>{batch.help}</small></div></header>
+          <form onSubmit={addBatch}>
+            <input aria-label={batch.name} value={batchName} onChange={(event) => setBatchName(event.target.value)} placeholder={batch.hint} />
+            <button disabled={!batchName.trim() || busy === 'batch'}>{batch.create}</button>
+          </form>
+          <div className="professional-archive__inline-controls">
+            <select aria-label={batch.select} value={selectedBatchId} onChange={(event) => setSelectedBatchId(event.target.value)}>
+              <option value="">{batch.select}</option>
+              {archive.batches.map((item) => <option key={item.batch_id} value={item.batch_id}>{item.name}</option>)}
+            </select>
+            <select aria-label={batch.kind} value={batchKind} onChange={(event) => setBatchKind(event.target.value as MaterialKind)}>
+              {BATCH_KINDS.map((value) => <option key={value} value={value}>{batch.kinds[value]}</option>)}
+            </select>
+            <button type="button" disabled={!selectedBatchId || busy === 'upload'} onClick={() => batchFileRef.current?.click()}>
+              {busy === 'upload' ? batch.uploading : batch.files}
+            </button>
+            <input ref={batchFileRef} hidden multiple type="file" onChange={(event) => { void uploadBatchFiles(event.target.files) }} />
+          </div>
+          {uploadResults.length ? (
+            <ul className="professional-archive__results">
+              {uploadResults.map((item, index) => (
+                <li key={`${item.filename}:${index}`} data-status={item.status}>
+                  <span>{item.filename}</span>
+                  <small>{item.status === 'created' ? batch.created : item.message || batch.failed}</small>
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </section>
 
         <section>
-          <header><FolderPlusIcon size={17} /><div><strong>集合与个案</strong><small>组织关系，不复制原材料</small></div></header>
-          <form onSubmit={addCollection}><input aria-label="集合名称" value={collectionName} onChange={(event) => setCollectionName(event.target.value)} placeholder="集合名称" /><input aria-label="集合说明" value={collectionDescription} onChange={(event) => setCollectionDescription(event.target.value)} placeholder="说明（可选）" /><button disabled={!collectionName.trim() || busy === 'collection'}>新建集合</button></form>
-          <form onSubmit={addCase}><input aria-label="个案名称" value={caseName} onChange={(event) => setCaseName(event.target.value)} placeholder="个案名称" /><input aria-label="个案属性" value={caseAttributes} onChange={(event) => setCaseAttributes(event.target.value)} placeholder="属性，如：地区=杭州；阶段=两年内" /><button disabled={!caseName.trim() || busy === 'case'}>关联当前材料</button></form>
-          <div className="professional-archive__index"><span>{archive.collections.length} 个集合</span><span>{archive.cases.length} 个个案</span></div>
+          <header><FolderPlusIcon size={17} /><div><strong>{organize.heading}</strong><small>{organize.help}</small></div></header>
+          <form onSubmit={addCollection}>
+            <input aria-label={organize.name} value={collectionName} onChange={(event) => setCollectionName(event.target.value)} placeholder={organize.name} />
+            <input aria-label={organize.description} value={collectionDescription} onChange={(event) => setCollectionDescription(event.target.value)} placeholder={organize.optional} />
+            <button disabled={!collectionName.trim() || busy === 'collection'}>{organize.create}</button>
+          </form>
+          <form onSubmit={addCase}>
+            <input aria-label={organize.caseName} value={caseName} onChange={(event) => setCaseName(event.target.value)} placeholder={organize.caseName} />
+            <input aria-label={organize.attributes} value={caseAttributes} onChange={(event) => setCaseAttributes(event.target.value)} placeholder={organize.attributesHint} />
+            <button disabled={!caseName.trim() || busy === 'case'}>{organize.link}</button>
+          </form>
+          <div className="professional-archive__index">
+            <span>{organize.collections(archive.collections.length)}</span>
+            <span>{organize.cases(archive.cases.length)}</span>
+          </div>
         </section>
 
         <section>
-          <header><LinkSimpleIcon size={17} /><div><strong>材料关系</strong><small>只记录可解释的连接</small></div></header>
-          <form onSubmit={addRelation}><select aria-label="关联材料" value={relationTarget} onChange={(event) => setRelationTarget(event.target.value)}><option value="">选择另一份材料</option>{otherMaterials.map((item) => <option key={item.materialId} value={item.materialId}>{item.filename}</option>)}</select><select aria-label="关系类型" value={relationType} onChange={(event) => setRelationType(event.target.value as MaterialRelationType)}>{MATERIAL_RELATION_TYPES.map((value) => <option key={value} value={value}>{RELATION_LABELS[value]}</option>)}</select><input aria-label="关系说明" value={relationNote} onChange={(event) => setRelationNote(event.target.value)} placeholder="说明（可选）" /><button disabled={!relationTarget || busy === 'relation'}>记录关系</button></form>
-          <div className="professional-archive__index"><span>{archive.relations.length} 条关系</span></div>
+          <header><LinkSimpleIcon size={17} /><div><strong>{relation.heading}</strong><small>{relation.help}</small></div></header>
+          <form onSubmit={addRelation}>
+            <select aria-label={relation.material} value={relationTarget} onChange={(event) => setRelationTarget(event.target.value)}>
+              <option value="">{relation.choose}</option>
+              {otherMaterials.map((item) => <option key={item.materialId} value={item.materialId}>{item.filename}</option>)}
+            </select>
+            <select aria-label={relation.kind} value={relationType} onChange={(event) => setRelationType(event.target.value as MaterialRelationType)}>
+              {MATERIAL_RELATION_TYPES.map((value) => <option key={value} value={value}>{relation.labels[value]}</option>)}
+            </select>
+            <input aria-label={relation.note} value={relationNote} onChange={(event) => setRelationNote(event.target.value)} placeholder={organize.optional} />
+            <button disabled={!relationTarget || busy === 'relation'}>{relation.save}</button>
+          </form>
+          <div className="professional-archive__index"><span>{relation.count(archive.relations.length)}</span></div>
         </section>
 
         <section>
-          <header><BookOpenTextIcon size={17} /><div><strong>文献交换</strong><small>保留条目与疑似重复项</small></div></header>
-          <form onSubmit={addByDoi}><input aria-label="DOI" value={doi} onChange={(event) => setDoi(event.target.value)} placeholder="输入 DOI 核对并加入" /><button disabled={!doi.trim() || busy === 'doi'}>核对 DOI</button></form>
-          <div className="professional-archive__inline-controls"><select aria-label="文献交换格式" value={literatureFormat} onChange={(event) => setLiteratureFormat(event.target.value as LiteratureFormat)}><option value="bibtex">BibTeX</option><option value="ris">RIS</option><option value="csl_json">CSL-JSON</option></select><button type="button" onClick={() => literatureFileRef.current?.click()} disabled={busy === 'literature-import'}>导入条目</button><input ref={literatureFileRef} hidden type="file" onChange={(event) => { void importLiterature(event.target.files?.[0] ?? null) }} /><button type="button" onClick={() => { void exportLiterature(literatureFormat) }}><ArrowDownIcon size={14} />导出</button></div>
-          <div className="professional-archive__index"><span>{archive.literature.length} 条文献</span><span>{archive.duplicate_hints.length} 组待核对</span></div>
-          {archive.duplicate_hints.length ? <ul className="professional-archive__duplicates">{archive.duplicate_hints.map((item) => <li key={`${item.literature_id}:${item.candidate_id}`}>疑似重复：{item.reasons.join('、')}</li>)}</ul> : null}
+          <header><BookOpenTextIcon size={17} /><div><strong>{literature.heading}</strong><small>{literature.help}</small></div></header>
+          <form onSubmit={addByDoi}>
+            <input aria-label="DOI" value={doi} onChange={(event) => setDoi(event.target.value)} placeholder={literature.doiHint} />
+            <button disabled={!doi.trim() || busy === 'doi'}>{literature.check}</button>
+          </form>
+          <div className="professional-archive__inline-controls">
+            <select aria-label={literature.format} value={literatureFormat} onChange={(event) => setLiteratureFormat(event.target.value as LiteratureFormat)}>
+              <option value="bibtex">BibTeX</option><option value="ris">RIS</option><option value="csl_json">CSL-JSON</option>
+            </select>
+            <button type="button" onClick={() => literatureFileRef.current?.click()} disabled={busy === 'literature-import'}>{literature.import}</button>
+            <input ref={literatureFileRef} hidden type="file" onChange={(event) => { void importLiterature(event.target.files?.[0] ?? null) }} />
+            <button type="button" onClick={() => { void exportLiterature(literatureFormat) }}><ArrowDownIcon size={14} />{literature.export}</button>
+          </div>
+          <div className="professional-archive__index">
+            <span>{literature.entries(archive.literature.length)}</span>
+            <span>{literature.review(archive.duplicate_hints.length)}</span>
+          </div>
+          {archive.duplicate_hints.length ? (
+            <ul className="professional-archive__duplicates">
+              {archive.duplicate_hints.map((item) => (
+                <li key={`${item.literature_id}:${item.candidate_id}`}>{literature.duplicate(item.reasons)}</li>
+              ))}
+            </ul>
+          ) : null}
         </section>
       </div>
     </div>

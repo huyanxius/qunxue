@@ -13,6 +13,7 @@ import {
   resolveDoiMetadata as resolveDoiMetadataRequest,
   updateProfessionalMaterialProfile as updateProfessionalMaterialProfileRequest,
 } from '../../api/generated'
+import { archiveFailureDefaults, type ArchiveFailureKey } from './professionalArchiveCopy'
 import type {
   BatchUploadResult,
   CreateLiteratureEntryInput,
@@ -34,11 +35,13 @@ import type {
 
 export class ProfessionalMaterialsApiError extends Error {
   readonly status: number
+  readonly fallbackKey?: ArchiveFailureKey
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, fallbackKey?: ArchiveFailureKey) {
     super(message)
     this.name = 'ProfessionalMaterialsApiError'
     this.status = status
+    this.fallbackKey = fallbackKey
   }
 }
 
@@ -54,18 +57,21 @@ function record(value: unknown): Record<string, unknown> {
     : {}
 }
 
-function requireData<T>(result: GeneratedResult<T>, fallback: string): T {
+function requireData<T>(result: GeneratedResult<T>, fallbackKey: ArchiveFailureKey): T {
+  const fallback = archiveFailureDefaults[fallbackKey]
   if (result.error !== undefined && result.error !== null) {
     if (record(result.error).name === 'AbortError') throw result.error
     const raw = record(result.error)
     const nested = record(raw.error)
-    const message = typeof nested.message === 'string'
+    const detail = typeof nested.message === 'string'
       ? nested.message
-      : typeof raw.message === 'string' ? raw.message : fallback
-    throw new ProfessionalMaterialsApiError(message, result.response?.status ?? 0)
+      : typeof raw.message === 'string' ? raw.message : null
+    throw new ProfessionalMaterialsApiError(
+      detail ?? fallback, result.response?.status ?? 0, detail === null ? fallbackKey : undefined,
+    )
   }
   if (result.data === undefined || result.data === null) {
-    throw new ProfessionalMaterialsApiError(fallback, result.response?.status ?? 0)
+    throw new ProfessionalMaterialsApiError(fallback, result.response?.status ?? 0, fallbackKey)
   }
   return result.data
 }
@@ -82,7 +88,7 @@ export async function getProfessionalMaterialArchive(
   const result = await getProfessionalMaterialArchiveRequest({
     client: apiClient, path: { task_id: taskId }, signal,
   })
-  return requireData(result, '研究档案暂时无法加载。')
+  return requireData(result, 'load')
 }
 
 export async function updateProfessionalMaterialProfile(
@@ -96,7 +102,7 @@ export async function updateProfessionalMaterialProfile(
     path: { task_id: taskId, material_id: materialId },
     body,
   })
-  return requireData(result, '材料档案暂时无法保存。')
+  return requireData(result, 'profile')
 }
 
 export async function createMaterialBatch(
@@ -109,7 +115,7 @@ export async function createMaterialBatch(
     path: { task_id: taskId },
     body: { name },
   })
-  return requireData(result, '批次暂时无法创建。')
+  return requireData(result, 'batch')
 }
 
 export async function createMaterialCollection(
@@ -122,7 +128,7 @@ export async function createMaterialCollection(
     path: { task_id: taskId },
     body,
   })
-  return requireData(result, '集合暂时无法创建。')
+  return requireData(result, 'collection')
 }
 
 export async function createResearchCase(
@@ -135,7 +141,7 @@ export async function createResearchCase(
     path: { task_id: taskId },
     body,
   })
-  return requireData(result, '个案暂时无法创建。')
+  return requireData(result, 'researchCase')
 }
 
 export async function createMaterialRelation(
@@ -148,7 +154,7 @@ export async function createMaterialRelation(
     path: { task_id: taskId },
     body,
   })
-  return requireData(result, '材料关系暂时无法创建。')
+  return requireData(result, 'relation')
 }
 
 export async function createLiteratureEntry(
@@ -161,7 +167,7 @@ export async function createLiteratureEntry(
     path: { task_id: taskId },
     body,
   })
-  return requireData(result, '文献条目暂时无法创建。')
+  return requireData(result, 'entry')
 }
 
 export async function uploadMaterialBatch(
@@ -184,7 +190,7 @@ export async function uploadMaterialBatch(
     body: { files, material_kind: materialKind },
     ...(multipart && { bodySerializer: () => multipart.body }),
   })
-  return requireData(result, '批量上传暂时无法完成。')
+  return requireData(result, 'upload')
 }
 
 export async function importLiteratureEntries(
@@ -198,7 +204,7 @@ export async function importLiteratureEntries(
     path: { task_id: taskId },
     body: { file, exchange_format: exchangeFormat },
   })
-  return requireData(result, '文献条目暂时无法导入。')
+  return requireData(result, 'import')
 }
 
 export async function resolveDoiMetadata(
@@ -210,7 +216,7 @@ export async function resolveDoiMetadata(
     path: { task_id: taskId },
     query: { doi },
   })
-  return requireData(result, 'DOI 元数据暂时无法获取。')
+  return requireData(result, 'doi')
 }
 
 export async function exportLiteratureEntries(
@@ -223,7 +229,7 @@ export async function exportLiteratureEntries(
     query: { exchange_format: exchangeFormat },
   })
   if (result.error !== undefined && result.error !== null) {
-    requireData(result as GeneratedResult<never>, '文献条目暂时无法导出。')
+    requireData(result as GeneratedResult<never>, 'export')
   }
   const data = result.data
   if (data instanceof Blob) return data
