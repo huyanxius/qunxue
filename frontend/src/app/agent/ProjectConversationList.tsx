@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import { groupProjectConversations } from '../../modules/research-projects'
 import type { AgentConversationSummary } from '../../modules/research-agent'
 import { useAppLocale } from '../../i18n/appLocale'
+import { railIconButton } from '../../ui/railControls'
 import { ProjectActionsMenu } from './ProjectActionsMenu'
 import { agentProjectShellCopy } from './projectShellCopy'
 
@@ -53,7 +54,7 @@ export function ProjectConversationList({ projects, conversations, activeTaskId,
     })}
     <section role="group" aria-label={copy.independentConversations}>
       <div className="project-conversation-list__independent-heading"><h3>{copy.independentConversations}</h3>
-        {onStartIndependent ? <button type="button" className="agent-conversation-history__new" aria-label={copy.startNewConversation} title={copy.startNewConversation} onClick={onStartIndependent}><PlusIcon size={15} /></button> : null}
+        {onStartIndependent ? <button type="button" className={`agent-conversation-history__new ${railIconButton}`} aria-label={copy.startNewConversation} title={copy.startNewConversation} onClick={onStartIndependent}><PlusIcon size={15} /></button> : null}
       </div>
       {groups.unassigned.map(renderConversation)}
       {!groups.unassigned.length ? <p>{copy.unassignedConversations}</p> : null}

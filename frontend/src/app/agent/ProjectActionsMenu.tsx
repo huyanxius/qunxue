@@ -1,7 +1,7 @@
 import { DotsThreeIcon, TrashIcon } from '@phosphor-icons/react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useRef, useState } from 'react'
 import { useAppLocale } from '../../i18n/appLocale'
+import { ProjectPopover } from './ProjectPopover'
 import { agentProjectShellCopy } from './projectShellCopy'
 
 export function ProjectActionsMenu({ taskId, title, onDelete }: {
@@ -16,28 +16,6 @@ export function ProjectActionsMenu({ taskId, title, onDelete }: {
   const [mode, setMode] = useState<'menu' | 'delete' | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [position, setPosition] = useState({ left: 0, top: 0 })
-  useLayoutEffect(() => {
-    if (!mode || !anchor.current) return
-    const place = () => {
-      const target = anchor.current
-      if (!target) return
-      const rect = target.getBoundingClientRect()
-      const viewport = window.innerWidth <= 760 ? window.visualViewport : null
-      const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0
-      const width = viewport?.width ?? window.innerWidth, height = viewport?.height ?? window.innerHeight
-      setPosition({
-        left: Math.max(left + 8, Math.min(rect.right + 8, left + width - (panel.current?.offsetWidth || 244) - 8)),
-        top: Math.max(top + 8, Math.min(rect.top, top + height - (panel.current?.offsetHeight || 180) - 8)),
-      })
-    }
-    place()
-    const viewport = window.visualViewport
-    viewport?.addEventListener('resize', place)
-    viewport?.addEventListener('scroll', place)
-    window.addEventListener('resize', place)
-    return () => { viewport?.removeEventListener('resize', place); viewport?.removeEventListener('scroll', place); window.removeEventListener('resize', place) }
-  }, [mode, error])
   useEffect(() => {
     if (!mode) return
     panel.current?.querySelector('button')?.focus()
@@ -72,7 +50,7 @@ export function ProjectActionsMenu({ taskId, title, onDelete }: {
       <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
     </button>
     {/* Measure each mode's fresh frame so a CSS transition cannot leave the menu's size in the placement calculation. */}
-    {mode ? createPortal(<div key={mode} ref={panel} className={`agent-conversation-history__popover is-${mode}`} style={position}>
+    {mode ? <ProjectPopover key={mode} anchor={anchor.current} panelRef={panel} variant={mode} error={error}>
       {mode === 'menu' ? <div role="menu" aria-label={copy.menu}>
         <button type="button" role="menuitem" className="is-danger" onClick={() => setMode('delete')}><TrashIcon size={14} />{copy.deleteProject}</button>
       </div> : <div role="dialog" aria-label={copy.deleteProject}>
@@ -83,7 +61,6 @@ export function ProjectActionsMenu({ taskId, title, onDelete }: {
           <button type="button" className="is-danger" aria-label={copy.confirmDelete} disabled={busy} onClick={() => { void remove() }}>{busy ? copy.deleting : copy.delete}</button>
         </div>
       </div>}
-      {error ? <p role="alert">{error}</p> : null}
-    </div>, (window.innerWidth <= 760 ? anchor.current?.closest('.desktop-rail') : null) ?? anchor.current?.closest('.app-frame') ?? document.body) : null}
+    </ProjectPopover> : null}
   </>
 }

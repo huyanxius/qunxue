@@ -63,3 +63,31 @@ it('does not bring back the shadowed standalone transcript layout', () => {
   })
   expect(declarations).toEqual(['display:grid'])
 })
+
+it('keeps Agent rail color, type and control geometry on shared roles', () => {
+  const rail = '../research-workspace/research-context-rail.css'
+  for (const file of [owner, rail, '../../ui/rail-controls.css']) {
+    postcssParse(read(file)).walkDecls(({ prop, value }) => {
+      expect(value, file + ' ' + prop).not.toMatch(/var\(--(?:app-|serif|sans)|light-dark\(|\brgba?\(/)
+      if (prop === 'font-size') expect(value, file).toMatch(/^var\(--qx-/)
+      if (prop === 'border-radius') expect(value, file).not.toMatch(/\dpx/)
+    })
+  }
+
+  const titles = new Map<string, string>()
+  postcssParse(read(owner)).walkRules('.project-conversation-list h3', (rule) => {
+    rule.walkDecls(({ prop, value }) => { titles.set(prop, value) })
+  })
+  expect(titles.get('color')).toBe('var(--qx-color-muted)')
+  expect(titles.has('opacity')).toBe(false)
+
+  const headings = new Map<string, string>()
+  const sectionTitle = '.research-context-rail--sections .research-context-rail__sections > .research-context-rail__section-head'
+  postcssParse(read(rail)).walkRules(sectionTitle, (rule) => {
+    rule.walkDecls(({ prop, value }) => { headings.set(prop, value) })
+  })
+  expect(headings.get('--rail-row-height')).toContain('var(--qx-rail-section-height)')
+  expect(headings.get('min-height')).toBe('var(--rail-row-height)')
+  expect(headings.get('top')).toContain('var(--rail-row-height)')
+  expect(headings.get('top')).toContain('var(--rail-sticky-index')
+})

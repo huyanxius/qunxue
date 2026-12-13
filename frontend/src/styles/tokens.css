@@ -49,6 +49,34 @@
   --qx-dimension-tradition-ink: light-dark(#695b91, #a59eb7);
   --qx-dimension-history-ink: light-dark(#925c49, #bda299);
 
+  /* Agent 侧栏：项目历史抽屉与研究面板保留各自纸色，控件和字阶共享。 */
+  --qx-rail-focus: light-dark(#5e5a4f, #a3a099);
+  --qx-rail-focus-gap: 2px;
+  --qx-rail-input-halo: light-dark(rgb(17 17 17 / 12%), rgb(158 158 158 / 12%));
+  --qx-rail-running: light-dark(#876d2d, #c6b690);
+  --qx-rail-done: light-dark(#54705d, #a3b3a8);
+  --qx-rail-interrupted: light-dark(#8a6c38, #c2b194);
+  --qx-rail-failed: light-dark(#a85b3c, #b38370);
+  --qx-rail-on-failed: light-dark(#fff, #212121);
+  --qx-rail-code: light-dark(rgb(255 255 255 / 58%), rgb(33 33 33 / 58%));
+  --qx-rail-history-ink: light-dark(#25231f, #e4e3e2);
+  --qx-rail-history-muted: light-dark(#767169, #afaca7);
+  --qx-rail-history-rule: light-dark(#e2ddd4, #484238);
+  --qx-rail-history-surface: light-dark(rgb(255 255 255 / 97%), rgb(33 33 33 / 97%));
+  --qx-rail-history-hover: light-dark(#f3f1ed, #1b1b1a);
+  --qx-rail-embedded: light-dark(#fff, #212121);
+  --qx-rail-shadow-popover: 0 8px 28px rgb(23 23 22 / 10%);
+  --qx-rail-shadow-context: -12px 0 30px rgb(25 23 19 / 12%);
+  --qx-rail-shadow-history: -34px 0 70px rgb(31 28 25 / 12%), -100vw 0 0 100vw rgb(31 28 25 / 7%);
+  --qx-rail-shadow-embedded: 0 12px 34px rgb(31 28 25 / 9%);
+  --qx-rail-section-height: 2.75rem;
+  --qx-rail-text-caption: 0.5625rem;
+  --qx-rail-text-source: 0.65625rem;
+  --qx-rail-text-preview: 0.71875rem;
+  --qx-rail-text-return: 0.84375rem;
+  --qx-rail-radius-item: 7px;
+  --qx-rail-radius-menu: 10px;
+
   --qx-color-rule: var(--ui-color-rule);
   --qx-color-rule-strong: var(--ui-color-rule-strong);
 
