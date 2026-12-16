@@ -1,14 +1,17 @@
 .settings-modal {
   position: fixed;
   inset: 0;
-  width: min(920px, calc(100vw - 64px));
-  height: min(580px, calc(100dvh - 88px));
+  --qx-settings-modal-width: min(920px, calc(100vw - 64px));
+  --qx-settings-modal-height: min(580px, calc(100dvh - 88px));
+  --qx-settings-modal-radius: var(--qx-radius-feature);
+  width: var(--qx-settings-modal-width);
+  height: var(--qx-settings-modal-height);
   max-width: none;
   max-height: none;
   margin: auto;
   padding: 0;
   border: 1px solid var(--qx-color-rule);
-  border-radius: 24px;
+  border-radius: var(--qx-settings-modal-radius);
   color: var(--qx-color-ink);
   background: var(--qx-paper-surface);
   box-shadow: 0 24px 100px rgb(0 0 0 / 28%);
@@ -18,7 +21,11 @@
 .settings-modal .qs-settings { height: 100%; min-height: 0; border: 0; border-radius: 0; }
 .settings-modal .qs-sidebar { min-height: 0; }
 .settings-modal .qs-content { overflow-y: auto; overscroll-behavior: contain; padding-top: 48px; }
-.settings-modal .qs-confirmation { position: absolute; }
+.settings-modal .qs-confirmation {
+  width: var(--qx-settings-modal-width);
+  height: var(--qx-settings-modal-height);
+  border-radius: var(--qx-settings-modal-radius);
+}
 .settings-modal__close {
   position: absolute;
   z-index: 2;
@@ -35,6 +42,10 @@
 }
 .settings-modal__close:hover { background: var(--qx-paper-selected); }
 @media (max-width: 640px) {
-  .settings-modal { width: calc(100vw - 24px); max-height: calc(100dvh - 32px); border-radius: 18px; }
+  .settings-modal {
+    --qx-settings-modal-width: calc(100vw - 24px);
+    --qx-settings-modal-radius: var(--qx-radius-surface);
+    max-height: calc(100dvh - 32px);
+  }
   .settings-modal .qs-settings { min-height: 0; }
 }

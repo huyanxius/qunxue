@@ -172,7 +172,7 @@ describe('AdminUsersPage', () => {
     const dialog = screen.getByRole('dialog', { name: '禁用这位用户？' })
     expect(dialog).toHaveTextContent('立即终止其所有活跃会话')
     expect(within(dialog).getByRole('button', { name: '取消' })).toHaveFocus()
-    fireEvent.keyDown(dialog, { key: 'Escape' })
+    fireEvent(dialog, new Event('cancel', { cancelable: true }))
     expect(trigger).toHaveFocus()
 
     fireEvent.click(trigger)

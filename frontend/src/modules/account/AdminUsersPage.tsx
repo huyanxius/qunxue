@@ -19,7 +19,7 @@ import {
   type CreditRedemptionCodeBatch,
   type PasswordResetLink,
 } from './accountManagementModels'
-import { AccountConfirmationDialog } from './AccountSettingsPage'
+import { AccountConfirmationDialog } from './AccountConfirmationDialog'
 import { MutationIntentLedger } from './mutationIntent'
 import './account-management.css'
 
@@ -105,6 +105,7 @@ export function AdminUsersPage({
   const [feedback, setFeedback] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const mutationIntents = useRef(new MutationIntentLedger())
+  const directoryHeadingRef = useRef<HTMLHeadingElement>(null)
   const rowTriggerRef = useRef<HTMLElement | null>(null)
 
   const handleBoundaryFailure = useCallback((failure: unknown) => {
@@ -357,7 +358,7 @@ export function AdminUsersPage({
         <header>
           <div>
             <p className="account-management-eyebrow">ACCESS DIRECTORY</p>
-            <h2 id="account-directory-title">内测名册</h2>
+            <h2 id="account-directory-title" ref={directoryHeadingRef} tabIndex={-1}>内测名册</h2>
           </div>
           <span>{directory.total} 位用户</span>
         </header>
@@ -519,6 +520,7 @@ export function AdminUsersPage({
           confirmDisabled={roleReason.trim().length < 3}
           error={actionError}
           triggerRef={rowTriggerRef}
+          fallbackFocusRef={directoryHeadingRef}
           onCancel={() => setRoleDialog(null)}
           onConfirm={() => {
             const intent = {
@@ -563,6 +565,7 @@ export function AdminUsersPage({
           error={actionError}
           tone={statusDialog.nextStatus === 'disabled' ? 'danger' : 'default'}
           triggerRef={rowTriggerRef}
+          fallbackFocusRef={directoryHeadingRef}
           onCancel={() => setStatusDialog(null)}
           onConfirm={() => {
             const intent = {
@@ -603,6 +606,7 @@ export function AdminUsersPage({
           pending={pendingAction === 'reset'}
           error={actionError}
           triggerRef={rowTriggerRef}
+          fallbackFocusRef={directoryHeadingRef}
           onCancel={() => setResetUser(null)}
           onConfirm={() => {
             const keyName = `reset:${resetUser.userId}`
