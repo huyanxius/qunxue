@@ -2,6 +2,7 @@ import { useEffectEvent, useLayoutEffect, useRef } from 'react'
 import { useReducedMotion } from '../../../styles/useReducedMotion'
 import { DocumentSourceSegment, DocumentSourceView, DocumentWorkspace } from '../../research-materials'
 import type { TeachingSource } from '../teachingApi'
+import '../../../ui/document-reader.css'
 import { teacherPreparationCopy, type TeacherLessonSourceCopy } from './teacherPreparationCopy'
 
 export function TeacherSources({ source, selected, loading = false, unavailable = false,

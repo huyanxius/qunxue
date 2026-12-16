@@ -1,7 +1,7 @@
-export { ResearchMaterialsPanel } from './ResearchMaterialsPanel'
+export { ResearchMaterialsPanel } from './materialPanelEntries'
 export { AgentMaterialAttachmentPicker } from './AgentMaterialAttachmentPicker'
 export { addResearchLibraryMaterial, listResearchLibraryMaterials, removeResearchLibraryMaterial } from './researchMaterialsLibrary'
-export { ResearchAnalysisPanel } from './ResearchAnalysisPanel'
+export { ResearchAnalysisPanel } from './materialPanelEntries'
 export {
   continueInitialResearchMaterials,
   prepareInitialResearchMaterialSelections,
@@ -42,6 +42,6 @@ export type { ResearchAnalysisPanelProps } from './ResearchAnalysisPanel'
 
 export { prepareAgentMaterialContext, listAgentMaterials, getAgentAttachmentMaterial } from './researchMaterialsLibrary'
 
-export { MaterialReaderView } from './MaterialReaderView'
+export { MaterialReaderView } from './materialPanelEntries'
 
 export { DocumentWorkspace, DocumentWorkspaceToolbar, DocumentOutline, DocumentSearch, DocumentSourceView, DocumentSourceSegment } from './DocumentWorkspace'

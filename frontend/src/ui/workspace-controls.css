@@ -62,3 +62,34 @@
   border-radius: var(--qx-radius-control);
   background: var(--qx-color-surface);
 }
+
+/* Shared notices are used by course lists before any document is open. */
+.qx-message {
+  display: flex;
+  gap: var(--qx-space-2);
+  align-items: center;
+  margin: 0;
+  padding: var(--qx-space-2) var(--qx-space-3);
+  border-radius: var(--qx-radius-control);
+  color: var(--qx-color-muted);
+  background: var(--qx-color-surface-muted);
+  font-size: var(--qx-text-meta); line-height: var(--qx-text-meta--line-height);
+}
+
+.qx-message.is-error { color: var(--qx-color-danger); background: var(--qx-color-danger-soft); }
+.qx-message.is-success { color: var(--qx-color-ink); background: var(--qx-color-accent-soft); }
+
+.qx-icon-button {
+  display: grid;
+  place-items: center;
+  width: var(--qx-icon-control-size);
+  height: var(--qx-icon-control-size);
+  border: 0;
+  border-radius: var(--qx-radius-control);
+  color: var(--qx-color-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.qx-icon-button:hover { color: var(--qx-color-ink); background: var(--qx-color-surface-muted); }
+.qx-icon-button[aria-pressed='true'] { color: var(--qx-color-ink); background: var(--qx-color-surface-strong); }
