@@ -47,6 +47,7 @@ import {
 } from './researchMaterialSelection'
 import { useResearchMaterialWindow } from './useResearchMaterialWindow'
 import { useResearchMaterialWindowKey, type ResearchMaterialWindowKey } from './researchMaterialWindowQuery'
+import '../../ui/document-reader.css'
 import './research-materials.css'
 
 const READER_PAGE_SIZE = 24

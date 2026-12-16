@@ -1,3 +1,6 @@
+import '../../ui/document-reader.css'
+import './research-materials.css'
+
 /**
  * Compatibility entry point for callers that already import the material reader.
  * The actual browser lives in CodedDocumentWorkbench so the document, code tree,

@@ -5,7 +5,7 @@ import { DocumentSourceSegment, DocumentSourceView, DocumentWorkspace, DocumentW
 import type { StudentHistoryRecord } from '../studentHistoryModels'
 import { studentLearningCopy } from '../studentLearningCopy'
 import { getTeachingSource, type getTeachingActivity } from '../teachingApi'
-import '../../research-materials/research-materials.css'
+import '../../../ui/document-reader.css'
 
 type Activity = Awaited<ReturnType<typeof getTeachingActivity>>
 type Result = NonNullable<Activity['result']>

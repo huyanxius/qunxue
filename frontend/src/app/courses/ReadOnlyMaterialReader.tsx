@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { CopyIcon, InfoIcon, ListBulletsIcon, MagnifyingGlassIcon, SidebarSimpleIcon, XIcon } from '@phosphor-icons/react'
 import type { SharedSource } from '../../modules/shared-knowledge'
 import { DocumentWorkspace, DocumentWorkspaceToolbar, DocumentOutline, DocumentSearch, DocumentSourceView, DocumentSourceSegment, formatMaterialLocator, formatMaterialSize, type ResearchMaterialSegment } from '../../modules/research-materials'
-import '../../modules/research-materials/research-materials.css'
+import '../../ui/document-reader.css'
 
 const PAGE_SIZE = 24
 
