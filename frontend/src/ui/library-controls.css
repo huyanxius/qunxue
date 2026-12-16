@@ -1,0 +1,238 @@
+/*
+ * Research library: shared interaction states for the overview and the
+ * per-project view. The course toolbar and document reader are separate.
+ * The library route owns placement, breakpoints and all data/ARIA state.
+ */
+.research-hub__tabs {
+  padding: 3px;
+  border: 1px solid var(--qx-color-rule-strong);
+  border-radius: var(--qx-radius-pill);
+  background: var(--qx-color-surface-muted);
+}
+
+.research-hub__tabs button {
+  position: relative;
+  z-index: 1;
+  min-width: 112px;
+  padding: 9px 20px;
+  border: 0;
+  border-radius: var(--qx-radius-pill);
+  background: transparent;
+  color: var(--qx-color-muted);
+  font: inherit;
+  font-size: var(--qx-text-control);
+  line-height: 1.4;
+  cursor: pointer;
+  transition: color var(--qx-motion-base) var(--qx-ease);
+}
+
+.research-hub__tabs button[aria-selected='true'] {
+  color: var(--qx-color-ink);
+}
+
+.research-hub__tabs::before {
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: calc((100% - 6px) / var(--tab-count, 1));
+  border-radius: var(--qx-radius-pill);
+  background: var(--qx-color-surface);
+  box-shadow: var(--qx-library-tab-shadow);
+  content: '';
+  transform: translateX(calc(var(--tab-index, 0) * 100%));
+  transition: transform var(--qx-motion-slow) var(--qx-ease);
+  pointer-events: none;
+}
+
+/* One field and label treatment for file type, project, sort and memory filters. */
+.research-hub__filters,
+.research-memory__filters {
+  display: flex;
+  align-items: center;
+  color: var(--qx-color-muted);
+  font-size: var(--qx-text-meta);
+}
+
+.research-hub__filters select,
+.research-memory__filters select {
+  min-width: 0;
+  padding-block: 5px;
+  border: 0;
+  border-radius: var(--qx-radius-compact);
+  background: transparent;
+  color: var(--qx-color-ink-soft);
+  font: inherit;
+  cursor: pointer;
+}
+
+.research-materials-page__upload :is(select, button) {
+  height: var(--qx-control-height);
+  border-radius: var(--qx-radius-compact);
+  font: inherit;
+  font-size: var(--qx-text-locator);
+}
+
+.research-materials-page__upload select {
+  border: 1px solid var(--qx-color-rule);
+  background: var(--qx-color-surface);
+  color: var(--qx-color-ink);
+}
+
+.research-materials-page__upload button {
+  border: 0;
+  cursor: pointer;
+}
+
+.research-materials-page__upload button:disabled {
+  cursor: default;
+  opacity: .5;
+}
+
+.research-memory button:where(:not(.research-hub__new):not([role='switch'])) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px var(--qx-space-2);
+  border: 0;
+  border-radius: var(--qx-radius-compact);
+  color: var(--qx-color-muted);
+  background: transparent;
+  font: inherit;
+  font-size: var(--qx-text-meta);
+  cursor: pointer;
+}
+
+.research-memory button:where(:not(.research-hub__new):not([role='switch']):not(.research-memory__open)):hover {
+  color: var(--qx-color-ink);
+}
+
+.research-memory button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.research-memory__editor textarea {
+  border: 1px solid var(--qx-color-rule);
+  border-radius: var(--qx-radius-control);
+  background: var(--qx-color-canvas);
+  color: var(--qx-color-ink);
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.research-memory button.research-memory__primary {
+  padding: var(--qx-space-2) 14px;
+  border-radius: var(--qx-radius-pill);
+}
+
+.research-materials-page__upload button,
+.research-memory button.research-memory__primary {
+  color: var(--qx-color-on-accent);
+  background: var(--qx-color-accent);
+}
+
+.research-memory button.research-memory__primary:hover {
+  color: var(--qx-color-on-accent);
+  background: var(--qx-color-accent-hover);
+}
+
+/* Keep the actual button large enough for touch. Never use its box as
+ * the painted track: the mobile shell enforces a 44px minimum height.
+ * The inset preserves the previous 34px column and the text line breaks. */
+.research-memory__settings [role='switch'] {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: -4px -5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.research-memory__settings [role='switch']::before,
+.research-memory__settings [role='switch']::after {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  border-radius: var(--qx-radius-pill);
+  content: '';
+  pointer-events: none;
+}
+
+.research-memory__settings [role='switch']::before {
+  box-sizing: border-box;
+  width: 34px;
+  height: 20px;
+  border: 1px solid var(--qx-color-muted);
+  background: var(--qx-color-surface-muted);
+  transition: background var(--qx-motion-fast) var(--qx-ease);
+}
+
+.research-memory__settings [role='switch']::after {
+  width: 14px;
+  height: 14px;
+  background: var(--qx-color-muted);
+  box-shadow: var(--qx-library-switch-shadow);
+  transform: translateX(-7px);
+  transition: transform var(--qx-motion-fast) var(--qx-ease);
+}
+
+.research-memory__settings [role='switch'][aria-checked='true']::before {
+  background: var(--qx-color-accent);
+  border-color: var(--qx-color-accent);
+}
+
+.research-memory__settings [role='switch'][aria-checked='true']::after {
+  background: var(--qx-color-on-accent);
+  transform: translateX(7px);
+}
+
+/* Draw focus around the track, not the transparent tap target. */
+.research-hub-scene .research-memory__settings [role='switch']:focus-visible {
+  outline: none;
+}
+
+.research-hub-scene .research-memory__settings [role='switch']:focus-visible::before {
+  outline-offset: 3px;
+}
+
+/* Keep the ring inside the scrolling panel. The search box also exists on
+ * Courses, where this route must not take ownership of its presentation. */
+.research-hub-scene .research-hub__tabs button:focus-visible,
+.research-hub-scene .research-hub__search:focus-within,
+.research-hub-scene :is(.research-hub__filters, .research-memory__filters) select:focus-visible,
+.research-hub-scene .research-memory__settings [role='switch']:focus-visible::before {
+  outline: var(--ui-qunxue-focus-width) solid var(--qx-color-accent);
+}
+
+.research-hub-scene .research-hub__tabs button:focus-visible {
+  outline-offset: calc(-1 * var(--ui-qunxue-focus-offset));
+}
+
+.research-hub-scene .research-hub__search:focus-within {
+  outline-offset: calc(-1 * var(--ui-qunxue-focus-width));
+}
+
+@media (max-width: 760px) {
+  .research-memory__settings [role='switch'] {
+    margin-block: 0;
+  }
+
+  .research-hub__tabs button {
+    flex: 1;
+    min-width: 0;
+    padding: 9px var(--qx-space-3);
+    font-size: var(--qx-text-meta);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .research-hub__tabs::before,
+  .research-hub__tabs button,
+  .research-memory__settings [role='switch']::before,
+  .research-memory__settings [role='switch']::after {
+    transition: none;
+  }
+}
