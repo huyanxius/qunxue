@@ -1,3 +1,5 @@
+@import '../ui/shell-controls.css';
+
 .app-frame {
   /* 外壳配色由语义令牌持有，根主题和账户纸面主题仍保留各自的取值。 */
   --qx-color-canvas: light-dark(#ffffff, #202221);
@@ -24,6 +26,20 @@
   --qx-color-notice-soft: var(--qx-color-accent-muted);
   --qx-shell-surface-strong: light-dark(#e9e9e9, #363c35);
   --qx-shell-focus: light-dark(#111111, #c9d0c4);
+
+  /* 工具栏、移动抽屉、账户与通知共用的外壳特有材质。 */
+  --qx-shell-hover: light-dark(rgb(255 255 255 / 38%), rgb(33 33 33 / 38%));
+  --qx-shell-current: light-dark(rgb(30 35 32 / 7%), rgb(226 228 227 / 7%));
+  --qx-shell-current-inset: inset 0 0 0 1px light-dark(rgb(255 255 255 / 42%), transparent);
+  --qx-shell-dot-edge: light-dark(rgb(248 248 245), #474738);
+  --qx-shell-dot: light-dark(#c73b32, #b7716c);
+  --qx-shell-avatar: light-dark(rgb(255 255 255 / 72%), rgb(33 33 33 / 72%));
+  --qx-shell-popover: light-dark(rgb(255 255 255 / 98%), rgb(33 33 33 / 98%));
+  --qx-shell-popover-shadow: 0 14px 36px rgb(31 37 33 / 14%);
+  --qx-shell-tab-shadow: 0 1px 5px rgb(31 37 33 / 12%);
+  --qx-shell-group-radius: 14px;
+  --qx-shell-toast-radius: 9px;
+  --qx-shell-toast-shadow: 0 8px 24px rgb(17 17 17 / 10%);
 
   /* 旧外壳和页面样式只保留单向兼容别名。 */
   --app-canvas: var(--qx-color-canvas);
@@ -55,7 +71,7 @@
   --danger-soft: var(--qx-color-danger-soft);
   --radius: 10px;
   --radius-control: 8px;
-  --radius-large: 14px;
+  --radius-large: var(--qx-shell-group-radius);
   --shadow-sm: 0 0 0 1px rgb(17 17 17 / 8%);
   position: relative;
   display: grid;
@@ -99,25 +115,6 @@
   display: none;
 }
 
-.skip-link {
-  position: fixed;
-  z-index: 100;
-  top: 8px;
-  left: 252px;
-  padding: 7px 11px;
-  border: 1px solid var(--app-border-strong);
-  border-radius: 8px;
-  color: var(--app-ink);
-  background: var(--app-canvas);
-  font-size: 12px;
-  text-decoration: none;
-  transform: translateY(-160%);
-}
-
-.skip-link:focus {
-  transform: translateY(0);
-}
-
 .desktop-rail {
   position: sticky;
   z-index: 30;
@@ -148,78 +145,6 @@
   overflow: visible;
 }
 
-.desktop-rail__topbar {
-  height: 56px;
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 12px;
-}
-
-.desktop-rail__brand,
-.wordmark {
-  min-width: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--app-ink);
-  text-decoration: none;
-}
-
-.desktop-rail__brand strong,
-.wordmark strong {
-  overflow: hidden;
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  text-overflow: clip;
-  white-space: nowrap;
-}
-
-.product-mark {
-  width: 28px;
-  height: 28px;
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-  color: var(--app-ink);
-  background: currentColor;
-  mask-image: url("../assets/qunxue-brand-mark.svg");
-  mask-position: center;
-  mask-size: 26px 26px;
-  mask-repeat: no-repeat;
-}
-
-.desktop-rail__collapse {
-  width: 32px;
-  height: 32px;
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  color: var(--app-muted);
-  background: transparent;
-  cursor: pointer;
-}
-
-.desktop-rail__collapse:hover {
-  color: var(--app-ink);
-  background: var(--app-surface);
-}
-
-.desktop-rail--collapsed .desktop-rail__topbar {
-  justify-content: center;
-  padding-inline: 8px;
-}
-
-.desktop-rail--collapsed .desktop-rail__brand {
-  display: none;
-}
-
 .desktop-rail__body {
   min-height: 0;
   display: flex;
@@ -238,235 +163,10 @@
   display: none;
 }
 
-.desktop-navigation {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.desktop-navigation a,
-.mobile-navigation a {
-  color: var(--app-ink-soft);
-  text-decoration: none;
-}
-
-.desktop-navigation a {
-  min-height: 38px;
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  padding: 0 10px;
-  border-radius: 8px;
-  font-size: 14px;
-  font-weight: 400;
-  white-space: nowrap;
-}
-
-.desktop-navigation a:hover {
-  background: light-dark(rgb(255 255 255 / 38%), rgb(33 33 33 / 0.38));
-}
-
-.desktop-navigation a[aria-current='page'] {
-  color: var(--app-ink);
-  background: light-dark(rgb(30 35 32 / 7%), rgb(226 228 227 / 0.07));
-  box-shadow: inset 0 0 0 1px light-dark(rgb(255 255 255 / 42%), transparent);
-}
-
-.navigation-icon {
-  width: 18px;
-  height: 18px;
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-}
-
-.desktop-rail--collapsed .navigation-label {
-  display: none;
-}
-
-.desktop-rail--collapsed .desktop-navigation a {
-  justify-content: center;
-  padding-inline: 0;
-}
-
-.desktop-rail__account {
-  position: relative;
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 4px;
-  margin: 0;
-  padding: 8px 12px 10px;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.desktop-rail__account > a,
-.desktop-rail__account > button {
-  min-width: 0;
-  min-height: 40px;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 8px;
-  color: var(--app-muted);
-  background: transparent;
-  cursor: pointer;
-}
-
-.desktop-rail__identity {
-  flex: 1;
-  text-decoration: none;
-}
-
-.desktop-rail__account > button {
-  position: relative;
-  flex: 0 0 40px;
-  justify-content: center;
-}
-
-.desktop-rail__notifications svg {
-  transform-origin: 50% 12%;
-  animation: notification-bell-ring 2.8s ease-in-out infinite;
-}
-
-.desktop-rail__notification-dot {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 7px;
-  height: 7px;
-  border: 1.5px solid light-dark(rgb(248 248 245), #474738);
-  border-radius: 50%;
-  background: light-dark(#c73b32, #b7716c);
-}
-
-.desktop-rail__account > a:hover,
-.desktop-rail__account > button:hover,
-.desktop-rail__account > a[aria-current='page'] {
-  color: var(--app-ink);
-  background: light-dark(rgb(255 255 255 / 38%), rgb(33 33 33 / 0.38));
-}
-
 .app-frame:has(.knowledge-library__shader) .app-frame__backdrop {
   background:
     radial-gradient(ellipse at 8% 18%, light-dark(rgb(143 164 191 / 18%), rgb(57 67 81 / 0.18)), transparent 58%),
     light-dark(#f7f7f3, #1e1e17);
-}
-
-.desktop-rail__avatar {
-  width: 40px;
-  height: 40px;
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-  border-radius: 50%;
-  color: var(--app-ink);
-  background: light-dark(rgb(255 255 255 / 72%), rgb(33 33 33 / 0.72));
-  font-size: 15px;
-  font-weight: 500;
-}
-
-.desktop-rail__account > a > strong {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--app-ink);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.desktop-rail__notification-panel {
-  position: absolute;
-  z-index: 40;
-  bottom: 0;
-  left: calc(100% + 10px);
-  width: min(300px, calc(100vw - 274px));
-  max-height: min(560px, calc(100dvh - 24px));
-  padding: 14px;
-  border: 1px solid var(--app-border);
-  border-radius: 16px;
-  color: var(--app-ink);
-  background: light-dark(rgb(255 255 255 / 98%), rgb(33 33 33 / 0.98));
-  box-shadow: 0 14px 36px rgb(31 37 33 / 14%);
-  overflow-y: auto;
-}
-
-.app-frame--rail-collapsed .desktop-rail__notification-panel {
-  width: min(280px, calc(100vw - 98px));
-}
-
-.desktop-rail__notification-panel h2 {
-  margin: 0 0 10px;
-  font-size: 14px;
-  line-height: 1.2;
-  letter-spacing: -0.04em;
-}
-
-.desktop-rail__notification-tabs {
-  width: fit-content;
-  display: flex;
-  gap: 2px;
-  margin-bottom: 14px;
-  padding: 4px;
-  border-radius: var(--radius-large);
-  background: var(--app-surface);
-}
-
-.desktop-rail__notification-tabs button {
-  min-height: 28px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: var(--radius-control);
-  color: var(--app-muted);
-  background: transparent;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.desktop-rail__notification-tabs button[aria-selected='true'] {
-  color: var(--app-ink);
-  background: var(--app-canvas);
-  box-shadow: 0 1px 5px rgb(31 37 33 / 12%);
-}
-
-.desktop-rail__notification-item strong {
-  display: block;
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.desktop-rail__notification-item p {
-  margin: 6px 0 12px;
-  color: var(--app-muted);
-  font-size: 11px;
-  line-height: 1.6;
-}
-
-.desktop-rail__notification-item time,
-.desktop-rail__notification-empty {
-  color: light-dark(#9a9a9a, #858585);
-  font-size: 10px;
-}
-
-.desktop-rail__notification-empty {
-  margin: 0;
-}
-
-.desktop-rail--collapsed .desktop-rail__account > a > strong,
-.desktop-rail--collapsed .desktop-rail__notifications {
-  display: none;
-}
-
-.desktop-rail--collapsed .desktop-rail__account > a {
-  justify-content: center;
-  padding: 0;
 }
 
 .desktop-rail__session {
@@ -476,18 +176,6 @@
   border-radius: 50%;
   background: var(--app-muted);
   animation: loading-breathe 1.3s ease-in-out infinite;
-}
-
-@keyframes notification-bell-ring {
-  0%, 78%, 100% { transform: rotate(0); }
-  82% { transform: rotate(12deg); }
-  86% { transform: rotate(-10deg); }
-  90% { transform: rotate(7deg); }
-  94% { transform: rotate(-4deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .desktop-rail__notifications svg { animation: none; }
 }
 
 /* 内容层必须显式抬到背景板之上：.app-frame__backdrop 是 position: fixed 且
@@ -821,22 +509,6 @@
   border-color: var(--app-ink, light-dark(#111111, #9e9e9e));
   color: var(--app-canvas, light-dark(#ffffff, #212121));
   background: var(--app-ink, light-dark(#111111, #e3e3e3));
-}
-
-.network-status-notice {
-  position: fixed;
-  z-index: 85;
-  top: 10px;
-  right: 14px;
-  max-width: min(460px, calc(100vw - 32px));
-  padding: 9px 12px;
-  border: 1px solid var(--app-border-strong, light-dark(#cecece, #404040));
-  border-radius: 9px;
-  color: var(--app-ink-soft, light-dark(#303030, #c7c7c7));
-  background: var(--app-canvas, light-dark(#ffffff, #212121));
-  box-shadow: 0 8px 24px rgb(17 17 17 / 10%);
-  font-size: 12px;
-  line-height: 1.5;
 }
 
 .not-found-state {
