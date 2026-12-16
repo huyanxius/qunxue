@@ -1,6 +1,7 @@
-import { lazy, Suspense, type ComponentProps } from 'react'
+import { lazy, Suspense, type ComponentProps, type ErrorInfo, type RefObject } from 'react'
 import { useAppLocale } from '../../i18n/appLocale'
 import { ErrorState, LoadingState } from '../../ui/FeedbackStates'
+import { RecoveryBoundary } from '../../ui/RecoveryBoundary'
 import type { ResearchDocumentWorkbench } from './ResearchDocumentWorkbench'
 import { getResearchProjectWorkspaceCopy } from './researchProjectWorkspaceCopy'
 
@@ -44,13 +45,46 @@ const DeferredDocumentWithBibliography = lazy(() => Promise.all([
   () => ({ default: UnavailableResearchDocument }),
 ))
 
-export function ResearchDocumentCenter(props: DocumentCenterProps) {
+type RecoverableDocumentCenterProps = DocumentCenterProps & {
+  recoveryScope?: string
+  returnFocusRef?: RefObject<HTMLElement | null>
+}
+
+function reportWorkbenchRenderError(error: unknown, info: ErrorInfo) {
+  console.error('Research document workspace render error', error, info.componentStack)
+}
+
+export function ResearchDocumentCenter({
+  recoveryScope, returnFocusRef, ...props
+}: RecoverableDocumentCenterProps) {
   const { documentEntry } = getResearchProjectWorkspaceCopy(useAppLocale().locale)
+  // Scope retries to the current project, tool and document position. The shell
+  // and the loaded editor's own draft-preserving boundary keep their owners.
+  const scope = JSON.stringify([
+    recoveryScope, props.userId, props.workspaceMode, props.initialDocumentId, props.initialSectionId,
+  ])
   return (
-    <Suspense fallback={<LoadingState message={documentEntry.loading} />}>
-      {props.citationMetadataResolver
-        ? <DeferredDocumentWithBibliography {...props} />
-        : <DeferredDocumentWorkbench {...props} />}
-    </Suspense>
+    <RecoveryBoundary
+      resetKey={scope}
+      onError={reportWorkbenchRenderError}
+      renderFallback={(retry) => (
+        <ErrorState
+          title={documentEntry.renderFailed}
+          detail={documentEntry.renderRecovery}
+          retryLabel={documentEntry.retryRender}
+          onRetry={() => {
+            returnFocusRef?.current?.focus({ preventScroll: true })
+            retry()
+          }}
+          focusRetry
+        />
+      )}
+    >
+      <Suspense fallback={<LoadingState message={documentEntry.loading} />}>
+        {props.citationMetadataResolver
+          ? <DeferredDocumentWithBibliography {...props} />
+          : <DeferredDocumentWorkbench {...props} />}
+      </Suspense>
+    </RecoveryBoundary>
   )
 }

@@ -1,4 +1,5 @@
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 afterEach(() => {
@@ -89,4 +90,68 @@ it('changes the failure instructions with the locale without requesting the fail
   expect(screen.getByRole('alert')).toHaveTextContent('已保存的文稿仍然保留。可以重新加载当前页面，或先使用其他研究工具。')
   expect(retry).toHaveFocus()
   expect(load).toHaveBeenCalledOnce()
+})
+
+it('contains a loaded workbench failure, preserves sibling input and returns keyboard focus after retry', async () => {
+  const diagnosis = vi.spyOn(console, 'error').mockImplementation(() => {})
+  let failed = false
+  vi.doMock('./ResearchDocumentWorkbench', () => ({
+    ResearchDocumentWorkbench: function StubWorkbench() {
+      const [, update] = useState(0)
+      if (failed) throw new Error('Synthetic workbench render failure')
+      return <button type="button" onClick={() => { failed = true; update((value) => value + 1) }}>触发合成异常</button>
+    },
+  }))
+  try {
+    const { ResearchDocumentCenter } = await import('./ResearchDocumentCenter')
+    function Workspace() {
+      const region = useRef<HTMLElement | null>(null)
+      return <>
+        <nav aria-label="研究中心工具" />
+        <textarea aria-label="同项目 Agent 草稿" />
+        <section aria-label="文稿区" ref={region} tabIndex={-1}>
+          <ResearchDocumentCenter initialDocumentId="test-doc" recoveryScope="test-project" returnFocusRef={region} />
+        </section>
+      </>
+    }
+    render(<Workspace />)
+    const draft = screen.getByRole('textbox', { name: '同项目 Agent 草稿' })
+    fireEvent.change(draft, { target: { value: '需要保留的合成草稿' } })
+    fireEvent.click(await screen.findByRole('button', { name: '触发合成异常' }))
+    const retry = await screen.findByRole('button', { name: '重试文稿区' })
+    expect(retry).toHaveFocus()
+    expect(screen.queryByRole('button', { name: '重新加载页面' })).toBeNull()
+    expect(screen.getByRole('navigation', { name: '研究中心工具' })).toBeVisible()
+    expect(screen.getByRole('textbox', { name: '同项目 Agent 草稿' })).toBe(draft)
+    failed = false
+    fireEvent.click(retry)
+    expect(await screen.findByRole('button', { name: '触发合成异常' })).toBeVisible()
+    expect(screen.getByRole('region', { name: '文稿区' })).toHaveFocus()
+    expect(draft).toHaveValue('需要保留的合成草稿')
+  } finally {
+    diagnosis.mockRestore()
+  }
+})
+
+it('opens a different document in the same project after a render failure without remounting a healthy workbench', async () => {
+  const diagnosis = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.doMock('./ResearchDocumentWorkbench', () => ({
+    ResearchDocumentWorkbench: function StubWorkbench({ initialDocumentId }: { initialDocumentId: string }) {
+      const [seed] = useState(initialDocumentId)
+      if (initialDocumentId === 'unavailable-doc') throw new Error('Synthetic workbench render failure')
+      return <article>{initialDocumentId} / {seed}</article>
+    },
+  }))
+  try {
+    const { ResearchDocumentCenter } = await import('./ResearchDocumentCenter')
+    const view = (id: string) => <ResearchDocumentCenter initialDocumentId={id} recoveryScope="test-project" />
+    const { rerender } = render(view('unavailable-doc'))
+    expect(await screen.findByRole('button', { name: '重试文稿区' })).toBeVisible()
+    rerender(view('other-doc'))
+    expect(await screen.findByRole('article')).toHaveTextContent('other-doc / other-doc')
+    rerender(view('third-doc'))
+    expect(screen.getByRole('article')).toHaveTextContent('third-doc / other-doc')
+  } finally {
+    diagnosis.mockRestore()
+  }
 })
