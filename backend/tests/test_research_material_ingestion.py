@@ -1,3 +1,4 @@
+import asyncio
 import os
 import signal
 from concurrent.futures import ThreadPoolExecutor
@@ -11,10 +12,12 @@ from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 
 from qunxue_api.adapters.sqlite.research_material_repository import SqliteResearchMaterialRepository
+from qunxue_api.application.research_materials import ResearchMaterialApplication
 from qunxue_api.bootstrap import create_app
 from qunxue_api.modules.research_materials import (
     MaterialIngestionJob,
@@ -44,10 +47,12 @@ def _task(client: TestClient) -> str:
     return response.json()["task_id"]
 
 
-def _upload_queued_material(client: TestClient, task_id: str) -> dict:
+def _upload_queued_material(
+    client: TestClient, task_id: str, *, request_key: str | None = None
+) -> dict:
     response = client.post(
         f"/api/research-tasks/{task_id}/materials",
-        headers={"Idempotency-Key": str(uuid4())},
+        headers={"Idempotency-Key": request_key or str(uuid4())},
         data={"material_kind": "field_note", "defer_processing": "true"},
         files={"file": ("合成笔记.txt", "合成材料的第一段。".encode(), "text/plain")},
     )
@@ -365,6 +370,118 @@ def test_deferred_upload_idempotency_reuses_one_material_and_job(
     assert first.json()["material_id"] == second.json()["material_id"]
     assert first.json()["ingestion_job_id"] == second.json()["ingestion_job_id"]
     assert scheduled == [UUID(first.json()["ingestion_job_id"])] * 2
+
+
+def test_lifespan_drains_running_scan_without_scheduling_after_shutdown(
+    unstarted_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = unstarted_client
+    app = client.app
+    assert isinstance(app, FastAPI)
+    _authenticate(client)
+    task_id = _task(client)
+    # Simulate a committed upload whose immediate notification was missed.
+    client.app_state["schedule_research_material_ingestion"] = lambda _job_id: None
+    scan_read = Event()
+    release = Event()
+    scan_returned = Event()
+    recover = ResearchMaterialApplication.recoverable_ingestion_ids
+
+    def pause_after_query(
+        application: ResearchMaterialApplication, *, limit: int
+    ) -> tuple[UUID, ...]:
+        ids = recover(application, limit=limit)
+        if ids:
+            scan_read.set()
+            assert release.wait(10)
+            scan_returned.set()
+        return ids
+
+    async def exercise_shutdown() -> UUID:
+        exiting = asyncio.Event()
+
+        async def serve() -> UUID:
+            # Use the ASGI lifespan directly: closing the event loop itself would
+            # drain the default executor and mask a leaked database scope.
+            async with app.router.lifespan_context(app):
+                queued = await asyncio.to_thread(_upload_queued_material, client, task_id)
+                assert await asyncio.to_thread(scan_read.wait, 6)
+                exiting.set()
+            assert scan_returned.is_set(), "lifespan returned with an open recovery scope"
+            return UUID(queued["ingestion_job_id"])
+
+        server = asyncio.create_task(serve())
+        try:
+            await asyncio.wait_for(exiting.wait(), timeout=8)
+            await asyncio.wait({server}, timeout=0.3)
+        finally:
+            release.set()
+        return await server
+
+    with monkeypatch.context() as patcher:
+        patcher.setattr(ResearchMaterialApplication, "recoverable_ingestion_ids", pause_after_query)
+        job_id = asyncio.run(exercise_shutdown())
+
+    assert _read_ingestion(client, job_id).attempt_count == 0
+    with TestClient(app):
+        pass
+    completed = _read_ingestion(client, job_id)
+    assert (completed.ingestion_status.value, completed.attempt_count) == ("ready", 1)
+
+
+def test_deferred_upload_deduplicates_and_leaves_overflow_for_restart(
+    unstarted_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original_app = unstarted_client.app
+    assert isinstance(original_app, FastAPI)
+    draining = Event()
+    process = ResearchMaterialApplication.process_ingestion
+
+    class PausedPool(ThreadPoolExecutor):
+        def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+            draining.set()
+            super().shutdown(wait=wait, cancel_futures=cancel_futures)
+
+    def pause_before_claim(
+        application: ResearchMaterialApplication, job_id: UUID
+    ) -> MaterialIngestionJob | None:
+        assert draining.wait(10)
+        return process(application, job_id)
+
+    with monkeypatch.context() as patcher:
+        patcher.setattr("qunxue_api.bootstrap.ThreadPoolExecutor", PausedPool)
+        patcher.setattr(ResearchMaterialApplication, "process_ingestion", pause_before_claim)
+        app = create_app(
+            settings=original_app.state.settings,
+            database=original_app.state.database,
+            require_email_verification=False,
+        )
+        with TestClient(app) as client:
+            _authenticate(client)
+            task_id = _task(client)
+            key = str(uuid4())
+            first = _upload_queued_material(client, task_id, request_key=key)
+            replay = _upload_queued_material(client, task_id, request_key=key)
+            second = _upload_queued_material(client, task_id)
+            third = _upload_queued_material(client, task_id)
+            assert replay["ingestion_job_id"] == first["ingestion_job_id"]
+            assert len({item["ingestion_job_id"] for item in (first, second, third)}) == 3
+
+    def status_of(upload: dict) -> tuple[str, int]:
+        path = f"/api/research-tasks/{task_id}/materials/{upload['material_id']}"
+        status = client.get(f"{path}/ingestion")
+        assert status.status_code == 200
+        result = status.json()
+        return result["ingestion_status"], result["attempt_count"]
+
+    assert [status_of(item) for item in (first, second, third)] == [
+        ("ready", 1),
+        ("ready", 1),
+        ("queued", 0),
+    ]
+    with TestClient(original_app):
+        pass
+    assert [status_of(item) for item in (first, second, third)] == [("ready", 1)] * 3
 
 
 def test_scanned_pdf_records_ocr_required_instead_of_ready(unstarted_client: TestClient) -> None:
