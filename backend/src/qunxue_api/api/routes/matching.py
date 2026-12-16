@@ -1,11 +1,10 @@
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
 from qunxue_api.api.contracts.common import (
     ErrorCode,
-    ErrorDetail,
     ErrorResponse,
     ModelCapability,
     ModelMetadata,
@@ -50,6 +49,10 @@ from qunxue_api.api.dependencies import (
     TheoryMatchingApplicationDependency,
     get_current_session,
 )
+from qunxue_api.api.research_workbench_errors import (
+    WORKBENCH_ERROR_RESPONSE,
+    workbench_error,
+)
 from qunxue_api.api.routes.stubs import IdempotencyKey, not_implemented_response
 from qunxue_api.application import (
     MatchingCatalogNotReady,
@@ -84,9 +87,14 @@ router = APIRouter(
     "/api/research-tasks/{task_id}/match-runs",
     operation_id="create_match_run",
     response_model=MatchRunResponse,
-    responses={409: {"model": ErrorResponse}, 501: {"model": ErrorResponse}},
+    responses={
+        409: WORKBENCH_ERROR_RESPONSE,
+        501: {"model": ErrorResponse},
+        503: WORKBENCH_ERROR_RESPONSE,
+    },
 )
 def create_match_run(
+    request: Request,
     task_id: UUID,
     owned_task: OwnedResearchTaskDependency,
     payload: CreateMatchRunRequest,
@@ -96,14 +104,12 @@ def create_match_run(
 ) -> MatchRunResponse | JSONResponse:
     phenomenon = phenomenon_service.progress(task_id).confirmed
     if phenomenon is None:
-        body = ErrorResponse(
-            error=ErrorDetail(
-                code=ErrorCode.PHENOMENON_UNCONFIRMED,
-                message="Confirm the phenomenon before starting theory matching.",
-                trace_id=str(uuid4()),
-            )
+        return workbench_error(
+            request,
+            409,
+            ErrorCode.PHENOMENON_UNCONFIRMED,
+            "Confirm the phenomenon before starting theory matching.",
         )
-        return JSONResponse(status_code=409, content=body.model_dump(mode="json"))
     try:
         match_run = application.start(
             user_id=owned_task.user_id,
@@ -116,32 +122,26 @@ def create_match_run(
             requested_knowledge_release_id=payload.knowledge_release_id,
         )
     except MatchingCatalogNotReady as error:
-        body = ErrorResponse(
-            error=ErrorDetail(
-                code=ErrorCode.CATALOG_NOT_READY,
-                message=str(error),
-                trace_id=str(uuid4()),
-            )
+        return workbench_error(
+            request,
+            409,
+            ErrorCode.CATALOG_NOT_READY,
+            str(error),
         )
-        return JSONResponse(status_code=409, content=body.model_dump(mode="json"))
     except RetrievalPipelineUnavailable:
-        body = ErrorResponse(
-            error=ErrorDetail(
-                code=ErrorCode.RETRIEVAL_UNAVAILABLE,
-                message="发布绑定的知识检索暂时不可用，本次匹配未生成结果。",
-                trace_id=str(uuid4()),
-            )
+        return workbench_error(
+            request,
+            503,
+            ErrorCode.RETRIEVAL_UNAVAILABLE,
+            "发布绑定的知识检索暂时不可用，本次匹配未生成结果。",
         )
-        return JSONResponse(status_code=503, content=body.model_dump(mode="json"))
     except (MatchingRequestConflict, MatchingSnapshotConflict) as error:
-        body = ErrorResponse(
-            error=ErrorDetail(
-                code=ErrorCode.VALIDATION_ERROR,
-                message=str(error),
-                trace_id=str(uuid4()),
-            )
+        return workbench_error(
+            request,
+            409,
+            ErrorCode.VALIDATION_ERROR,
+            str(error),
         )
-        return JSONResponse(status_code=409, content=body.model_dump(mode="json"))
     return _match_run_response(match_run)
 
 
@@ -149,9 +149,10 @@ def create_match_run(
     "/api/match-runs/{match_run_id}",
     operation_id="get_match_run",
     response_model=MatchRunResponse,
-    responses={404: {"model": ErrorResponse}, 501: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE, 501: {"model": ErrorResponse}},
 )
 def get_match_run(
+    request: Request,
     match_run_id: UUID,
     current: CurrentSessionDependency,
     application: TheoryMatchingApplicationDependency,
@@ -159,14 +160,12 @@ def get_match_run(
     try:
         match_run = application.get(match_run_id, user_id=current.user.user_id)
     except LookupError:
-        body = ErrorResponse(
-            error=ErrorDetail(
-                code=ErrorCode.NOT_FOUND,
-                message="Match run was not found.",
-                trace_id=str(uuid4()),
-            )
+        return workbench_error(
+            request,
+            404,
+            ErrorCode.NOT_FOUND,
+            "Match run was not found.",
         )
-        return JSONResponse(status_code=404, content=body.model_dump(mode="json"))
     return _match_run_response(match_run)
 
 
@@ -174,9 +173,14 @@ def get_match_run(
     "/api/match-runs/{match_run_id}/candidates",
     operation_id="list_match_candidates",
     response_model=MatchCandidatePageResponse,
-    responses={404: {"model": ErrorResponse}, 501: {"model": ErrorResponse}},
+    responses={
+        404: WORKBENCH_ERROR_RESPONSE,
+        409: WORKBENCH_ERROR_RESPONSE,
+        501: {"model": ErrorResponse},
+    },
 )
 def list_match_candidates(
+    request: Request,
     match_run_id: UUID,
     current: CurrentSessionDependency,
     application: TheoryMatchingApplicationDependency,
@@ -184,13 +188,14 @@ def list_match_candidates(
     limit: int = Query(default=4, ge=1, le=8),
 ) -> MatchCandidatePageResponse | JSONResponse:
     if cursor is not None:
-        return _error_response(
+        return workbench_error(
+            request,
             409, ErrorCode.VALIDATION_ERROR, "Candidate cursor is not valid for this match run."
         )
     try:
         snapshot = application.get(match_run_id, user_id=current.user.user_id)
     except LookupError:
-        return _error_response(404, ErrorCode.NOT_FOUND, "Match run was not found.")
+        return workbench_error(request, 404, ErrorCode.NOT_FOUND, "Match run was not found.")
     return MatchCandidatePageResponse(
         match_run_id=snapshot.match_run_id,
         version=snapshot.version,
@@ -207,12 +212,13 @@ def list_match_candidates(
     operation_id="retry_match_candidate",
     response_model=MatchRunResponse,
     responses={
-        404: {"model": ErrorResponse},
-        409: {"model": ErrorResponse},
+        404: WORKBENCH_ERROR_RESPONSE,
+        409: WORKBENCH_ERROR_RESPONSE,
         501: {"model": ErrorResponse},
     },
 )
 def retry_match_candidate(
+    request: Request,
     match_run_id: UUID,
     candidate_id: UUID,
     payload: RetryMatchCandidateRequest,
@@ -230,7 +236,8 @@ def retry_match_candidate(
             idempotency_key=idempotency_key,
         )
     except LookupError:
-        return _error_response(
+        return workbench_error(
+            request,
             404,
             ErrorCode.NOT_FOUND,
             "Match run or failed candidate was not found.",
@@ -238,7 +245,7 @@ def retry_match_candidate(
     except BillingFailure:
         raise
     except ValueError as error:
-        return _error_response(409, ErrorCode.VALIDATION_ERROR, str(error))
+        return workbench_error(request, 409, ErrorCode.VALIDATION_ERROR, str(error))
     return _match_run_response(snapshot)
 
 
@@ -246,9 +253,14 @@ def retry_match_candidate(
     "/api/match-runs/{match_run_id}/partial-completion-acknowledgements",
     operation_id="acknowledge_partial_match",
     response_model=MatchRunResponse,
-    responses={409: {"model": ErrorResponse}, 501: {"model": ErrorResponse}},
+    responses={
+        404: WORKBENCH_ERROR_RESPONSE,
+        409: WORKBENCH_ERROR_RESPONSE,
+        501: {"model": ErrorResponse},
+    },
 )
 def acknowledge_partial_match(
+    request: Request,
     match_run_id: UUID,
     payload: AcknowledgePartialMatchRequest,
     idempotency_key: IdempotencyKey,
@@ -266,9 +278,9 @@ def acknowledge_partial_match(
             idempotency_key=idempotency_key,
         )
     except LookupError:
-        return _error_response(404, ErrorCode.NOT_FOUND, "Match run was not found.")
+        return workbench_error(request, 404, ErrorCode.NOT_FOUND, "Match run was not found.")
     except ValueError as error:
-        return _error_response(409, ErrorCode.VALIDATION_ERROR, str(error))
+        return workbench_error(request, 409, ErrorCode.VALIDATION_ERROR, str(error))
     return _match_run_response(snapshot)
 
 
@@ -276,9 +288,10 @@ def acknowledge_partial_match(
     "/api/match-runs/{match_run_id}/decision-draft",
     operation_id="get_theory_decision_draft",
     response_model=TheoryDecisionDraftResponse,
-    responses={404: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE},
 )
 def get_theory_decision_draft(
+    request: Request,
     match_run_id: UUID,
     current: CurrentSessionDependency,
     application: TheoryMatchingApplicationDependency,
@@ -289,9 +302,11 @@ def get_theory_decision_draft(
             match_run_id=match_run_id,
         )
     except LookupError:
-        return _error_response(404, ErrorCode.NOT_FOUND, "Match run was not found.")
+        return workbench_error(request, 404, ErrorCode.NOT_FOUND, "Match run was not found.")
     if snapshot is None:
-        return _error_response(404, ErrorCode.NOT_FOUND, "Theory decision draft was not found.")
+        return workbench_error(
+            request, 404, ErrorCode.NOT_FOUND, "Theory decision draft was not found."
+        )
     return _decision_draft_response(snapshot)
 
 
@@ -299,9 +314,10 @@ def get_theory_decision_draft(
     "/api/match-runs/{match_run_id}/decision-draft",
     operation_id="save_theory_decision_draft",
     response_model=TheoryDecisionDraftResponse,
-    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE, 409: WORKBENCH_ERROR_RESPONSE},
 )
 def save_theory_decision_draft(
+    request: Request,
     match_run_id: UUID,
     payload: SaveTheoryDecisionDraftRequest,
     idempotency_key: IdempotencyKey,
@@ -329,9 +345,9 @@ def save_theory_decision_draft(
             idempotency_key=idempotency_key,
         )
     except LookupError:
-        return _error_response(404, ErrorCode.NOT_FOUND, "Match run was not found.")
+        return workbench_error(request, 404, ErrorCode.NOT_FOUND, "Match run was not found.")
     except ValueError as error:
-        return _error_response(409, ErrorCode.VALIDATION_ERROR, str(error))
+        return workbench_error(request, 409, ErrorCode.VALIDATION_ERROR, str(error))
     return _decision_draft_response(snapshot)
 
 
@@ -339,9 +355,14 @@ def save_theory_decision_draft(
     "/api/match-runs/{match_run_id}/decisions",
     operation_id="create_theory_decisions",
     response_model=TheoryDecisionSetResponse,
-    responses={409: {"model": ErrorResponse}, 501: {"model": ErrorResponse}},
+    responses={
+        404: WORKBENCH_ERROR_RESPONSE,
+        409: WORKBENCH_ERROR_RESPONSE,
+        501: {"model": ErrorResponse},
+    },
 )
 def create_theory_decisions(
+    request: Request,
     match_run_id: UUID,
     payload: CreateTheoryDecisionsRequest,
     idempotency_key: IdempotencyKey,
@@ -369,9 +390,9 @@ def create_theory_decisions(
         )
         match_run = application.get(match_run_id, user_id=current.user.user_id)
     except LookupError:
-        return _error_response(404, ErrorCode.NOT_FOUND, "Match run was not found.")
+        return workbench_error(request, 404, ErrorCode.NOT_FOUND, "Match run was not found.")
     except ValueError as error:
-        return _error_response(409, ErrorCode.VALIDATION_ERROR, str(error))
+        return workbench_error(request, 409, ErrorCode.VALIDATION_ERROR, str(error))
     return _decision_set_response(snapshot, match_run)
 
 
@@ -379,9 +400,10 @@ def create_theory_decisions(
     "/api/match-runs/{match_run_id}/decisions",
     operation_id="list_theory_decisions",
     response_model=TheoryDecisionPageResponse,
-    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE, 409: WORKBENCH_ERROR_RESPONSE},
 )
 def list_theory_decisions(
+    request: Request,
     match_run_id: UUID,
     current: CurrentSessionDependency,
     application: TheoryMatchingApplicationDependency,
@@ -389,7 +411,8 @@ def list_theory_decisions(
     limit: int = Query(default=20, ge=1, le=100),
 ) -> TheoryDecisionPageResponse | JSONResponse:
     if cursor is not None:
-        return _error_response(
+        return workbench_error(
+            request,
             409, ErrorCode.VALIDATION_ERROR, "Decision cursor is not valid for this match run."
         )
     try:
@@ -399,7 +422,7 @@ def list_theory_decisions(
             match_run_id=match_run_id,
         )
     except LookupError:
-        return _error_response(404, ErrorCode.NOT_FOUND, "Match run was not found.")
+        return workbench_error(request, 404, ErrorCode.NOT_FOUND, "Match run was not found.")
     return TheoryDecisionPageResponse(
         match_run_id=match_run_id,
         version=match_run.version,
@@ -435,12 +458,13 @@ def defer_theory_plan(
     operation_id="confirm_theory_plan",
     response_model=ConfirmedTheoryPlanResponse,
     responses={
-        404: {"model": ErrorResponse},
-        409: {"model": ErrorResponse},
+        404: WORKBENCH_ERROR_RESPONSE,
+        409: WORKBENCH_ERROR_RESPONSE,
         501: {"model": ErrorResponse},
     },
 )
 def confirm_theory_plan(
+    request: Request,
     decision_set_id: UUID,
     payload: ConfirmTheoryPlanRequest,
     idempotency_key: IdempotencyKey,
@@ -455,9 +479,11 @@ def confirm_theory_plan(
             idempotency_key=idempotency_key,
         )
     except LookupError:
-        return _error_response(404, ErrorCode.NOT_FOUND, "Theory decision set was not found.")
+        return workbench_error(
+            request, 404, ErrorCode.NOT_FOUND, "Theory decision set was not found."
+        )
     except (ValueError, TheoryPlanGateViolation) as error:
-        return _error_response(409, ErrorCode.VALIDATION_ERROR, str(error))
+        return workbench_error(request, 409, ErrorCode.VALIDATION_ERROR, str(error))
     return _confirmed_plan_response(snapshot)
 
 
@@ -465,9 +491,10 @@ def confirm_theory_plan(
     "/api/theory-plans/{theory_plan_id}",
     operation_id="get_confirmed_theory_plan",
     response_model=ConfirmedTheoryPlanResponse,
-    responses={404: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE},
 )
 def get_confirmed_theory_plan(
+    request: Request,
     theory_plan_id: UUID,
     current: CurrentSessionDependency,
     application: TheoryMatchingApplicationDependency,
@@ -478,7 +505,7 @@ def get_confirmed_theory_plan(
             theory_plan_id=theory_plan_id,
         )
     except LookupError:
-        return _error_response(404, ErrorCode.NOT_FOUND, "Theory plan was not found.")
+        return workbench_error(request, 404, ErrorCode.NOT_FOUND, "Theory plan was not found.")
     return _confirmed_plan_response(snapshot)
 
 
@@ -739,11 +766,6 @@ def _confirmed_plan_response(snapshot: ConfirmedTheoryPlanSnapshot) -> Confirmed
         ],
         confirmed_at=snapshot.confirmed_at,
     )
-
-
-def _error_response(status_code: int, code: ErrorCode, message: str) -> JSONResponse:
-    body = ErrorResponse(error=ErrorDetail(code=code, message=message, trace_id=str(uuid4())))
-    return JSONResponse(status_code=status_code, content=body.model_dump(mode="json"))
 
 
 def _candidate_response(

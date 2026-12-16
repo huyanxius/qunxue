@@ -1,9 +1,9 @@
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Request, status
 from fastapi.responses import JSONResponse
 
-from qunxue_api.api.contracts.common import ErrorCode, ErrorDetail, ErrorResponse
+from qunxue_api.api.contracts.common import ErrorCode, ErrorResponse
 from qunxue_api.api.contracts.research_documents import (
     AcceptResearchDocumentProposalRequest,
     ConfirmResearchDocumentRequest,
@@ -29,6 +29,10 @@ from qunxue_api.api.dependencies import (
     ResearchDocumentApplicationDependency,
     ResearchDocumentProposalApplicationDependency,
 )
+from qunxue_api.api.research_workbench_errors import (
+    WORKBENCH_ERROR_RESPONSE,
+    workbench_error,
+)
 from qunxue_api.api.routes.stubs import IdempotencyKey
 from qunxue_api.modules.research_framework import (
     ResearchDocumentCitationRef,
@@ -51,9 +55,10 @@ router = APIRouter(
     operation_id="create_research_document",
     response_model=ResearchDocumentResponse,
     status_code=status.HTTP_201_CREATED,
-    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE, 409: WORKBENCH_ERROR_RESPONSE},
 )
 def create_research_document(
+    request: Request,
     task_id: UUID,
     task: OwnedResearchTaskDependency,
     payload: CreateResearchDocumentRequest,
@@ -72,11 +77,12 @@ def create_research_document(
             idempotency_key=idempotency_key,
         )
     except LookupError:
-        return _error(
+        return workbench_error(
+            request,
             404, ErrorCode.NOT_FOUND, "Confirmed theory plan was not found for this task."
         )
     except ValueError as error:
-        return _error(409, ErrorCode.VALIDATION_ERROR, str(error))
+        return workbench_error(request, 409, ErrorCode.VALIDATION_ERROR, str(error))
     return _response(snapshot)
 
 
@@ -84,9 +90,10 @@ def create_research_document(
     "/api/research-tasks/{task_id}/research-documents",
     operation_id="list_research_documents",
     response_model=ResearchDocumentListResponse,
-    responses={404: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE},
 )
 def list_research_documents(
+    request: Request,
     task_id: UUID,
     task: OwnedResearchTaskDependency,
     current: CurrentSessionDependency,
@@ -95,7 +102,7 @@ def list_research_documents(
     try:
         snapshots = application.list_for_task(user_id=current.user.user_id, task=task)
     except LookupError:
-        return _error(404, ErrorCode.NOT_FOUND, "Research task was not found.")
+        return workbench_error(request, 404, ErrorCode.NOT_FOUND, "Research task was not found.")
     return ResearchDocumentListResponse(
         task_id=task_id,
         items=[_response(item) for item in snapshots],
@@ -106,9 +113,10 @@ def list_research_documents(
     "/api/research-documents/{document_id}",
     operation_id="get_research_document",
     response_model=ResearchDocumentResponse,
-    responses={404: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE},
 )
 def get_research_document(
+    request: Request,
     document_id: UUID,
     current: CurrentSessionDependency,
     application: ResearchDocumentApplicationDependency,
@@ -123,16 +131,19 @@ def get_research_document(
             )
         )
     except LookupError:
-        return _error(404, ErrorCode.NOT_FOUND, "Research document was not found.")
+        return workbench_error(
+            request, 404, ErrorCode.NOT_FOUND, "Research document was not found."
+        )
 
 
 @router.get(
     "/api/research-documents/{document_id}/versions",
     operation_id="list_research_document_versions",
     response_model=ResearchDocumentVersionListResponse,
-    responses={404: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE},
 )
 def list_research_document_versions(
+    request: Request,
     document_id: UUID,
     current: CurrentSessionDependency,
     application: ResearchDocumentApplicationDependency,
@@ -140,7 +151,9 @@ def list_research_document_versions(
     try:
         versions = application.list_versions(user_id=current.user.user_id, document_id=document_id)
     except LookupError:
-        return _error(404, ErrorCode.NOT_FOUND, "Research document was not found.")
+        return workbench_error(
+            request, 404, ErrorCode.NOT_FOUND, "Research document was not found."
+        )
     return ResearchDocumentVersionListResponse(
         document_id=document_id,
         items=[_response(item) for item in versions],
@@ -151,9 +164,10 @@ def list_research_document_versions(
     "/api/research-documents/{document_id}/completion-gate",
     operation_id="get_research_document_completion_gate",
     response_model=ResearchDocumentCompletionGateResponse,
-    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE, 409: WORKBENCH_ERROR_RESPONSE},
 )
 def get_research_document_completion_gate(
+    request: Request,
     document_id: UUID,
     current: CurrentSessionDependency,
     application: ResearchDocumentApplicationDependency,
@@ -164,9 +178,11 @@ def get_research_document_completion_gate(
             document_id=document_id,
         )
     except LookupError:
-        return _error(404, ErrorCode.NOT_FOUND, "Research document was not found.")
+        return workbench_error(
+            request, 404, ErrorCode.NOT_FOUND, "Research document was not found."
+        )
     except ValueError as error:
-        return _error(409, ErrorCode.VALIDATION_ERROR, str(error))
+        return workbench_error(request, 409, ErrorCode.VALIDATION_ERROR, str(error))
     return ResearchDocumentCompletionGateResponse(
         document_id=gate.document_id,
         version=gate.version,
@@ -189,9 +205,10 @@ def get_research_document_completion_gate(
     "/api/research-document-proposals/{proposal_id}",
     operation_id="get_research_document_proposal",
     response_model=ResearchDocumentProposalResponse,
-    responses={404: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE},
 )
 def get_research_document_proposal(
+    request: Request,
     proposal_id: UUID,
     current: CurrentSessionDependency,
     application: ResearchDocumentProposalApplicationDependency,
@@ -204,16 +221,19 @@ def get_research_document_proposal(
             )
         )
     except LookupError:
-        return _error(404, ErrorCode.NOT_FOUND, "Research document proposal was not found.")
+        return workbench_error(
+            request, 404, ErrorCode.NOT_FOUND, "Research document proposal was not found."
+        )
 
 
 @router.get(
     "/api/research-documents/{document_id}/proposals",
     operation_id="list_research_document_proposals",
     response_model=ResearchDocumentProposalListResponse,
-    responses={404: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE},
 )
 def list_research_document_proposals(
+    request: Request,
     document_id: UUID,
     current: CurrentSessionDependency,
     documents: ResearchDocumentApplicationDependency,
@@ -226,7 +246,9 @@ def list_research_document_proposals(
             document_id=document_id,
         )
     except LookupError:
-        return _error(404, ErrorCode.NOT_FOUND, "Research document was not found.")
+        return workbench_error(
+            request, 404, ErrorCode.NOT_FOUND, "Research document was not found."
+        )
     return ResearchDocumentProposalListResponse(
         document_id=document_id,
         items=[_proposal_response(item) for item in snapshots],
@@ -237,23 +259,24 @@ def list_research_document_proposals(
     "/api/research-tasks/{task_id}/research-document-proposals",
     operation_id="list_research_task_document_proposals",
     response_model=ResearchTaskDocumentProposalListResponse,
-    responses={404: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE},
 )
 def list_research_task_document_proposals(
+    request: Request,
     task_id: UUID,
     task: OwnedResearchTaskDependency,
     current: CurrentSessionDependency,
     application: ResearchDocumentProposalApplicationDependency,
 ) -> ResearchTaskDocumentProposalListResponse | JSONResponse:
     if task.user_id != current.user.user_id:
-        return _error(404, ErrorCode.NOT_FOUND, "Research task was not found.")
+        return workbench_error(request, 404, ErrorCode.NOT_FOUND, "Research task was not found.")
     try:
         snapshots = application.list_for_task(
             user_id=current.user.user_id,
             task_id=task_id,
         )
     except LookupError:
-        return _error(404, ErrorCode.NOT_FOUND, "Research task was not found.")
+        return workbench_error(request, 404, ErrorCode.NOT_FOUND, "Research task was not found.")
     return ResearchTaskDocumentProposalListResponse(
         task_id=task_id,
         items=[_proposal_response(item) for item in snapshots],
@@ -264,9 +287,10 @@ def list_research_task_document_proposals(
     "/api/research-document-proposals/{proposal_id}/accept",
     operation_id="accept_research_document_proposal",
     response_model=ResearchDocumentProposalAcceptanceResponse,
-    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE, 409: WORKBENCH_ERROR_RESPONSE},
 )
 def accept_research_document_proposal(
+    request: Request,
     proposal_id: UUID,
     payload: AcceptResearchDocumentProposalRequest,
     idempotency_key: IdempotencyKey,
@@ -281,9 +305,11 @@ def accept_research_document_proposal(
             idempotency_key=idempotency_key,
         )
     except LookupError:
-        return _error(404, ErrorCode.NOT_FOUND, "Research document proposal was not found.")
+        return workbench_error(
+            request, 404, ErrorCode.NOT_FOUND, "Research document proposal was not found."
+        )
     except ValueError as error:
-        return _error(409, ErrorCode.VALIDATION_ERROR, str(error))
+        return workbench_error(request, 409, ErrorCode.VALIDATION_ERROR, str(error))
     return ResearchDocumentProposalAcceptanceResponse(
         proposal=_proposal_response(accepted.proposal),
         document=_response(accepted.document),
@@ -294,9 +320,10 @@ def accept_research_document_proposal(
     "/api/research-document-proposals/{proposal_id}/reject",
     operation_id="reject_research_document_proposal",
     response_model=ResearchDocumentProposalResponse,
-    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE, 409: WORKBENCH_ERROR_RESPONSE},
 )
 def reject_research_document_proposal(
+    request: Request,
     proposal_id: UUID,
     payload: RejectResearchDocumentProposalRequest,
     idempotency_key: IdempotencyKey,
@@ -313,18 +340,21 @@ def reject_research_document_proposal(
             )
         )
     except LookupError:
-        return _error(404, ErrorCode.NOT_FOUND, "Research document proposal was not found.")
+        return workbench_error(
+            request, 404, ErrorCode.NOT_FOUND, "Research document proposal was not found."
+        )
     except ValueError as error:
-        return _error(409, ErrorCode.VALIDATION_ERROR, str(error))
+        return workbench_error(request, 409, ErrorCode.VALIDATION_ERROR, str(error))
 
 
 @router.patch(
     "/api/research-documents/{document_id}",
     operation_id="update_research_document",
     response_model=ResearchDocumentResponse,
-    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE, 409: WORKBENCH_ERROR_RESPONSE},
 )
 def update_research_document(
+    request: Request,
     document_id: UUID,
     payload: UpdateResearchDocumentRequest,
     idempotency_key: IdempotencyKey,
@@ -355,18 +385,21 @@ def update_research_document(
             )
         )
     except LookupError:
-        return _error(404, ErrorCode.NOT_FOUND, "Research document was not found.")
+        return workbench_error(
+            request, 404, ErrorCode.NOT_FOUND, "Research document was not found."
+        )
     except ValueError as error:
-        return _error(409, ErrorCode.VALIDATION_ERROR, str(error))
+        return workbench_error(request, 409, ErrorCode.VALIDATION_ERROR, str(error))
 
 
 @router.post(
     "/api/research-documents/{document_id}/restore",
     operation_id="restore_research_document",
     response_model=ResearchDocumentResponse,
-    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE, 409: WORKBENCH_ERROR_RESPONSE},
 )
 def restore_research_document(
+    request: Request,
     document_id: UUID,
     payload: RestoreResearchDocumentRequest,
     idempotency_key: IdempotencyKey,
@@ -385,20 +418,22 @@ def restore_research_document(
             )
         )
     except LookupError:
-        return _error(
+        return workbench_error(
+            request,
             404, ErrorCode.NOT_FOUND, "Research document or source version was not found."
         )
     except ValueError as error:
-        return _error(409, ErrorCode.VALIDATION_ERROR, str(error))
+        return workbench_error(request, 409, ErrorCode.VALIDATION_ERROR, str(error))
 
 
 @router.post(
     "/api/research-documents/{document_id}/confirm",
     operation_id="confirm_research_document",
     response_model=ResearchDocumentResponse,
-    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE, 409: WORKBENCH_ERROR_RESPONSE},
 )
 def confirm_research_document(
+    request: Request,
     document_id: UUID,
     payload: ConfirmResearchDocumentRequest,
     idempotency_key: IdempotencyKey,
@@ -415,18 +450,21 @@ def confirm_research_document(
             )
         )
     except LookupError:
-        return _error(404, ErrorCode.NOT_FOUND, "Research document was not found.")
+        return workbench_error(
+            request, 404, ErrorCode.NOT_FOUND, "Research document was not found."
+        )
     except ValueError as error:
-        return _error(409, ErrorCode.VALIDATION_ERROR, str(error))
+        return workbench_error(request, 409, ErrorCode.VALIDATION_ERROR, str(error))
 
 
 @router.get(
     "/api/research-documents/{document_id}/export",
     operation_id="export_research_document",
     response_model=ResearchDocumentExportResponse,
-    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+    responses={404: WORKBENCH_ERROR_RESPONSE, 409: WORKBENCH_ERROR_RESPONSE},
 )
 def export_research_document(
+    request: Request,
     document_id: UUID,
     current: CurrentSessionDependency,
     application: ResearchDocumentApplicationDependency,
@@ -439,9 +477,11 @@ def export_research_document(
             version=version,
         )
     except LookupError:
-        return _error(404, ErrorCode.NOT_FOUND, "Research document was not found.")
+        return workbench_error(
+            request, 404, ErrorCode.NOT_FOUND, "Research document was not found."
+        )
     except ValueError as error:
-        return _error(409, ErrorCode.VALIDATION_ERROR, str(error))
+        return workbench_error(request, 409, ErrorCode.VALIDATION_ERROR, str(error))
     return ResearchDocumentExportResponse(
         document_id=exported.document_id,
         task_id=exported.task_id,
@@ -614,8 +654,3 @@ def _proposal_response(
         decided_at=snapshot.decided_at,
         research_analysis=snapshot.analysis_handoff,
     )
-
-
-def _error(status_code: int, code: ErrorCode, message: str) -> JSONResponse:
-    body = ErrorResponse(error=ErrorDetail(code=code, message=message, trace_id=str(uuid4())))
-    return JSONResponse(status_code=status_code, content=body.model_dump(mode="json"))
