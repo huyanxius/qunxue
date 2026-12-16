@@ -14920,6 +14920,10 @@ export type ListMatchCandidatesErrors = {
      */
     404: ErrorResponse;
     /**
+     * Conflict
+     */
+    409: ErrorResponse;
+    /**
      * Unprocessable Entity
      */
     422: ErrorResponse;
@@ -15137,6 +15141,10 @@ export type CreateTheoryDecisionsData = {
 
 export type CreateTheoryDecisionsErrors = {
     /**
+     * Not Found
+     */
+    404: ErrorResponse;
+    /**
      * Conflict
      */
     409: ErrorResponse;
@@ -15228,6 +15236,10 @@ export type AcknowledgePartialMatchData = {
 };
 
 export type AcknowledgePartialMatchErrors = {
+    /**
+     * Not Found
+     */
+    404: ErrorResponse;
     /**
      * Conflict
      */
@@ -17876,6 +17888,10 @@ export type CreateMatchRunErrors = {
      * Not Implemented
      */
     501: ErrorResponse;
+    /**
+     * Service Unavailable
+     */
+    503: ErrorResponse;
 };
 
 export type CreateMatchRunError = CreateMatchRunErrors[keyof CreateMatchRunErrors];
