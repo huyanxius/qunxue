@@ -2883,7 +2883,12 @@ export function ResearchAgentConversationPage({
                   aria-label={canStopGeneration ? composerCopy.send.stop : isBusy ? composerCopy.send.loading : composerCopy.send.submit}
                   className={`research-agent-composer__send${canStopGeneration ? ' is-stop' : ''}`}
                   disabled={isBusy ? !canStopGeneration : !canSubmit}
-                  onClick={canStopGeneration ? stopGeneration : theoryConfirmation.armForm}
+                  onClick={canStopGeneration ? (event) => {
+                    // Before turn_started, pause can synchronously restore the draft
+                    // and change this same button to submit before its default action.
+                    event.preventDefault()
+                    void stopGeneration()
+                  } : theoryConfirmation.armForm}
                 >
                   {canStopGeneration ? <StopIcon size={15} weight="fill" /> : <ArrowUpIcon size={18} />}
                 </button>

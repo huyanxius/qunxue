@@ -163,3 +163,26 @@ it('keeps composition and Shift+Enter local and does not duplicate an in-flight 
   net.finishTurn()
   expect(await within(agent).findByText(ANSWER)).toBeVisible()
 })
+
+it.each(['personal', 'course'] as const)('never submits the restored draft on the same pre-header stop click in %s', async (surface) => {
+  const net = transport({ holdTurn: true })
+  const { agent, field, send } = await page(surface)
+  fireEvent.change(field, { target: { value: QUESTION } })
+  fireEvent.keyDown(field, { key: 'Enter' })
+  await waitFor(() => expect(net.sent).toHaveLength(1))
+
+  // The button can switch back to type=submit before native click activation ends.
+  const stop = within(agent).getByRole('button', { name: '停止生成' })
+  expect(fireEvent.click(stop)).toBe(false)
+  expect(field).toBeEnabled()
+  expect(field).toHaveValue(QUESTION)
+  await act(async () => { net.finishTurn() })
+  expect(net.sent).toHaveLength(1)
+  expect(within(agent).queryByText(ANSWER)).not.toBeInTheDocument()
+  expect(send()).toBeEnabled()
+
+  fireEvent.click(send())
+  expect(await within(agent).findByText(ANSWER)).toBeVisible()
+  expect(net.sent).toHaveLength(2)
+  expect(net.sent[1]).toEqual(net.sent[0])
+})
