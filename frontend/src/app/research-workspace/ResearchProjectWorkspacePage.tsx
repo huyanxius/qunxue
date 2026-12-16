@@ -146,6 +146,7 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
   const [agentWidth, setAgentWidth] = useState(() => readAgentWidth(taskId))
   const resizePointer = useRef<number | null>(null)
   const layoutRef = useRef<HTMLDivElement | null>(null)
+  const centerRef = useRef<HTMLElement | null>(null)
 
   const tool = toolIds.has(toolParam as ResearchWorkspaceTool)
     ? toolParam as ResearchWorkspaceTool
@@ -332,6 +333,8 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
         ? <ResearchArchivePanel taskId={taskId} />
       : (
           <ResearchDocumentCenter
+            recoveryScope={JSON.stringify([taskId, tool])}
+            returnFocusRef={centerRef}
             embedded
             userId={userId}
             workspaceMode={tool === 'writing' ? 'framework' : 'match'}
@@ -394,7 +397,7 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
             data-testid="research-workspace-layout"
             style={{ '--research-agent-width': `${agentWidth}px` } as CSSProperties}
           >
-            <section className="research-project-workspace__center" aria-label={copy.contentRegion}>
+            <section ref={centerRef} tabIndex={-1} className="research-project-workspace__center" aria-label={copy.contentRegion}>
               {center}
             </section>
             <div
