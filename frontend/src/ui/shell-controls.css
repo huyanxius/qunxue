@@ -1,0 +1,354 @@
+/* PageShell 共用控件。布局层保留侧栏、页面及移动端的定位和触控下限。 */
+.skip-link,
+.desktop-rail__topbar,
+.desktop-navigation,
+.desktop-rail__account,
+.wordmark,
+.network-status-notice {
+  font-family: var(--qx-font-ui);
+}
+
+.skip-link {
+  position: fixed;
+  z-index: 100;
+  top: 8px;
+  left: 252px;
+  padding: 7px 11px;
+  border: 1px solid var(--qx-color-rule-strong);
+  border-radius: var(--qx-radius-compact);
+  color: var(--qx-color-ink);
+  background: var(--qx-color-canvas);
+  font-size: var(--qx-text-meta);
+  text-decoration: none;
+  transform: translateY(-160%);
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
+.desktop-rail__topbar {
+  height: 56px;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 12px;
+}
+
+.desktop-rail__brand,
+.wordmark {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--qx-color-ink);
+  text-decoration: none;
+}
+
+.desktop-rail__brand strong,
+.wordmark strong {
+  overflow: hidden;
+  font-size: var(--qx-text-workbench-body);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+.product-mark {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  color: var(--qx-color-ink);
+  background: currentColor;
+  mask-image: url("../assets/qunxue-brand-mark.svg");
+  mask-position: center;
+  mask-size: 26px 26px;
+  mask-repeat: no-repeat;
+}
+
+.desktop-rail__collapse {
+  width: var(--qx-icon-control-size);
+  height: var(--qx-icon-control-size);
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--qx-radius-compact);
+  color: var(--qx-color-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.desktop-rail__collapse:hover {
+  color: var(--qx-color-ink);
+  background: var(--qx-color-surface-strong);
+}
+
+.desktop-rail--collapsed .desktop-rail__topbar {
+  justify-content: center;
+  padding-inline: 8px;
+}
+
+.desktop-rail--collapsed .desktop-rail__brand {
+  display: none;
+}
+
+.desktop-navigation {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.desktop-navigation a,
+.mobile-navigation a {
+  color: var(--qx-color-ink-soft);
+  text-decoration: none;
+}
+
+.desktop-navigation a {
+  min-height: 38px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 0 10px;
+  border-radius: var(--qx-radius-compact);
+  font-size: var(--qx-text-workbench-body);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.desktop-navigation a:hover {
+  background: var(--qx-shell-hover);
+}
+
+.desktop-navigation a[aria-current='page'] {
+  color: var(--qx-color-ink);
+  background: var(--qx-shell-current);
+  box-shadow: var(--qx-shell-current-inset);
+}
+
+.navigation-icon {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+}
+
+.desktop-rail--collapsed .navigation-label {
+  display: none;
+}
+
+.desktop-rail--collapsed .desktop-navigation a {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.desktop-rail__account {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 8px 12px 10px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.desktop-rail__account > a,
+.desktop-rail__account > button {
+  min-width: 0;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--qx-radius-compact);
+  color: var(--qx-color-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.desktop-rail__identity {
+  flex: 1;
+  text-decoration: none;
+}
+
+.desktop-rail__account > button {
+  position: relative;
+  flex: 0 0 40px;
+  justify-content: center;
+}
+
+.desktop-rail__notifications svg {
+  transform-origin: 50% 12%;
+  animation: notification-bell-ring 2.8s ease-in-out infinite;
+}
+
+.desktop-rail__notification-dot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--qx-shell-dot-edge);
+  border-radius: 50%;
+  background: var(--qx-shell-dot);
+}
+
+.desktop-rail__account > a:hover,
+.desktop-rail__account > button:hover,
+.desktop-rail__account > a[aria-current='page'] {
+  color: var(--qx-color-ink);
+  background: var(--qx-shell-hover);
+}
+
+.desktop-rail__avatar {
+  width: var(--qx-avatar-size);
+  height: var(--qx-avatar-size);
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--qx-color-ink);
+  background: var(--qx-shell-avatar);
+  font-size: var(--qx-text-heading);
+  font-weight: 500;
+}
+
+.desktop-rail__account > a > strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--qx-color-ink);
+  font-size: var(--qx-text-control);
+  font-weight: 600;
+}
+
+.desktop-rail__notification-panel {
+  position: absolute;
+  z-index: 40;
+  bottom: 0;
+  left: calc(100% + 10px);
+  width: min(300px, calc(100vw - 274px));
+  max-height: min(560px, calc(100dvh - 24px));
+  padding: 14px;
+  border: 1px solid var(--qx-color-rule);
+  border-radius: var(--qx-radius-surface);
+  color: var(--qx-color-ink);
+  background: var(--qx-shell-popover);
+  box-shadow: var(--qx-shell-popover-shadow);
+  overflow-y: auto;
+}
+
+.app-frame--rail-collapsed .desktop-rail__notification-panel {
+  width: min(280px, calc(100vw - 98px));
+}
+
+.desktop-rail__notification-panel h2 {
+  margin: 0 0 10px;
+  font-size: var(--qx-text-workbench-body);
+  line-height: 1.2;
+  letter-spacing: -0.04em;
+}
+
+.desktop-rail__notification-tabs {
+  width: fit-content;
+  display: flex;
+  gap: 2px;
+  margin-bottom: 14px;
+  padding: 4px;
+  border-radius: var(--qx-shell-group-radius);
+  background: var(--qx-color-surface-strong);
+}
+
+.desktop-rail__notification-tabs button {
+  min-height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--qx-radius-compact);
+  /* 未选中项叠在实色底上，普通次级文字色在浅色主题下对比度不足。 */
+  color: color-mix(in srgb, var(--qx-color-muted) 94%, var(--qx-color-ink));
+  background: transparent;
+  font: inherit;
+  font-size: var(--qx-text-locator);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.desktop-rail__notification-tabs button[aria-selected='true'] {
+  color: var(--qx-color-ink);
+  background: var(--qx-color-canvas);
+  box-shadow: var(--qx-shell-tab-shadow);
+}
+
+.desktop-rail__notification-item strong {
+  display: block;
+  font-size: var(--qx-text-meta);
+  line-height: 1.45;
+}
+
+.desktop-rail__notification-item p {
+  margin: 6px 0 12px;
+  color: var(--qx-color-muted);
+  font-size: var(--qx-text-locator);
+  line-height: 1.6;
+}
+
+.desktop-rail__notification-item time,
+.desktop-rail__notification-empty {
+  color: var(--qx-color-muted);
+  font-size: var(--qx-text-dense-locator);
+}
+
+.desktop-rail__notification-empty {
+  margin: 0;
+}
+
+.desktop-rail--collapsed .desktop-rail__account > a > strong,
+.desktop-rail--collapsed .desktop-rail__notifications {
+  display: none;
+}
+
+.desktop-rail--collapsed .desktop-rail__account > a {
+  justify-content: center;
+  padding: 0;
+}
+
+@keyframes notification-bell-ring {
+  0%, 78%, 100% { transform: rotate(0); }
+  82% { transform: rotate(12deg); }
+  86% { transform: rotate(-10deg); }
+  90% { transform: rotate(7deg); }
+  94% { transform: rotate(-4deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desktop-rail__notifications svg { animation: none; }
+}
+
+.network-status-notice {
+  position: fixed;
+  z-index: 85;
+  top: 10px;
+  right: 14px;
+  max-width: min(460px, calc(100vw - 32px));
+  padding: 9px 12px;
+  border: 1px solid var(--qx-color-rule-strong);
+  border-radius: var(--qx-shell-toast-radius);
+  color: var(--qx-color-ink-soft);
+  background: var(--qx-color-canvas);
+  box-shadow: var(--qx-shell-toast-shadow);
+  font-size: var(--qx-text-meta);
+  line-height: 1.5;
+}
