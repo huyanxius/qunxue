@@ -56,12 +56,12 @@ export function M5GenerationState({ theoryPlanLabel, createIdempotencyKey, onGen
       <small>{copy.guidance}</small>
 
       {state === 'failed' ? (
-        <button type="button" className="m5-secondary-button" onClick={() => void run(true)}>
+        <button type="button" data-document-action="secondary" onClick={() => void run(true)}>
           <ArrowClockwiseIcon aria-hidden="true" />
           {copy.retry}
         </button>
       ) : state !== 'succeeded' ? (
-        <button type="button" className="m5-primary-button" disabled={state === 'running'} onClick={() => void run(false)}>
+        <button type="button" data-document-action="primary" disabled={state === 'running'} onClick={() => void run(false)}>
           {state === 'running' ? <CircleNotchIcon className="m5-spin" aria-hidden="true" /> : <SparkleIcon aria-hidden="true" />}
           {state === 'running' ? copy.pending : copy.generate}
         </button>

@@ -103,16 +103,16 @@ export function M5ProposalReview({ proposal, allowAccept = true, onAccept, onRej
       {pending && (
         <label className="m5-proposal__reason">
           <span>{copy.rejectionReason}</span>
-          <textarea required value={reason} onChange={(event) => setReason(event.target.value)} rows={2} />
+          <textarea data-document-field required value={reason} onChange={(event) => setReason(event.target.value)} rows={2} />
         </label>
       )}
 
       <div className="m5-panel-actions">
-        <button type="button" className="m5-secondary-button" disabled={!pending || busyAction !== null || !reason.trim()} onClick={() => void decide('reject')}>
+        <button type="button" data-document-action="secondary" disabled={!pending || busyAction !== null || !reason.trim()} onClick={() => void decide('reject')}>
           {busyAction === 'reject' ? <CircleNotchIcon className="m5-spin" aria-hidden="true" /> : <XIcon aria-hidden="true" />}
           {copy.reject}
         </button>
-        <button type="button" className="m5-primary-button" disabled={!pending || !allowAccept || busyAction !== null} onClick={() => void decide('accept')}>
+        <button type="button" data-document-action="primary" disabled={!pending || !allowAccept || busyAction !== null} onClick={() => void decide('accept')}>
           {busyAction === 'accept' ? <CircleNotchIcon className="m5-spin" aria-hidden="true" /> : <CheckIcon aria-hidden="true" />}
           {copy.accept}
         </button>

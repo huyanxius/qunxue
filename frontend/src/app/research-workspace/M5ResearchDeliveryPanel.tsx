@@ -96,7 +96,7 @@ export function M5ResearchDeliveryPanel({
   }))
 
   return (
-    <aside className="m5-delivery-stack" aria-label="M5 研究交付审阅">
+    <aside className="m5-delivery-stack" data-document-controls="delivery" aria-label="M5 研究交付审阅">
       {!state.document && !pendingProposal && (
         <M5GenerationState
           theoryPlanLabel={theoryPlanLabel}
@@ -128,7 +128,7 @@ export function M5ResearchDeliveryPanel({
           {historyPending === 'loading' && <p role="status">{loading}</p>}
           {historyPending === 'unavailable' && <div>
             <p role="status">{unavailable}</p>
-            {onRetryHistory && <button type="button" className="m5-secondary-button" onClick={onRetryHistory}>{reload}</button>}
+            {onRetryHistory && <button type="button" data-document-action="secondary" onClick={onRetryHistory}>{reload}</button>}
           </div>}
           <M5CompletionGate
             gate={{

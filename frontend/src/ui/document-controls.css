@@ -1,0 +1,151 @@
+/*
+ * Action paint for the lazy research document workbench. Layout stays with
+ * writing/theory and delivery. Name the intent on the native element; order
+ * and button ancestry no longer decide which action is emphasized.
+ */
+.research-document-workbench {
+  --qx-document-action-paper: light-dark(#fff, #212121);
+  --qx-document-action-fill: var(--rdw-ink);
+  --qx-document-action-line: light-dark(#d5d0c7, #46413a);
+  --qx-document-action-hover: light-dark(#efede8, #1c1b1a);
+}
+
+.research-document-workbench [data-document-action='primary'] {
+  border: 0;
+  color: var(--qx-document-action-paper);
+  background: var(--qx-document-action-fill);
+}
+
+.research-document-node__actions > [data-document-action='primary']:disabled {
+  color: light-dark(#8b877f, #afaca7);
+  background: light-dark(#ece9e3, #1b1b1a);
+}
+
+/* File formats have equal rank; the toggle only reflects real open state. */
+.research-document-node__actions :is([data-document-action='menu'], [data-document-action='menu-item'], [data-document-action='quiet']) {
+  border: 0;
+  color: var(--rdw-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.research-document-node__actions [data-document-action='quiet'] {
+  color: light-dark(#8e8981, #afaca7);
+}
+
+.research-document-node__actions :is([data-document-action='menu-item'], [data-document-action='quiet']):hover:not(:disabled),
+.document-export-menu[open] > [data-document-action='menu'] {
+  color: var(--rdw-ink);
+  background: var(--qx-document-action-hover);
+}
+
+.research-document-node__actions [data-document-action='menu-item']:disabled { cursor: not-allowed; }
+
+.proposal-card [data-document-action] {
+  border: 1px solid var(--qx-document-action-line);
+  color: var(--rdw-ink);
+  background: transparent;
+}
+
+.research-document-workbench .proposal-card [data-document-action='primary'] {
+  border-color: var(--qx-document-action-fill);
+  color: var(--qx-document-action-paper);
+  background: var(--qx-document-action-fill);
+}
+
+.theory-candidates [data-document-action] {
+  border: 1px solid var(--qx-document-action-line);
+  border-radius: var(--qx-radius-compact);
+  color: var(--rdw-muted);
+  background: transparent;
+  font-size: var(--qx-text-meta);
+}
+
+.research-document-workbench .theory-candidates :is([data-document-action='choice'][aria-pressed='true'], [data-document-action='primary']:not(:disabled)) {
+  border-color: var(--qx-document-action-fill);
+  color: var(--qx-document-action-paper);
+  background: var(--qx-document-action-fill);
+}
+
+.research-document-workbench .theory-candidates [data-document-action='primary']:disabled {
+  border: 1px solid var(--qx-document-action-line);
+  color: var(--rdw-muted);
+  background: transparent;
+}
+
+.research-manuscript-sections [data-document-action='choice'][aria-pressed='true'] {
+  color: var(--qx-document-action-paper);
+  background: light-dark(#68746b, #8c978f);
+}
+
+.document-versions [data-document-action='quiet'] {
+  border: 0;
+  color: var(--rdw-ink);
+  background: transparent;
+}
+
+/* Delivery keeps its deliberate green accent and denser control geometry. */
+[data-document-controls='delivery'] {
+  --qx-document-action-fill: var(--rdw-accent, light-dark(#216b69, #b4dad9));
+  --qx-document-action-primary-line: var(--rdw-accent, light-dark(#216b69, #7dbfbd));
+}
+
+.research-document-workbench [data-document-controls='delivery'] [data-document-action] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35rem;
+  min-height: 2.15rem;
+  padding: .45rem .7rem;
+  border: 1px solid transparent;
+  border-radius: .45rem;
+  font-size: .7rem;
+  font-weight: 650;
+  transition: border-color var(--qx-motion-fast) ease, background-color var(--qx-motion-fast) ease,
+    color var(--qx-motion-fast) ease, transform var(--qx-motion-fast) ease;
+}
+
+.research-document-workbench [data-document-controls='delivery'] [data-document-action='primary'] {
+  border-color: var(--qx-document-action-primary-line);
+}
+
+.research-document-workbench [data-document-controls='delivery'] [data-document-action='secondary'] {
+  color: light-dark(#40514d, #c4cac8);
+  border-color: light-dark(#d4ddd9, #3d4340);
+  background: var(--qx-document-action-paper);
+}
+
+.research-document-workbench [data-document-controls='delivery'] [data-document-action='quiet'] {
+  width: 2rem;
+  min-height: 2rem;
+  padding: 0;
+  color: light-dark(#687670, #a7afab);
+  border-color: transparent;
+  background: transparent;
+}
+
+.research-document-workbench [data-document-controls='delivery'] :is([data-document-action='primary'], [data-document-action='secondary']):hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.research-document-workbench [data-document-controls='delivery'] :is([data-document-action='secondary'], [data-document-action='quiet']):hover:not(:disabled) {
+  border-color: light-dark(#c4d2cc, #3a4541);
+  background: light-dark(#f5f8f6, #1a1c1b);
+}
+
+.research-document-workbench [data-document-controls='delivery'] [data-document-action]:disabled {
+  opacity: .48;
+  transform: none;
+}
+
+/* This includes native summary and delivery fields, not just button inputs. */
+.research-document-workbench :is([data-document-action], [data-document-field]):focus-visible {
+  outline: var(--ui-qunxue-focus-width) solid var(--qx-color-accent);
+  outline-offset: var(--ui-qunxue-focus-offset);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .research-document-workbench [data-document-controls='delivery'] [data-document-action] {
+    transition: none;
+  }
+}
