@@ -1,7 +1,7 @@
 import { BrandLoading } from '../../ui/BrandLoading'
 import { ArrowLeftIcon, ArrowUpRightIcon, FolderSimpleIcon, CheckCircleIcon, FileDocIcon, FilePdfIcon, FileTextIcon, MarkdownLogoIcon, PlusIcon, TrashIcon, VideoCameraIcon, WaveformIcon } from '@phosphor-icons/react'
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router'
 
 import { useAppLocale } from '../../i18n/appLocale'
 import { usePrivateQueryKey } from '../../query/privateQueryKey'
@@ -29,6 +29,14 @@ import { researchLibraryPreview } from './researchLibraryPreview'
 import { ResearchHubToolbar } from './ResearchHubToolbar'
 import { ResearchMemoryPanel } from './ResearchMemoryPanel'
 import { useResearchLibraryMaterialReads } from './useResearchLibraryMaterialReads'
+import {
+  emptyResearchMaterialLibraryFilters,
+  isPlainResearchLibraryClick,
+  rememberResearchMaterialLibraryEntry,
+  restoreResearchMaterialLibraryFilters,
+  useResearchMaterialLibrarySession,
+  type ResearchMaterialLibraryFilters,
+} from './researchMaterialLibraryReturn'
 import './research-materials-page.css'
 import './research-materials-workbench.css'
 
@@ -92,6 +100,7 @@ export function ResearchMaterialsPage({ userId = null }: { userId?: string | nul
 }
 
 function ScopedResearchMaterialsPage() {
+  const location = useLocation()
   const navigate = useNavigate()
   const { locale } = useAppLocale()
   const batchCopy = getResearchBatchEntryCopy(locale)
@@ -111,11 +120,14 @@ function ScopedResearchMaterialsPage() {
   const interviewView = searchParams.get('view') === 'interviews'
   const batchCodingEntry = searchParams.get('entry') === 'batch-coding'
   const batchRunId = searchParams.get('batch_run_id')
-  const [projectQuery, setProjectQuery] = useState('')
-  const [query, setQuery] = useState('')
-  const [category, setCategory] = useState<'all' | 'documents' | 'media'>('all')
-  const [ownerFilter, setOwnerFilter] = useState('')
-  const [sortBy, setSortBy] = useState<'updated' | 'name'>('updated')
+  const librarySession = useResearchMaterialLibrarySession()
+  const restoredFilters = restoreResearchMaterialLibraryFilters(librarySession, location)
+  const [filters, setFilters] = useState(() => restoredFilters ?? emptyResearchMaterialLibraryFilters)
+  useEffect(() => { if (restoredFilters) setFilters(restoredFilters) }, [restoredFilters])
+  const { projectQuery, query, category, ownerFilter, sortBy } = filters
+  function setFilter<K extends keyof ResearchMaterialLibraryFilters>(name: K, value: ResearchMaterialLibraryFilters[K]) {
+    setFilters((current) => ({ ...current, [name]: value }))
+  }
   const [research, setResearch] = useState<MyResearchItem[]>([])
   const [loading, setLoading] = useState(true)
   const { libraryMaterials, libraryLoading, materialLoadStates, retryCurrentScope, rememberWrite } =
@@ -346,11 +358,11 @@ function ScopedResearchMaterialsPage() {
         <div className="research-hub__body">
           {error ? <p className="research-hub__notice" role="alert">{error}</p> : null}
           {!selectedResearch ? <section className="research-hub__panel research-hub__panel--scroll" onScroll={(event) => event.currentTarget.style.setProperty('--scroll-fade', `${Math.min(36, event.currentTarget.scrollTop)}px`)} role="tabpanel" id="research-panel-projects" aria-labelledby="research-tab-projects" hidden={activeTab !== 'projects'}>
-            <ResearchHubToolbar query={projectQuery} onQueryChange={setProjectQuery} searchLabel="搜索研究项目" placeholder="搜索项目">
+            <ResearchHubToolbar query={projectQuery} onQueryChange={(value) => setFilter('projectQuery', value)} searchLabel="搜索研究项目" placeholder="搜索项目">
               <Link className="research-hub__new" to="/research/new"><PlusIcon size={17} />新建研究</Link>
             </ResearchHubToolbar>
             {loading ? <BrandLoading compact message="正在读取研究项目…" /> : <div className="research-hub__projects">
-              {visibleProjects.map((item) => <Link className="research-project-card" key={item.taskId} to={`/research/materials?task_id=${encodeURIComponent(item.taskId)}`} aria-label={`打开研究 ${researchTitle(item)}`} onClick={() => { setQuery(''); setCategory('all'); setUploadTaskId(item.taskId) }}>
+              {visibleProjects.map((item) => <Link className="research-project-card" key={item.taskId} to={`/research/materials?task_id=${encodeURIComponent(item.taskId)}`} aria-label={`打开研究 ${researchTitle(item)}`} onClick={() => { setFilters((current) => ({ ...current, query: '', category: 'all' })); setUploadTaskId(item.taskId) }}>
                 <div className="research-project-card__top"><span className="research-project-card__icon"><FolderSimpleIcon size={23} /></span><ArrowUpRightIcon className="research-project-card__arrow" size={16} /></div>
                 <h2 title={researchTitle(item)}>{researchTitle(item)}</h2>
                 <p>{item.stageLabel}</p>
@@ -361,7 +373,7 @@ function ScopedResearchMaterialsPage() {
           </section> : null}
 
           <section className="research-hub__panel research-hub__panel--scroll material-files" onScroll={(event) => event.currentTarget.style.setProperty('--scroll-fade', `${Math.min(36, event.currentTarget.scrollTop)}px`)} role="tabpanel" id="research-panel-files" aria-labelledby="research-tab-files" hidden={activeTab !== 'files'}>
-            <ResearchHubToolbar query={query} onQueryChange={setQuery} searchLabel="搜索研究材料" placeholder={selectedResearch ? '搜索项目内的材料' : '搜索文件或研究名称'}>
+            <ResearchHubToolbar query={query} onQueryChange={(value) => setFilter('query', value)} searchLabel="搜索研究材料" placeholder={selectedResearch ? '搜索项目内的材料' : '搜索文件或研究名称'}>
       <div className="material-files__upload-anchor" ref={uploadPopoverRef}>
       <button type="button" className="research-hub__new" aria-expanded={uploadOpen} aria-controls="research-materials-upload-popover" disabled={previewFiles || uploading || emptyUploading} onClick={() => research.length ? setUploadOpen((open) => !open) : emptyUploadInputRef.current?.click()}><PlusIcon size={17} aria-hidden="true" />{uploading || emptyUploading
         ? (batchCodingEntry ? batchCopy.importing : '正在导入…')
@@ -376,18 +388,27 @@ function ScopedResearchMaterialsPage() {
             </ResearchHubToolbar>
             <div className="research-hub__file-list" role="region" aria-label="全部研究材料">
               <div className="research-hub__filters">
-                <select aria-label="材料类型" value={category} onChange={(event) => setCategory(event.target.value as typeof category)}><option value="all">所有类型</option><option value="documents">文档与文本</option><option value="media">录音与视频</option></select>
-                {!selectedResearch ? <select aria-label="按研究筛选材料" value={ownerFilter} onChange={(event) => setOwnerFilter(event.target.value)}><option value="">全部研究</option>{research.map(item => <option key={item.taskId} value={item.taskId}>{researchTitle(item)}</option>)}</select> : null}
+                <select aria-label="材料类型" value={category} onChange={(event) => setFilter('category', event.target.value as typeof category)}><option value="all">所有类型</option><option value="documents">文档与文本</option><option value="media">录音与视频</option></select>
+                {!selectedResearch ? <select aria-label="按研究筛选材料" value={ownerFilter} onChange={(event) => setFilter('ownerFilter', event.target.value)}><option value="">全部研究</option>{research.map(item => <option key={item.taskId} value={item.taskId}>{researchTitle(item)}</option>)}</select> : null}
                 <span>{currentLibraryLoading ? `已读取 ${visibleMaterials.length} 份材料` : `${visibleMaterials.length} 份材料`}</span>
-                <select className="research-hub__sort" aria-label="材料排序" value={sortBy} onChange={(event) => setSortBy(event.target.value as typeof sortBy)}><option value="updated">最近修改</option><option value="name">文件名称</option></select>
+                <select className="research-hub__sort" aria-label="材料排序" value={sortBy} onChange={(event) => setFilter('sortBy', event.target.value as typeof sortBy)}><option value="updated">最近修改</option><option value="name">文件名称</option></select>
               </div>
               {loading || currentLibraryLoading ? <BrandLoading compact message="正在读取研究材料…" /> : null}
               {failedProjects.length ? <p className="research-hub__notice" role="alert">{selectedTaskId ? '当前项目的文件暂时无法读取。' : `${failedProjects.length} 个项目的文件暂时无法读取。`}<button type="button" onClick={retryCurrentScope}>重试</button></p> : null}
               {materialActionError ? <p className="research-hub__notice" role="alert">{materialActionError}</p> : null}
               {emptyUploadError ? <p className="research-hub__notice" role="alert">{feedbackText(emptyUploadError)}</p> : null}
               {uploadNotice ? <p className="research-hub__notice" role="status">{uploadNotice}</p> : null}
-      {!loading && visibleMaterials.length ? <div className="material-files__table-scroll"><table aria-label="研究材料文件列表"><thead><tr><th scope="col">文件名称</th><th scope="col">所属研究</th><th scope="col">最近修改</th><th scope="col">大小</th><th scope="col">状态</th><th scope="col" className="material-files__actions-heading"><span className="research-hub__accessible-title">文件操作</span></th></tr></thead><tbody>{visibleMaterials.map(({ material, research: owner }) => <tr key={material.materialId}>
-        <td><Link className="material-files__filename" to={`/research/${encodeURIComponent(material.taskId)}/workspace/materials?material_id=${encodeURIComponent(material.materialId)}`} aria-label={`打开材料 ${material.filename}`} aria-disabled={previewFiles || undefined} onClick={previewFiles ? (event) => event.preventDefault() : undefined}><span className="material-files__file-icon" aria-hidden="true"><MaterialTypeIcon material={material} /></span><span className="material-files__file-copy"><strong>{material.filename}</strong></span><ArrowUpRightIcon className="material-files__open-icon" size={15} aria-hidden="true" /></Link></td>
+      {!loading && visibleMaterials.length ? <div className="material-files__table-scroll"><table aria-label="研究材料文件列表"><thead><tr><th scope="col">文件名称</th><th scope="col">所属研究</th><th scope="col">最近修改</th><th scope="col">大小</th><th scope="col">状态</th><th scope="col" className="material-files__actions-heading"><span className="research-hub__accessible-title">文件操作</span></th></tr></thead><tbody>{visibleMaterials.map(({ material, research: owner }) => {
+        const destination = `/research/${encodeURIComponent(material.taskId)}/workspace/materials?material_id=${encodeURIComponent(material.materialId)}`
+        return <tr key={material.materialId}>
+        <td><Link className="material-files__filename" to={destination} aria-label={`打开材料 ${material.filename}`} aria-disabled={previewFiles || undefined} onClick={(event) => {
+          if (previewFiles) { event.preventDefault(); return }
+          if (!isPlainResearchLibraryClick(event)) return
+          const state = rememberResearchMaterialLibraryEntry(librarySession, location, material.taskId, filters)
+          if (!state) return
+          event.preventDefault()
+          navigate(destination, { state })
+        }}><span className="material-files__file-icon" aria-hidden="true"><MaterialTypeIcon material={material} /></span><span className="material-files__file-copy"><strong>{material.filename}</strong></span><ArrowUpRightIcon className="material-files__open-icon" size={15} aria-hidden="true" /></Link></td>
         <td title={researchTitle(owner)}>{researchTitle(owner)}</td><td><time dateTime={material.updatedAt}>{new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(material.updatedAt))}</time></td><td>{formatMaterialSize(material.sizeBytes)}</td><td><span className={`material-files__status is-${material.status}`}>{material.status === 'ready' ? <CheckCircleIcon size={14} aria-hidden="true" /> : null}{materialStatusLabel(material.status)}</span></td><td className="material-files__actions">
           {selectedResearch && !previewFiles ? (
             <Suspense fallback={null}>
@@ -399,7 +420,8 @@ function ScopedResearchMaterialsPage() {
             <button type="button" aria-label={`删除文件 ${material.filename}`} title="删除文件" disabled={previewFiles || !!removingMaterialId} onClick={() => void removeMaterial(material)}><TrashIcon size={16} /></button>
           )}
         </td>
-      </tr>)}</tbody></table></div> : null}
+      </tr>
+      })}</tbody></table></div> : null}
       {!loading && !currentLibraryLoading && !failedProjects.length && !visibleMaterials.length ? <div className="material-files__empty" role="region" aria-label={!research.length ? '还没有研究' : '材料列表为空'}><FileTextIcon size={34} aria-hidden="true" /><h2>{query || ownerFilter ? '没有匹配的材料' : '从材料开始研究'}</h2><p>{query || ownerFilter ? '调整搜索词或分类，材料仍保存在所属研究中。' : '导入文档、访谈录音或视频，打开文件即可阅读和编码。'}</p>{!research.length ? <button type="button" className="qx-button" disabled={emptyUploading} onClick={() => emptyUploadInputRef.current?.click()}>{emptyUploading
         ? (batchCodingEntry ? batchCopy.importing : '正在导入…')
         : (batchCodingEntry ? batchCopy.importResearchMaterials : '导入研究材料')}</button> : null}</div> : null}

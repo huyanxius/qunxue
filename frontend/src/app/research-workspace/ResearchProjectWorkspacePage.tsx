@@ -28,6 +28,7 @@ import { MethodPlanWorkspace } from '../../modules/research-method'
 import { useResearchTask, type ResearchTask } from '../../modules/socio-match-workspace'
 import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { ResearchAgentConversationPage } from '../agent/ResearchAgentConversationPage'
+import { isPlainResearchLibraryClick, researchMaterialLibraryReturn, useResearchMaterialLibrarySession } from '../research/researchMaterialLibraryReturn'
 import { PageContent, PageShell } from '../ui/PageShell'
 import { ErrorState, LoadingState } from '../../ui/FeedbackStates'
 import { ResearchDocumentCenter } from './ResearchDocumentCenter'
@@ -93,6 +94,15 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
   const location = useLocation()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
+  const librarySession = useResearchMaterialLibrarySession()
+  const libraryReturn = researchMaterialLibraryReturn(librarySession, location, taskId)
+  const libraryReturnPath = libraryReturn?.to ?? '/research/materials'
+  const libraryReturnState = libraryReturn?.state
+  const returnToMaterialLibrary = useCallback(() => {
+    const latest = researchMaterialLibraryReturn(librarySession, location, taskId)
+    if (latest?.canPop) navigate(-1)
+    else navigate(latest?.to ?? '/research/materials', { replace: Boolean(latest), state: latest?.state })
+  }, [librarySession, location, navigate, taskId])
   const requestedConversationId = searchParams.get('conversation_id')
   const task = useResearchTask(taskId)
   const navigation = useQuery({
@@ -119,8 +129,8 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
       const next = new URLSearchParams(current)
       next.set('conversation_id', identity.conversation_id)
       return next
-    }, { replace: true })
-  }, [setSearchParams, taskId])
+    }, { replace: true, state: libraryReturnState })
+  }, [libraryReturnState, setSearchParams, taskId])
   const [agentConversation, setAgentConversation] = useState<AgentConversation | null>(null)
   const syncConversation = useCallback((conversation: AgentConversation) => {
     setAgentConversation(conversation)
@@ -210,13 +220,13 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
     parseId: string | null
     segmentId: string | null
   }) => {
-    if (!next.materialId) { navigate('/research/materials'); return }
+    if (!next.materialId) { returnToMaterialLibrary(); return }
     const params = new URLSearchParams(researchWorkspaceDestination(taskId, 'materials', next).split('?')[1])
     const batchRunId = new URLSearchParams(location.search).get('batch_run_id')
     if (batchRunId) params.set('batch_run_id', batchRunId)
     const destination = preserveConversation(`${researchWorkspaceDestination(taskId, 'materials')}?${params}`)
-    if (`${location.pathname}${location.search}` !== destination) navigate(destination, { replace: true })
-  }, [location.pathname, location.search, navigate, preserveConversation, taskId])
+    if (`${location.pathname}${location.search}` !== destination) navigate(destination, { replace: true, state: libraryReturnState })
+  }, [libraryReturnState, location.pathname, location.search, navigate, preserveConversation, returnToMaterialLibrary, taskId])
 
   const updateDocumentLocation = useCallback((next: ResearchDocumentWorkspaceContext) => {
     setDocumentContext((current) => current
@@ -309,7 +319,18 @@ export function ResearchProjectWorkspacePage({ userId = null }: ResearchProjectW
       agentPanel={agentPanel}
       analysisPanel={<ResearchAnalysisPanel taskId={taskId} refreshKey={centerRefreshKey} embedded onChanged={() => setCenterRefreshKey((value) => value + 1)} />}
       workspaceNavigation={<div className="coding-workspace__navigation">
-        <Link to="/research/materials" aria-label={copy.materialLibrary} title={copy.materialLibrary}>‹</Link>
+        <Link
+          to={libraryReturnPath}
+          state={libraryReturnState}
+          replace={Boolean(libraryReturnState)}
+          aria-label={copy.materialLibrary}
+          title={copy.materialLibrary}
+          onClick={libraryReturnState ? (event) => {
+            if (!isPlainResearchLibraryClick(event)) return
+            event.preventDefault()
+            returnToMaterialLibrary()
+          } : undefined}
+        >‹</Link>
         <details>
           <summary>{projectTitle(taskData, navigationData)}</summary>
           <nav aria-label={copy.codingToolNavigation}>
