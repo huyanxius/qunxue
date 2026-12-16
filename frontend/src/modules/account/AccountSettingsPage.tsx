@@ -7,12 +7,11 @@ import {
   ShieldIcon,
   LockSimpleIcon,
   UserGearIcon,
-  ShieldCheckIcon,
   UserIcon,
   WarningIcon,
 } from '@phosphor-icons/react'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { FormEvent, MutableRefObject, ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { FormEvent, MutableRefObject } from 'react'
 
 import {
   isAccountManagementRequestError,
@@ -26,142 +25,9 @@ import { useAppLocale } from '../../i18n/appLocale'
 import { usePrivateQueryKey } from '../../query/privateQueryKey'
 import { accountManagementApi } from './accountManagementApi'
 import { MutationIntentLedger } from './mutationIntent'
+import { AccountConfirmationDialog } from './AccountConfirmationDialog'
+import './account-controls.css'
 import './account-settings.css'
-
-const dialogFocusableSelector = [
-  'button:not([disabled])',
-  'a[href]',
-  'input:not([disabled])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(',')
-
-type ConfirmationDialogProps = {
-  title: string
-  description: string
-  confirmLabel: string
-  cancelLabel?: string
-  pendingLabel?: string
-  pending: boolean
-  confirmDisabled?: boolean
-  tone?: 'default' | 'danger'
-  error?: string | null
-  triggerRef: MutableRefObject<HTMLElement | null>
-  children?: ReactNode
-  onCancel(): void
-  onConfirm(): void
-}
-
-export function AccountConfirmationDialog({
-  title,
-  description,
-  confirmLabel,
-  cancelLabel = '取消',
-  pendingLabel = '正在处理…',
-  pending,
-  confirmDisabled = false,
-  tone = 'default',
-  error,
-  triggerRef,
-  children,
-  onCancel,
-  onConfirm,
-}: ConfirmationDialogProps) {
-  const titleId = useId()
-  const descriptionId = useId()
-  const dialogRef = useRef<HTMLElement | null>(null)
-  const cancelRef = useRef<HTMLButtonElement | null>(null)
-
-  useEffect(() => {
-    const trigger = triggerRef.current
-    cancelRef.current?.focus()
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !pending) {
-        event.preventDefault()
-        onCancel()
-        return
-      }
-      if (event.key !== 'Tab') return
-
-      const dialog = dialogRef.current
-      if (!dialog) return
-      const focusable = Array.from(
-        dialog.querySelectorAll<HTMLElement>(dialogFocusableSelector),
-      )
-      if (focusable.length === 0) {
-        event.preventDefault()
-        dialog.focus()
-        return
-      }
-      const first = focusable[0]
-      const last = focusable[focusable.length - 1]
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault()
-        last.focus()
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault()
-        first.focus()
-      }
-    }
-
-    document.addEventListener('keydown', handleKeyDown)
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown)
-      if (trigger && document.contains(trigger)) trigger.focus()
-    }
-  }, [onCancel, pending, triggerRef])
-
-  return (
-    <div className="qs-confirmation">
-      <section
-        className={`qs-dialog qs-dialog--${tone}`}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={descriptionId}
-        ref={dialogRef}
-        tabIndex={-1}
-      >
-        <span className="qs-dialog-mark" aria-hidden="true">
-          {tone === 'danger' ? (
-            <WarningIcon size={20} weight="regular" />
-          ) : (
-            <ShieldCheckIcon size={20} weight="regular" />
-          )}
-        </span>
-        <h2 id={titleId}>{title}</h2>
-        <p id={descriptionId}>{description}</p>
-        {children ? <div className="qs-dialog-body">{children}</div> : null}
-        {error ? (
-          <p className="qs-alert" role="alert">
-            {error}
-          </p>
-        ) : null}
-        <div className="qs-actions">
-          <button
-            className="qs-button"
-            type="button"
-            disabled={pending}
-            ref={cancelRef}
-            onClick={onCancel}
-          >
-            {cancelLabel}
-          </button>
-          <button
-            className={`qs-button ${tone === 'danger' ? 'qs-button--danger' : 'qs-button--primary'}`}
-            type="button"
-            disabled={pending || confirmDisabled}
-            onClick={onConfirm}
-          >
-            {pending ? pendingLabel : confirmLabel}
-          </button>
-        </div>
-      </section>
-    </div>
-  )
-}
 
 type AccountSettingsPageProps = {
   api?: AccountManagementApi
@@ -326,6 +192,7 @@ function AccountSettingsForSession({
   const [deletionOpen, setDeletionOpen] = useState(false)
   const [deletionPassword, setDeletionPassword] = useState('')
   const [deletionEmail, setDeletionEmail] = useState('')
+  const sectionHeadingRef = useRef<HTMLHeadingElement>(null)
   const sessionTriggerRef = useRef<HTMLElement | null>(null)
   const activeSessionsHeadingRef = useRef<HTMLHeadingElement | null>(null)
   useLayoutEffect(() => {
@@ -821,7 +688,7 @@ function AccountSettingsForSession({
       </aside>
       <section className="qs-content" aria-labelledby="qs-section-title">
         <header className="qs-header">
-          <h2 id="qs-section-title">{partitionLabels[activePartition]}</h2>
+          <h2 id="qs-section-title" ref={sectionHeadingRef} tabIndex={-1}>{partitionLabels[activePartition]}</h2>
         </header>
         {typeof feedback === 'string' ? feedbackNotice : null}
         {actionError ? (
@@ -1441,6 +1308,7 @@ function AccountSettingsForSession({
           pending={pendingAction === 'revoke-session'}
           error={actionError}
           triggerRef={sessionTriggerRef}
+          fallbackFocusRef={sectionHeadingRef}
           onCancel={() => setSessionToRevoke(null)}
           onConfirm={() => submitDeviceRevocation(sessionToRevoke)}
         />
@@ -1474,6 +1342,7 @@ function AccountSettingsForSession({
           pending={pendingAction === 'model-authorization'}
           error={actionError}
           triggerRef={modelTriggerRef}
+          fallbackFocusRef={sectionHeadingRef}
           onCancel={() => setModelAuthorizationTarget(null)}
           onConfirm={() =>
             void perform(
@@ -1525,6 +1394,7 @@ function AccountSettingsForSession({
           error={actionError}
           tone="danger"
           triggerRef={deactivateTriggerRef}
+          fallbackFocusRef={sectionHeadingRef}
           onCancel={() => setDeactivationOpen(false)}
           onConfirm={() =>
             void perform(
@@ -1593,6 +1463,7 @@ function AccountSettingsForSession({
           error={actionError}
           tone="danger"
           triggerRef={deleteTriggerRef}
+          fallbackFocusRef={sectionHeadingRef}
           onCancel={() => setDeletionOpen(false)}
           onConfirm={() =>
             void perform(

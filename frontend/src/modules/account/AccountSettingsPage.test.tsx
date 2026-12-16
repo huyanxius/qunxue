@@ -622,7 +622,7 @@ describe('AccountSettingsPage', () => {
     fireEvent.click(trigger)
     const dialog = screen.getByRole('dialog', { name: '撤销这个会话？' })
     expect(within(dialog).getByRole('button', { name: '取消' })).toHaveFocus()
-    fireEvent.keyDown(dialog, { key: 'Escape' })
+    fireEvent(dialog, new Event('cancel', { cancelable: true }))
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()

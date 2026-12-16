@@ -1,0 +1,207 @@
+/* Settings use the shared paper palette while retaining workspace type and spacing. */
+.qs-palette,
+.qs-settings,
+.qs-confirmation,
+.qs-state {
+  --qx-color-surface: var(--qx-paper-surface);
+  --qx-color-surface-raised: color-mix(in srgb, light-dark(white, #303330) 48%, var(--qx-paper-surface));
+  --qx-color-surface-muted: var(--qx-paper-sidebar);
+  --qx-color-surface-strong: var(--qx-paper-selected);
+  --qx-color-rule: var(--qx-paper-rule);
+  --qx-color-rule-strong: color-mix(in srgb, var(--qx-paper-muted) 35%, var(--qx-paper-surface));
+  --qx-color-ink: var(--qx-paper-ink);
+  --qx-color-ink-soft: var(--qx-paper-ink);
+  --qx-color-muted: var(--qx-paper-muted);
+  --qx-color-faint: var(--qx-paper-muted);
+  --qx-color-accent: var(--qx-paper-ink);
+  --qx-color-accent-hover: color-mix(in srgb, var(--qx-paper-ink) 88%, var(--qx-paper-surface));
+  --qx-color-on-accent: var(--qx-paper-surface);
+  --qx-color-notice-soft: var(--qx-paper-selected);
+}
+
+.qs-settings,
+.qs-confirmation,
+.qs-state {
+  color: var(--qx-color-ink);
+  font-family: var(--qx-font-ui);
+  font-size: var(--qx-text-body);
+  line-height: var(--qx-text-body--line-height);
+}
+.qs-settings *,
+.qs-confirmation * {
+  box-sizing: border-box;
+}
+.qs-settings :is(h1, h2, h3, p),
+.qs-dialog :is(h2, p) {
+  margin: 0;
+}
+.qs-settings :is(button, input, select),
+.qs-dialog :is(button, input, textarea) {
+  font: inherit;
+}
+.qs-settings .qs-button,
+.qs-dialog .qs-button,
+.qs-state .qs-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: var(--qx-space-2);
+  min-height: var(--qx-control-height);
+  padding: var(--qx-space-2) var(--qx-space-4);
+  border: 1px solid var(--qx-color-rule);
+  border-radius: var(--qx-radius-control);
+  background: var(--qx-color-surface);
+  color: var(--qx-color-ink);
+  font-size: var(--qx-text-control);
+  font-weight: 500;
+  line-height: var(--qx-text-control--line-height);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--qx-motion-fast) var(--qx-ease),
+    border-color var(--qx-motion-fast) var(--qx-ease);
+}
+.qs-settings .qs-button:hover:not(:disabled),
+.qs-dialog .qs-button:hover:not(:disabled) {
+  background: var(--qx-color-surface-muted);
+  border-color: var(--qx-color-rule-strong);
+}
+.qs-settings .qs-button--primary,
+.qs-dialog .qs-button--primary {
+  background: var(--qx-color-accent);
+  border-color: var(--qx-color-accent);
+  color: var(--qx-color-on-accent);
+}
+.qs-settings .qs-button--primary:hover:not(:disabled),
+.qs-dialog .qs-button--primary:hover:not(:disabled) {
+  background: var(--qx-color-accent-hover);
+  border-color: var(--qx-color-accent-hover);
+}
+.qs-settings .qs-button--danger,
+.qs-dialog .qs-button--danger {
+  color: var(--qx-color-danger);
+  border-color: var(--qx-color-danger-line);
+}
+.qs-settings .qs-button--danger:hover:not(:disabled),
+.qs-dialog .qs-button--danger:hover:not(:disabled) {
+  background: var(--qx-color-danger-soft);
+  border-color: var(--qx-color-danger);
+}
+.qs-settings :is(button, input, select):disabled,
+.qs-dialog :is(button, input, textarea):disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.qs-settings :is(button, input, select, a):focus-visible,
+.qs-dialog :is(button, input, textarea):focus-visible {
+  outline: var(--qx-focus-width, var(--ui-qunxue-focus-width)) solid var(--qx-shell-focus);
+  outline-offset: var(--qx-focus-offset, var(--ui-qunxue-focus-offset));
+}
+.qs-settings input:not([type='checkbox']),
+.qs-settings select,
+.qs-form input,
+.qs-form textarea {
+  min-height: var(--qx-control-height);
+  width: 100%;
+  padding: var(--qx-space-2) var(--qx-space-3);
+  border: 1px solid var(--qx-color-rule);
+  border-radius: var(--qx-radius-control);
+  color: var(--qx-color-ink);
+  background: var(--qx-color-surface-raised);
+  font-size: var(--qx-text-meta);
+  line-height: var(--qx-text-meta--line-height);
+}
+.qs-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--qx-space-2);
+}
+.qs-feedback,
+.qs-alert {
+  padding: var(--qx-space-3) var(--qx-space-4);
+  margin-bottom: var(--qx-space-4) !important;
+  border-radius: var(--qx-radius-compact);
+  font-size: var(--qx-text-meta);
+}
+.qs-feedback {
+  background: var(--qx-color-notice-soft);
+  color: var(--qx-color-notice);
+}
+.qs-feedback a {
+  color: inherit;
+  text-underline-offset: var(--qx-space-1);
+}
+.qs-alert {
+  background: var(--qx-color-danger-soft);
+  color: var(--qx-color-danger);
+}
+.qs-confirmation {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  border: 0;
+  place-items: center;
+  padding: var(--qx-space-6);
+  background: color-mix(in srgb, var(--qx-color-ink) 24%, transparent);
+  backdrop-filter: blur(3px);
+}
+.qs-confirmation[open] { display: grid; }
+.qs-confirmation::backdrop { background: transparent; }
+.qs-dialog {
+  width: min(440px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  padding: var(--qx-space-8);
+  border: 1px solid var(--qx-color-rule);
+  border-radius: var(--qx-radius-surface);
+  background: var(--qx-color-surface);
+  box-shadow: var(--qx-shadow-panel);
+}
+.qs-dialog h2 {
+  font-family: var(--qx-font-ui);
+  font-size: var(--qx-text-title);
+  font-weight: var(--qx-text-title--font-weight);
+  margin: var(--qx-space-4) 0 var(--qx-space-2);
+}
+.qs-dialog p {
+  color: var(--qx-color-muted);
+  font-size: var(--qx-text-meta);
+}
+.qs-dialog > .qs-actions {
+  margin-top: var(--qx-space-6);
+}
+.qs-dialog-mark {
+  color: var(--qx-color-muted);
+}
+.qs-dialog--danger .qs-dialog-mark {
+  color: var(--qx-color-danger);
+}
+.qs-dialog-body {
+  margin-top: var(--qx-space-6);
+}
+.qs-form {
+  display: grid;
+  gap: var(--qx-space-4);
+}
+.qs-form label {
+  display: grid;
+  gap: var(--qx-space-2);
+  font-size: var(--qx-text-meta);
+}
+.qs-form textarea {
+  resize: vertical;
+}
+@media (prefers-reduced-motion: reduce) {
+  .qs-settings *,
+  .qs-confirmation * {
+    transition: none !important;
+  }
+}

@@ -23,3 +23,19 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
     disconnect() {}
   }
 }
+
+// jsdom does not implement the native dialog lifecycle. Browser tests cover
+// cancellation and top-layer focus; component tests drive the cancel event.
+const dialogPrototype = globalThis.HTMLDialogElement?.prototype
+if (dialogPrototype && typeof dialogPrototype.showModal !== 'function') {
+  Object.defineProperty(dialogPrototype, 'showModal', {
+    configurable: true,
+    value(this: HTMLDialogElement) { this.open = true },
+  })
+}
+if (dialogPrototype && typeof dialogPrototype.close !== 'function') {
+  Object.defineProperty(dialogPrototype, 'close', {
+    configurable: true,
+    value(this: HTMLDialogElement) { this.open = false },
+  })
+}
