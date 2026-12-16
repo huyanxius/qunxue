@@ -250,7 +250,7 @@ function DocumentOpeningRetry({ english, regionLabel, collapseLabel, onRetry, on
     <section className="qx-surface research-document-node" aria-label={regionLabel}>
       <header className="research-document-node__topbar">
         <div className="research-document-node__actions">
-          <button type="button" className="qx-tool-control research-document-node__collapse" onClick={(event) => { event.stopPropagation(); onCollapse() }}>{collapseLabel}</button>
+          <button type="button" className="qx-tool-control research-document-node__collapse" data-document-action="quiet" onClick={(event) => { event.stopPropagation(); onCollapse() }}>{collapseLabel}</button>
         </div>
       </header>
       <div className="research-document-node__body">
@@ -1174,19 +1174,19 @@ export function ResearchDocumentWorkbench({
           <div className="research-document-node__actions">
             {statusText ? <span className={`document-save-status document-save-status--${saveState}`} role="status">{statusText}</span> : null}
             <details className="document-export-menu">
-              <summary className="qx-tool-control" aria-label={toolbarCopy.exportLabel}><DownloadSimpleIcon /> {toolbarCopy.export}</summary>
+              <summary className="qx-tool-control" data-document-action="menu" aria-label={toolbarCopy.exportLabel}><DownloadSimpleIcon /> {toolbarCopy.export}</summary>
               <div>
-                <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('markdown')}>{toolbarCopy.markdown}</button>
-                <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('docx')}>{toolbarCopy.docx}</button>
-                <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('pdf')}>{toolbarCopy.pdf}</button>
-                <button className="qx-tool-control" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('audit')}>{toolbarCopy.audit}</button>
+                <button className="qx-tool-control" data-document-action="menu-item" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('markdown')}>{toolbarCopy.markdown}</button>
+                <button className="qx-tool-control" data-document-action="menu-item" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('docx')}>{toolbarCopy.docx}</button>
+                <button className="qx-tool-control" data-document-action="menu-item" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('pdf')}>{toolbarCopy.pdf}</button>
+                <button className="qx-tool-control" data-document-action="menu-item" type="button" disabled={!document || !principal || loadState !== 'ready' || exportState.working || cannotUseSavedActions} onClick={() => void exportFormalDocument('audit')}>{toolbarCopy.audit}</button>
                 {exportState.docxFailed ? <p role="alert">{toolbarCopy.docxFailed}</p> : null}
                 {exportState.bibliographyFailed ? <p role="alert">{toolbarCopy.bibliographyFailed}</p> : null}
               </div>
             </details>
-            <button className="qx-tool-control" type="button" onClick={() => void confirmDocument()} disabled={!document || loadState !== 'ready' || document.status === 'confirmed' || cannotUseSavedActions}>{document?.status === 'confirmed' ? toolbarCopy.confirmed : toolbarCopy.confirm}</button>
-            {mode === 'framework' && document?.status === 'confirmed' && taskId ? <a href={embedded ? `/research/${taskId}/workspace/method` : `/research/${taskId}/method`}>{toolbarCopy.researchMethods}</a> : null}
-            <button type="button" className="qx-tool-control research-document-node__collapse" onClick={(event) => { event.stopPropagation(); setSelectedMapNodeId(null) }}>{toolbarCopy.collapse}</button>
+            <button className="qx-tool-control" data-document-action="primary" type="button" onClick={() => void confirmDocument()} disabled={!document || loadState !== 'ready' || document.status === 'confirmed' || cannotUseSavedActions}>{document?.status === 'confirmed' ? toolbarCopy.confirmed : toolbarCopy.confirm}</button>
+            {mode === 'framework' && document?.status === 'confirmed' && taskId ? <a data-document-action="link" href={embedded ? `/research/${taskId}/workspace/method` : `/research/${taskId}/method`}>{toolbarCopy.researchMethods}</a> : null}
+            <button type="button" className="qx-tool-control research-document-node__collapse" data-document-action="quiet" onClick={(event) => { event.stopPropagation(); setSelectedMapNodeId(null) }}>{toolbarCopy.collapse}</button>
           </div>
         </div>
         {confirmationFailure ? <p className="document-boundary" role="alert">{confirmationFailure}</p> : null}
@@ -1194,8 +1194,8 @@ export function ResearchDocumentWorkbench({
 
       <div className="research-document-node__body" onMouseUp={(event) => capturePassage(event.currentTarget)} onKeyUp={(event) => capturePassage(event.currentTarget)}>
         <nav className="research-manuscript-sections" aria-label="文稿章节">
-          <button className="qx-tool-control" type="button" aria-pressed={wholeDocument} onClick={async () => { if (saveState !== 'saved') { try { await saveSection() } catch { setError('请先保存当前修改。'); return } } if (activeEditorSession.current === editorSession) { draft.close(); setWholeDocument(true) } }}>全文</button>
-          {sections.map(section => <button className="qx-tool-control" type="button" key={section.section_id} aria-label={`研究章节：${section.title}`} aria-pressed={!wholeDocument && activeSectionId === section.section_id} onClick={async () => {
+          <button className="qx-tool-control" data-document-action="choice" type="button" aria-pressed={wholeDocument} onClick={async () => { if (saveState !== 'saved') { try { await saveSection() } catch { setError('请先保存当前修改。'); return } } if (activeEditorSession.current === editorSession) { draft.close(); setWholeDocument(true) } }}>全文</button>
+          {sections.map(section => <button className="qx-tool-control" data-document-action="choice" type="button" key={section.section_id} aria-label={`研究章节：${section.title}`} aria-pressed={!wholeDocument && activeSectionId === section.section_id} onClick={async () => {
             if (saveState !== 'saved') { try { await saveSection() } catch { setError('请先保存当前修改。'); return } }
             if (activeEditorSession.current !== editorSession) return
             draft.close(); setActiveSectionId(section.section_id); setSelectedPassage(null); setWholeDocument(false)
@@ -1282,10 +1282,10 @@ export function ResearchDocumentWorkbench({
                   </div>
                 })}
                 <div>
-                  <button className="qx-tool-control" type="button" disabled={cannotUseSavedActions || (proposal.kind !== 'create' && proposal.base_document_version !== document?.version)} onClick={() => void acceptProposal(proposal)}>{proposalCopy.accept}</button>
-                  <button className="qx-tool-control" type="button" onClick={() => void rejectProposal(proposal)}>{proposalCopy.reject}</button>
+                  <button className="qx-tool-control" data-document-action="primary" type="button" disabled={cannotUseSavedActions || (proposal.kind !== 'create' && proposal.base_document_version !== document?.version)} onClick={() => void acceptProposal(proposal)}>{proposalCopy.accept}</button>
+                  <button className="qx-tool-control" data-document-action="secondary" type="button" onClick={() => void rejectProposal(proposal)}>{proposalCopy.reject}</button>
                   {proposal.kind !== 'create' && proposal.base_document_version !== document?.version
-                    ? <button className="qx-tool-control" type="button" onClick={() => setRebasedProposalIds((current) => new Set(current).add(proposal.proposal_id))}>{proposalCopy.compareCurrent}</button>
+                    ? <button className="qx-tool-control" data-document-action="secondary" type="button" onClick={() => setRebasedProposalIds((current) => new Set(current).add(proposal.proposal_id))}>{proposalCopy.compareCurrent}</button>
                     : null}
                 </div>
               </article>
@@ -1303,7 +1303,7 @@ export function ResearchDocumentWorkbench({
                 <div>
                   <strong>{navigation.blocker?.message ?? '现象已确认，可以开始理论匹配。'}</strong>
                   {matchingActionError ? <p role="alert">{matchingActionError}</p> : null}
-                  <button className="qx-tool-control" type="button" disabled={matchingActionState === 'loading'} onClick={() => void startMatching()}>
+                  <button className="qx-tool-control" data-document-action="primary" type="button" disabled={matchingActionState === 'loading'} onClick={() => void startMatching()}>
                     {matchingActionState === 'loading' ? <><CircleNotchIcon className="spin" /> 正在匹配…</> : navigation.retry?.label ?? (matchRun?.status === 'no_reliable_candidate' ? '重新匹配' : '开始理论匹配')}
                   </button>
                 </div>
@@ -1320,11 +1320,11 @@ export function ResearchDocumentWorkbench({
               </dl> : null}
               {matchRun.candidate_page.candidates.map((candidate) => <article key={candidate.candidate_id} className="theory-candidate">
                 <div><h3>{candidate.title}</h3><p>{candidate.applicability_rationale}</p></div>
-                <div className="theory-candidate__actions"><button type="button" aria-pressed={pendingTheoryDecisions[candidate.candidate_id]?.action === 'adopt'} onClick={() => recordTheoryDecision(candidate.candidate_id, candidate.version, 'adopt')}>采用</button><button type="button" aria-pressed={pendingTheoryDecisions[candidate.candidate_id]?.action === 'combine'} onClick={() => recordTheoryDecision(candidate.candidate_id, candidate.version, 'combine')}>组合</button><button type="button" aria-pressed={pendingTheoryDecisions[candidate.candidate_id]?.action === 'retain'} onClick={() => recordTheoryDecision(candidate.candidate_id, candidate.version, 'retain')}>保留</button><button type="button" aria-pressed={pendingTheoryDecisions[candidate.candidate_id]?.action === 'exclude'} onClick={() => recordTheoryDecision(candidate.candidate_id, candidate.version, 'exclude')}>排除</button></div>
+                <div className="theory-candidate__actions"><button type="button" data-document-action="choice" aria-pressed={pendingTheoryDecisions[candidate.candidate_id]?.action === 'adopt'} onClick={() => recordTheoryDecision(candidate.candidate_id, candidate.version, 'adopt')}>采用</button><button type="button" data-document-action="choice" aria-pressed={pendingTheoryDecisions[candidate.candidate_id]?.action === 'combine'} onClick={() => recordTheoryDecision(candidate.candidate_id, candidate.version, 'combine')}>组合</button><button type="button" data-document-action="choice" aria-pressed={pendingTheoryDecisions[candidate.candidate_id]?.action === 'retain'} onClick={() => recordTheoryDecision(candidate.candidate_id, candidate.version, 'retain')}>保留</button><button type="button" data-document-action="choice" aria-pressed={pendingTheoryDecisions[candidate.candidate_id]?.action === 'exclude'} onClick={() => recordTheoryDecision(candidate.candidate_id, candidate.version, 'exclude')}>排除</button></div>
               </article>)}
-              {selectedTheoryIds.length > 1 ? <fieldset className="theory-relation-editor"><legend>说明组合理论的关系</legend><textarea aria-label="组合关系说明" value={relationDraft.explanation} onChange={(event) => setRelationDraft((current) => ({ ...current, explanation: event.target.value }))} placeholder="两个理论如何共同解释研究问题" /><textarea aria-label="前提兼容性" value={relationDraft.premise} onChange={(event) => setRelationDraft((current) => ({ ...current, premise: event.target.value }))} placeholder="两者前提在哪些条件下兼容" /><textarea aria-label="支持证据要求" value={relationDraft.supporting} onChange={(event) => setRelationDraft((current) => ({ ...current, supporting: event.target.value }))} placeholder="什么证据支持组合解释" /><textarea aria-label="排除证据要求" value={relationDraft.excluding} onChange={(event) => setRelationDraft((current) => ({ ...current, excluding: event.target.value }))} placeholder="什么证据会排除组合解释" /><textarea aria-label="区分证据要求" value={relationDraft.distinguishing} onChange={(event) => setRelationDraft((current) => ({ ...current, distinguishing: event.target.value }))} placeholder="什么证据能区分各理论贡献" /></fieldset> : null}
-              <button type="button" disabled={Object.keys(pendingTheoryDecisions).length !== matchRun.candidate_page.candidates.length || !multiTheoryRelationReady} onClick={() => void submitTheoryDecisions()}>保存完整理论决定</button>
-              {decisionSet ? <button type="button" disabled={!decisionSet.allowed_actions.includes('confirm_theory_plan')} onClick={() => void confirmTheoryPlanChoice()}>
+              {selectedTheoryIds.length > 1 ? <fieldset className="theory-relation-editor"><legend>说明组合理论的关系</legend><textarea data-document-field aria-label="组合关系说明" value={relationDraft.explanation} onChange={(event) => setRelationDraft((current) => ({ ...current, explanation: event.target.value }))} placeholder="两个理论如何共同解释研究问题" /><textarea data-document-field aria-label="前提兼容性" value={relationDraft.premise} onChange={(event) => setRelationDraft((current) => ({ ...current, premise: event.target.value }))} placeholder="两者前提在哪些条件下兼容" /><textarea data-document-field aria-label="支持证据要求" value={relationDraft.supporting} onChange={(event) => setRelationDraft((current) => ({ ...current, supporting: event.target.value }))} placeholder="什么证据支持组合解释" /><textarea data-document-field aria-label="排除证据要求" value={relationDraft.excluding} onChange={(event) => setRelationDraft((current) => ({ ...current, excluding: event.target.value }))} placeholder="什么证据会排除组合解释" /><textarea data-document-field aria-label="区分证据要求" value={relationDraft.distinguishing} onChange={(event) => setRelationDraft((current) => ({ ...current, distinguishing: event.target.value }))} placeholder="什么证据能区分各理论贡献" /></fieldset> : null}
+              <button type="button" data-document-action="primary" disabled={Object.keys(pendingTheoryDecisions).length !== matchRun.candidate_page.candidates.length || !multiTheoryRelationReady} onClick={() => void submitTheoryDecisions()}>保存完整理论决定</button>
+              {decisionSet ? <button type="button" data-document-action="primary" disabled={!decisionSet.allowed_actions.includes('confirm_theory_plan')} onClick={() => void confirmTheoryPlanChoice()}>
                 {embedded ? theoryConfirmationCopy.confirmEmbedded : theoryConfirmationCopy.confirmStandalone}
               </button> : null}
               {embedded && (decisionSet ? decisionSet.allowed_actions.includes('confirm_theory_plan') : navigation?.current_theory_plan_id)
@@ -1333,12 +1333,12 @@ export function ResearchDocumentWorkbench({
             </section> : null}
             {document ? <>
               <section className="document-formatting" aria-label="论文与引用格式">
-                <label>论文模板<select className="qx-field-control" aria-label="论文模板" value={formattingDraft.template_id} onChange={(event) => setFormattingDraft((current) => ({ ...current, template_id: event.target.value }))}><option value="chinese-social-science">中文社会科学</option><option value="asa">ASA</option><option value="custom">自定义 CSS</option></select></label>
-                <label>引用样式<select className="qx-field-control" aria-label="引用样式" value={formattingDraft.csl_style_id} onChange={(event) => setFormattingDraft((current) => ({ ...current, csl_style_id: event.target.value }))}><option value="china-national-standard-gb-t-7714-2015-author-date">GB/T 7714</option><option value="american-sociological-association">ASA</option><option value="chicago-author-date">Chicago</option>{formattingDraft.csl_style_id.startsWith('custom-') ? <option value={formattingDraft.csl_style_id}>自定义 CSL</option> : null}</select></label>
-                <label>引用语言<select className="qx-field-control" aria-label="引用语言" value={formattingDraft.locale} onChange={(event) => setFormattingDraft((current) => ({ ...current, locale: event.target.value }))}><option value="zh-CN">简体中文</option><option value="en-US">English (US)</option></select></label>
+                <label>论文模板<select className="qx-field-control" data-document-field aria-label="论文模板" value={formattingDraft.template_id} onChange={(event) => setFormattingDraft((current) => ({ ...current, template_id: event.target.value }))}><option value="chinese-social-science">中文社会科学</option><option value="asa">ASA</option><option value="custom">自定义 CSS</option></select></label>
+                <label>引用样式<select className="qx-field-control" data-document-field aria-label="引用样式" value={formattingDraft.csl_style_id} onChange={(event) => setFormattingDraft((current) => ({ ...current, csl_style_id: event.target.value }))}><option value="china-national-standard-gb-t-7714-2015-author-date">GB/T 7714</option><option value="american-sociological-association">ASA</option><option value="chicago-author-date">Chicago</option>{formattingDraft.csl_style_id.startsWith('custom-') ? <option value={formattingDraft.csl_style_id}>自定义 CSL</option> : null}</select></label>
+                <label>引用语言<select className="qx-field-control" data-document-field aria-label="引用语言" value={formattingDraft.locale} onChange={(event) => setFormattingDraft((current) => ({ ...current, locale: event.target.value }))}><option value="zh-CN">简体中文</option><option value="en-US">English (US)</option></select></label>
                 <label className="qx-field-control document-formatting__file">导入 .csl<input aria-label="导入 CSL 样式" type="file" accept=".csl,application/xml,text/xml" onChange={(event) => void importCsl(event.target.files?.[0])} /></label>
                 <label className="qx-field-control document-formatting__file">导入模板 CSS<input aria-label="导入模板 CSS" type="file" accept=".css,text/css" onChange={(event) => void importPrintCss(event.target.files?.[0])} /></label>
-                <button className="qx-tool-control" type="button" disabled={cannotUseSavedActions} onClick={() => void applyFormatting()}>应用格式并形成新版本</button>
+                <button className="qx-tool-control" data-document-action="primary" type="button" disabled={cannotUseSavedActions} onClick={() => void applyFormatting()}>应用格式并形成新版本</button>
               </section>
               {!wholeDocument ? <RecoverableResearchEditor editor={editor} scope={`${document.document_id}:${activeSectionId}`} /> : null}
               {activeSection?.citation_refs?.length ? <aside className="document-citations" aria-label="结构化引用">
@@ -1359,13 +1359,13 @@ export function ResearchDocumentWorkbench({
               </div>
               {restoreFailure ? <p className="document-boundary" role="alert">{restoreFailure}</p> : null}
               <details className="document-versions">
-                <summary>{historyCopy.title(historyStatus === 'ready' ? versions.length : undefined)}</summary>
+                <summary data-document-action="disclosure">{historyCopy.title(historyStatus === 'ready' ? versions.length : undefined)}</summary>
                 {historyStatus === 'pending' ? <p role="status">{historyCopy.loading}</p> : null}
                 {historyStatus === 'unavailable' ? <p role="status">{historyCopy.unavailable}</p> : null}
                 <ol>
                   {(versions.length ? versions : [document]).map((version) => <li key={version.version}>
                     <span>v{version.version} · {version.actor}</span>
-                    <button type="button" disabled={version.version === document.version} onClick={() => void restoreVersion(version.version)}>{version.version === document.version ? historyCopy.current : historyCopy.restore}</button>
+                    <button type="button" data-document-action="quiet" disabled={version.version === document.version} onClick={() => void restoreVersion(version.version)}>{version.version === document.version ? historyCopy.current : historyCopy.restore}</button>
                   </li>)}
                 </ol>
               </details>

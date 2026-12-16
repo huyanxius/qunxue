@@ -63,11 +63,11 @@ export function M5ExportPanel({ confirmed, gateReady, saveState, feedbackScope, 
       </div>
       <p>{copy.description}</p>
       <div className="m5-panel-actions">
-        <button type="button" className="m5-secondary-button" disabled={!ready || busyFormat !== null} onClick={() => void exportAs('markdown')}>
+        <button type="button" data-document-action="secondary" disabled={!ready || busyFormat !== null} onClick={() => void exportAs('markdown')}>
           {busyFormat === 'markdown' ? <CircleNotchIcon className="m5-spin" aria-hidden="true" /> : <FileTextIcon aria-hidden="true" />}
           {copy.download.markdown}
         </button>
-        <button type="button" className="m5-primary-button" disabled={!ready || busyFormat !== null} onClick={() => void exportAs('json')}>
+        <button type="button" data-document-action="primary" disabled={!ready || busyFormat !== null} onClick={() => void exportAs('json')}>
           {busyFormat === 'json' ? <CircleNotchIcon className="m5-spin" aria-hidden="true" /> : <FileTsIcon aria-hidden="true" />}
           {copy.download.json}
         </button>

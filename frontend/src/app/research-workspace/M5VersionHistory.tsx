@@ -79,7 +79,7 @@ export function M5VersionHistory({ currentVersion, versions, restoreDisabled = f
                 {version.restoredFromVersion && <em>{copy.restoredFrom(version.restoredFromVersion)}</em>}
               </div>
               {!current && (
-                <button type="button" className="m5-quiet-button" disabled={restoreDisabled || busyVersion !== null} onClick={() => void restore(version.version)} aria-label={copy.restore(version.version)}>
+                <button type="button" data-document-action="quiet" disabled={restoreDisabled || busyVersion !== null} onClick={() => void restore(version.version)} aria-label={copy.restore(version.version)}>
                   {busyVersion === version.version
                     ? <CircleNotchIcon className="m5-spin" aria-hidden="true" />
                     : <ArrowCounterClockwiseIcon aria-hidden="true" />}

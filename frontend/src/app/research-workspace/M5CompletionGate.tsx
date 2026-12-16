@@ -116,12 +116,12 @@ export function M5CompletionGate({ gate, saveState, busy = false, error, version
       )}
 
       <div className="m5-panel-actions">
-        <button type="button" className="m5-primary-button" disabled={!canConfirm} onClick={() => void confirm()}>
+        <button type="button" data-document-action="primary" disabled={!canConfirm} onClick={() => void confirm()}>
           {isBusy && <CircleNotchIcon className="m5-spin" aria-hidden="true" />}
           {isCompleted ? completedLabel : copy.confirm}
         </button>
         {(verification === 'failed' || verification === 'outdated') && onRetryVerification ? (
-          <button type="button" className="m5-secondary-button" onClick={onRetryVerification}>{copy.recheck}</button>
+          <button type="button" data-document-action="secondary" onClick={onRetryVerification}>{copy.recheck}</button>
         ) : null}
       </div>
       <p className="m5-live-message" role="status" aria-live="polite">

@@ -190,11 +190,11 @@ export function M5ResearchDeliveryController({
 
   if (failure && verification === null) {
     return (
-      <section className="m5-delivery-stack" role="alert">
+      <section className="m5-delivery-stack" data-document-controls="delivery" role="alert">
         <strong>{readCopy.unavailable}</strong>
         <p>{readCopy.guidance}</p>
         <p>{failure}</p>
-        <button type="button" className="m5-secondary-button" onClick={retry}>{readCopy.retry}</button>
+        <button type="button" data-document-action="secondary" onClick={retry}>{readCopy.retry}</button>
       </section>
     )
   }
