@@ -12,7 +12,6 @@ from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -82,6 +81,7 @@ from qunxue_api.adapters.sqlite.durable_billing import DurableBilling
 from qunxue_api.adapters.sqlite.frontier_repository import SqliteFrontierStore
 from qunxue_api.adapters.sqlite.identity_repository import SqliteIdentityRepository
 from qunxue_api.adapters.sqlite.knowledge_catalog import SqliteKnowledgeCatalog
+from qunxue_api.adapters.sqlite.material_ingestion_dispatch import MaterialIngestionDispatch
 from qunxue_api.adapters.sqlite.material_vector_cache import SqliteMaterialVectorCache
 from qunxue_api.adapters.sqlite.memory_learning_repository import SqliteMemoryLearningRepository
 from qunxue_api.adapters.sqlite.professional_material_repository import (
@@ -231,7 +231,6 @@ from qunxue_api.modules.research_intake import (
     ResearchTaskNotFound,
     ResearchTaskService,
 )
-from qunxue_api.modules.research_materials import MaterialParseError
 from qunxue_api.modules.research_method import MethodPlanService
 from qunxue_api.modules.shared_knowledge import (
     SharedKnowledgeForbidden,
@@ -700,71 +699,11 @@ def create_app(
 
     app.state.research_material_application_scope = research_material_application_scope
 
-    def process_research_material_ingestion(job_id: UUID) -> None:
-        try:
-            with research_material_application_scope() as application:
-                application.process_ingestion(job_id)
-        except MaterialParseError:
-            logger.info(
-                "research material ingestion needs user action",
-                extra={"job_id": str(job_id)},
-            )
-        except Exception:
-            logger.exception(
-                "research material ingestion attempt failed",
-                extra={"job_id": str(job_id)},
-            )
-
-    @asynccontextmanager
-    async def research_material_ingestion_lifespan():
-        max_workers = 2
-        executor = ThreadPoolExecutor(
-            max_workers=max_workers,
-            thread_name_prefix="qunxue-material-ingestion",
-        )
-        loop = asyncio.get_running_loop()
-        in_flight: set[UUID] = set()
-
-        def schedule_research_material_ingestion(job_id: UUID) -> None:
-            # SQLite holds work that cannot start in this lifespan yet.
-            if job_id in in_flight or len(in_flight) >= max_workers:
-                return
-            future = executor.submit(process_research_material_ingestion, job_id)
-            in_flight.add(job_id)
-            future.add_done_callback(
-                lambda _future: loop.call_soon_threadsafe(in_flight.discard, job_id)
-            )
-
-        def recoverable_ingestions() -> tuple[UUID, ...]:
-            with research_material_application_scope() as application:
-                return application.recoverable_ingestion_ids(limit=max_workers)
-
-        async def schedule_recoverable_ingestions() -> None:
-            if len(in_flight) >= max_workers:
-                return
-            for job_id in await asyncio.to_thread(recoverable_ingestions):
-                schedule_research_material_ingestion(job_id)
-
-        async def poll_ingestions() -> None:
-            while True:
-                await asyncio.sleep(1)
-                try:
-                    await schedule_recoverable_ingestions()
-                except SQLAlchemyError:
-                    logger.exception("research material ingestion scan failed")
-
-        try:
-            await schedule_recoverable_ingestions()
-            poll_task = asyncio.create_task(poll_ingestions(), name="qunxue-material-ingestion")
-            try:
-                yield schedule_research_material_ingestion
-            finally:
-                poll_task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await poll_task
-        finally:
-            # Drain the attempts already submitted. SQLite retains retries for the next lifespan.
-            await asyncio.to_thread(executor.shutdown, wait=True, cancel_futures=False)
+    research_material_ingestion_lifespan = MaterialIngestionDispatch(
+        scope=research_material_application_scope,
+        executor_factory=ThreadPoolExecutor,
+        logger=logger,
+    ).lifespan
 
     @contextmanager
     def professional_materials_application_scope() -> Iterator[ProfessionalMaterialsApplication]:
