@@ -1,0 +1,14 @@
+/* Use shared tab behavior without adding another layout row inside the inspector. */
+.qx-reader__collaboration-tab-scope[data-slot='tabs'] {
+  display: contents;
+}
+
+.qx-reader__collaboration-tab-scope .qx-reader__panel-tabs[data-slot='tabs-list'] {
+  align-items: stretch;
+  justify-content: flex-start;
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+}
