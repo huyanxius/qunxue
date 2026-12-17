@@ -1,5 +1,7 @@
 import { useReducedMotion } from '../../styles/useReducedMotion'
 import type { MaterialsSharedUi } from '../../ui'
+import { CodedDocumentCollaborationTabs } from './CodedDocumentCollaborationTabs'
+import { initialReaderViews, updateReaderViews } from './readerViewNavigation'
 import { DocumentWorkspace, DocumentWorkspaceToolbar, DocumentOutline, DocumentSearch, DocumentSourceView, DocumentSourceSegment } from './DocumentWorkspace'
 import {
   ArrowLeftIcon,
@@ -28,9 +30,11 @@ import {
   XIcon,
 } from '@phosphor-icons/react'
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type CSSProperties,
@@ -108,7 +112,6 @@ export type MaterialReaderViewProps = {
   readonly onDecideMemo?: (memoId: string, decision: Extract<AnalysisRecordStatus, 'confirmed' | 'rejected'>, reason: string) => Promise<void>
 }
 
-type ReaderInspectorMode = 'empty' | 'evidence' | 'code' | 'retrieved'
 type ContextMenuState = { readonly x: number; readonly y: number; readonly segmentId: string; readonly annotationId: string | null }
 type RetrievalRow = {
   readonly annotation: AnalysisAnnotation
@@ -229,16 +232,16 @@ export function CodedDocumentWorkbench({
   onDecideMemo,
 }: MaterialReaderViewProps) {
   const reducedMotion = useReducedMotion()
-  const [panel, setPanel] = useState<'evidence' | 'analysis' | 'agent'>('evidence')
+  const [views, dispatchView] = useReducer(updateReaderViews, initialReaderViews)
+  const { inspectorMode, selectedAnnotationId, selectedCodeId, sidebarTab } = views
+  const panel = (views.panel === 'analysis' && !analysisPanel) || (views.panel === 'agent' && !agentPanel) ? 'evidence' : views.panel
+  const inspectorRef = useRef<HTMLElement | null>(null)
+  const evidenceTabRef = useRef<HTMLButtonElement | null>(null)
   const frameRef = useRef<HTMLElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const [narrow, setNarrow] = useState(false)
   const [viewMode, setViewMode] = useState<'source' | 'coding'>(annotations.length ? 'coding' : 'source')
-  const [sidebarTab, setSidebarTab] = useState<'chapters' | 'codes'>('chapters')
-  const [inspectorMode, setInspectorMode] = useState<ReaderInspectorMode>('empty')
   const [activeCodeIds, setActiveCodeIds] = useState<string[]>([])
-  const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null)
-  const [selectedCodeId, setSelectedCodeId] = useState<string | null>(null)
   const [hoveredAnnotationId, setHoveredAnnotationId] = useState<string | null>(null)
   const [codeFilterOpen, setCodeFilterOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
@@ -302,10 +305,6 @@ export function CodedDocumentWorkbench({
 
   const codeParentById = useMemo(() => new Map(codebook.map((entry) => [entry.code_id, entry.parent_code_id])), [codebook])
 
-  useEffect(() => {
-    if (selectedAnnotationId || selectedCodeId) setPanel('evidence')
-  }, [selectedAnnotationId, selectedCodeId])
-
   const selectedMemos = useMemo(() => {
     if (!selectedAnnotation) return []
     return memos.filter((memo) => memo.annotation_ids.includes(selectedAnnotation.annotation_id))
@@ -329,12 +328,12 @@ export function CodedDocumentWorkbench({
 
   useEffect(() => {
     if (annotations.length && viewMode === 'source') setViewMode('coding')
-    if (!annotations.some((annotation) => annotation.annotation_id === selectedAnnotationId)) {
-      setSelectedAnnotationId(null)
-      if (inspectorMode === 'evidence') setInspectorMode('empty')
+    const staleAnnotationId = selectedAnnotationId && !annotations.some((annotation) => annotation.annotation_id === selectedAnnotationId) ? selectedAnnotationId : null
+    const staleCodeId = selectedCodeId && !codes.some((code) => code.code_id === selectedCodeId) ? selectedCodeId : null
+    if (staleAnnotationId || staleCodeId) {
+      dispatchView({ type: 'discard-stale-selection', annotationId: staleAnnotationId, codeId: staleCodeId })
     }
-    if (!codes.some((code) => code.code_id === selectedCodeId)) setSelectedCodeId(null)
-  }, [annotations, codes, inspectorMode, selectedAnnotationId, selectedCodeId, viewMode])
+  }, [annotations, codes, selectedAnnotationId, selectedCodeId, viewMode])
 
   useEffect(() => {
     const frame = frameRef.current
@@ -364,6 +363,14 @@ export function CodedDocumentWorkbench({
     pendingScrollSegmentId.current = null
   }, [page, segments, selectedSegmentId])
 
+  const showRetrieval = useCallback((fromShortcut = false) => {
+    // Do not leave keyboard focus inside a collaboration panel this command will hide.
+    if (fromShortcut && panel !== 'evidence' && inspectorRef.current?.contains(document.activeElement)) {
+      evidenceTabRef.current?.focus()
+    }
+    dispatchView({ type: 'show-retrieval' })
+  }, [panel])
+
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -372,11 +379,7 @@ export function CodedDocumentWorkbench({
         else if (codeFilterOpen) setCodeFilterOpen(false)
         else if (codeComposerOpen) setCodeComposerOpen(false)
         else if (memoComposerOpen) setMemoComposerOpen(false)
-        else if (inspectorMode !== 'empty') {
-          setInspectorMode('empty')
-          setSelectedAnnotationId(null)
-          setSelectedCodeId(null)
-        }
+        else if (inspectorMode !== 'empty') dispatchView({ type: 'close-inspector', clear: 'selection' })
         return
       }
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLocaleLowerCase() === 'f') {
@@ -384,22 +387,22 @@ export function CodedDocumentWorkbench({
         onToggleSearch()
       }
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLocaleLowerCase() === 'r') {
+        const focused = document.activeElement
+        if (event.defaultPrevented || (focused && focused !== document.body && !frameRef.current?.contains(focused))) return
         event.preventDefault()
-        setInspectorMode('retrieved')
-        setSelectedAnnotationId(null)
-        setSelectedCodeId(null)
+        showRetrieval(true)
       }
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && /^[1-9]$/.test(event.key)) {
         const code = visibleCodes[Number(event.key) - 1]
         if (!code) return
         event.preventDefault()
         setActiveCodeIds([code.code_id])
-        setSidebarTab('codes')
+        dispatchView({ type: 'choose-sidebar', tab: 'codes' })
       }
     }
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)
-  }, [codeComposerOpen, codeFilterOpen, contextMenu, exportOpen, inspectorMode, memoComposerOpen, onToggleSearch, visibleCodes])
+  }, [codeComposerOpen, codeFilterOpen, contextMenu, exportOpen, inspectorMode, memoComposerOpen, onToggleSearch, showRetrieval, visibleCodes])
 
   const identity = [
     material.materialKind ? materialKindLabel(material.materialKind) : materialMediaLabel(material.mediaType, material.filename),
@@ -447,14 +450,11 @@ export function CodedDocumentWorkbench({
   }
 
   function selectAnnotation(annotation: AnalysisAnnotation, segment?: ResearchMaterialSegment) {
-    setSelectedAnnotationId(annotation.annotation_id)
-    setSelectedCodeId(codeLabelsFor(annotation)[0]?.code_id ?? null)
-    setInspectorMode('evidence')
+    dispatchView({ type: 'show-annotation', annotationId: annotation.annotation_id, codeId: codeLabelsFor(annotation)[0]?.code_id ?? null })
     if (segment) (onLocateSegment ?? onSelectSegment)(segment)
   }
 
   function jumpToRetrieved(row: RetrievalRow) {
-    setInspectorMode('evidence')
     pendingScrollSegmentId.current = row.segment.segmentId
     selectAnnotation(row.annotation, row.segment)
   }
@@ -499,7 +499,12 @@ export function CodedDocumentWorkbench({
 
   function openContextMenu(event: ReactMouseEvent, segmentId: string, annotationId: string | null = null) {
     event.preventDefault()
-    setContextMenu({ x: event.clientX, y: event.clientY, segmentId, annotationId })
+    // The enclosing source row has a generic menu; preserve a valid stripe's exact annotation.
+    const ownsAnnotation = annotationId !== null && annotations.some((item) =>
+      item.annotation_id === annotationId && item.segment_id === segmentId,
+    )
+    if (ownsAnnotation) event.stopPropagation()
+    setContextMenu({ x: event.clientX, y: event.clientY, segmentId, annotationId: ownsAnnotation ? annotationId : null })
   }
 
   async function copyLocator(annotation: AnalysisAnnotation | null, segment: ResearchMaterialSegment | null) {
@@ -653,7 +658,7 @@ export function CodedDocumentWorkbench({
         return (
           <li className={`qx-code-node${active ? ' is-active' : ''}${selected ? ' is-selected' : ''}`} key={code.code_id} style={{ '--code-depth': depth } as CSSProperties}>
             <button type="button" className="qx-code-node__activate" aria-label={`${active ? '停用' : '激活'}代码 ${code.label}`} aria-pressed={active} onClick={() => setActiveCodeIds((current) => active ? current.filter((id) => id !== code.code_id) : [...current, code.code_id])}><span className="qx-code-node__swatch" style={{ '--code-color': effectiveCodeColor(code, index) } as CSSProperties} aria-hidden="true" /></button>
-            <button type="button" className="qx-code-node__label" aria-current={selected || undefined} onClick={() => { setSelectedCodeId(code.code_id); setInspectorMode('code') }}><span>{depth ? <CaretRightIcon size={11} aria-hidden="true" /> : null}{code.label}</span><small>{code.annotation_ids.length}</small></button>
+            <button type="button" className="qx-code-node__label" aria-current={selected || undefined} onClick={() => dispatchView({ type: 'show-code', codeId: code.code_id })}><span>{depth ? <CaretRightIcon size={11} aria-hidden="true" /> : null}{code.label}</span><small>{code.annotation_ids.length}</small></button>
           </li>
         )
       })}</ul> : <p className="qx-reader__sidebar-empty">完成第一条片段标记后，代码会出现在这里。</p>}
@@ -675,8 +680,8 @@ export function CodedDocumentWorkbench({
       ) : (
         <>
           <div className="qx-reader__sidebar-tabs" role="tablist" aria-label="材料导航视图">
-            <button type="button" role="tab" aria-selected={sidebarTab === 'chapters'} onClick={() => setSidebarTab('chapters')}>{chaptersLabel}</button>
-            <button type="button" role="tab" aria-selected={sidebarTab === 'codes'} onClick={() => setSidebarTab('codes')}>{codesLabel}</button>
+            <button type="button" role="tab" aria-selected={sidebarTab === 'chapters'} onClick={() => dispatchView({ type: 'choose-sidebar', tab: 'chapters' })}>{chaptersLabel}</button>
+            <button type="button" role="tab" aria-selected={sidebarTab === 'codes'} onClick={() => dispatchView({ type: 'choose-sidebar', tab: 'codes' })}>{codesLabel}</button>
           </div>
           {sidebarTab === 'chapters' ? chapters : codeTree}
         </>
@@ -712,7 +717,7 @@ export function CodedDocumentWorkbench({
             <button type="button" aria-pressed={viewMode === 'coding'} onClick={() => setViewMode('coding')}>编码视图<span>{annotations.length}</span></button>
           </div>
             <button type="button" className="qx-reader__tool-button" aria-expanded={codeFilterOpen} onClick={() => setCodeFilterOpen((open) => !open)}><TagIcon size={15} aria-hidden="true" />筛选{activeCodeIds.length ? ` ${activeCodeIds.length}` : ''}</button>
-          <button type="button" className={`qx-reader__tool-button${inspectorMode === 'retrieved' ? ' is-active' : ''}`} aria-pressed={inspectorMode === 'retrieved'} title="检索编码片段（⌘⇧R）" onClick={() => { setPanel('evidence'); setInspectorMode('retrieved'); setSelectedAnnotationId(null); setSelectedCodeId(null) }}><ListBulletsIcon size={15} aria-hidden="true" />检索<span>{retrievalRows.length}</span></button>
+          <button type="button" className={`qx-reader__tool-button${inspectorMode === 'retrieved' ? ' is-active' : ''}`} aria-pressed={inspectorMode === 'retrieved'} title="检索编码片段（⌘⇧R）" onClick={() => showRetrieval()}><ListBulletsIcon size={15} aria-hidden="true" />检索<span>{retrievalRows.length}</span></button>
           <div className="qx-reader__export-wrap">
             <button type="button" className="qx-reader__tool-button" aria-expanded={exportOpen} onClick={() => setExportOpen((open) => !open)}><DownloadSimpleIcon size={15} aria-hidden="true" />导出</button>
             {exportOpen ? (
@@ -761,7 +766,7 @@ export function CodedDocumentWorkbench({
       <div className={`qx-reader__body${outlineOpen ? ' is-outline-open' : ''}${inspectorMode !== 'empty' || panel !== 'evidence' ? ' has-inspector' : ''}`}>
         {sharedUi ? (
           <sharedUi.Tabs asChild value={sidebarTab} onValueChange={(value) => {
-            if (value === 'chapters' || value === 'codes') setSidebarTab(value)
+            if (value === 'chapters' || value === 'codes') dispatchView({ type: 'choose-sidebar', tab: value })
           }}>
             {sidebar}
           </sharedUi.Tabs>
@@ -785,25 +790,32 @@ export function CodedDocumentWorkbench({
                         return <button type="button" key={`${annotation.annotation_id}:${code.code_id}`} className={`qx-stripe${code.status === 'candidate' ? ' is-candidate' : ''}${code.status === 'rejected' ? ' is-rejected' : ''}${current ? ' is-current' : ''}`} style={{ '--code-color': effectiveCodeColor(code, codeIndexGlobal >= 0 ? codeIndexGlobal : codeIndex) } as CSSProperties} aria-label={`${code.label} · ${statusLabel[code.status]}`} title={`${code.label} · ${statusLabel[code.status]} · ${annotationLocator(annotation)}`} onMouseEnter={() => setHoveredAnnotationId(annotation.annotation_id)} onMouseLeave={() => setHoveredAnnotationId(null)} onClick={(event) => { event.stopPropagation(); selectAnnotation(annotation, segment) }} onDoubleClick={(event) => { event.stopPropagation(); selectAnnotation(annotation, segment); if (onCreateMemo) setMemoComposerOpen(true) }} onContextMenu={(event) => openContextMenu(event, segment.segmentId, annotation.annotation_id)}><span className="qx-stripe__bar" aria-hidden="true" />{showCodeNames ? <span className="qx-stripe__label">{code.label}</span> : null}</button>
                       })
                     }) : null}
-                    {codedAnnotations.some((annotation) => memos.some((memo) => memo.annotation_ids.includes(annotation.annotation_id))) ? <button type="button" className="qx-segment__memo-marker" aria-label="查看此段备忘" title="此段有备忘" onClick={(event) => { event.stopPropagation(); selectAnnotation(codedAnnotations[0], segment); setInspectorMode('evidence') }}><NoteIcon size={14} aria-hidden="true" /></button> : null}
+                    {codedAnnotations.some((annotation) => memos.some((memo) => memo.annotation_ids.includes(annotation.annotation_id))) ? <button type="button" className="qx-segment__memo-marker" aria-label="查看此段备忘" title="此段有备忘" onClick={(event) => { event.stopPropagation(); selectAnnotation(codedAnnotations[0], segment) }}><NoteIcon size={14} aria-hidden="true" /></button> : null}
                 </>}>{renderCodedText(segment, codedAnnotations)}</DocumentSourceSegment>
               )
             })}
         </DocumentSourceView>
 
-        <aside className={`qx-reader__inspector${agentPanel ? ' is-integrated' : ''}`} aria-label={agentPanel ? '编码协作侧栏' : inspectorMode === 'retrieved' ? '检索编码片段' : '编码证据检查器'}>
-          {agentPanel || analysisPanel ? <div className="qx-reader__panel-tabs" role="tablist" aria-label="编码协作工具">
-            {(['evidence', 'analysis', 'agent'] as const).filter((id) => id === 'evidence' || (id === 'analysis' ? analysisPanel : agentPanel)).map((id) => <button key={id} type="button" role="tab" id={`coding-tab-${id}`} aria-controls={`coding-panel-${id}`} aria-selected={panel === id} onClick={() => setPanel(id)}>{id === 'evidence' ? '证据' : id === 'analysis' ? '分析' : 'Agent'}</button>)}
-          </div> : null}
+        <aside ref={inspectorRef} className={`qx-reader__inspector${agentPanel ? ' is-integrated' : ''}`} aria-label={agentPanel ? '编码协作侧栏' : inspectorMode === 'retrieved' ? '检索编码片段' : '编码证据检查器'}>
+          {agentPanel || analysisPanel ? (
+            <CodedDocumentCollaborationTabs
+              value={panel}
+              hasAnalysis={Boolean(analysisPanel)}
+              hasAgent={Boolean(agentPanel)}
+              evidenceRef={evidenceTabRef}
+              onSelect={(next) => dispatchView({ type: 'choose-panel', panel: next })}
+            />
+          ) : null}
+          {/* Keep every collaboration panel mounted so tab changes never lose unsaved input. */}
           <div role="tabpanel" id="coding-panel-evidence" aria-labelledby={agentPanel || analysisPanel ? "coding-tab-evidence" : undefined} className="qx-reader__panel-content" hidden={panel !== 'evidence'} aria-label={inspectorMode === 'retrieved' ? '检索编码片段' : '编码证据检查器'}>
           {inspectorMode === 'retrieved' ? (
             <div className="qx-retrieved">
-              <header className="qx-inspector__head"><div><span className="qx-eyebrow">RETRIEVED SEGMENTS</span><strong>检索编码片段</strong><small>{retrievalRows.length} 条结果 · 点击来源回到原文</small></div><button type="button" className="qx-icon-button" aria-label="关闭检索结果" onClick={() => setInspectorMode('empty')}><XIcon size={16} aria-hidden="true" /></button></header>
+              <header className="qx-inspector__head"><div><span className="qx-eyebrow">RETRIEVED SEGMENTS</span><strong>检索编码片段</strong><small>{retrievalRows.length} 条结果 · 点击来源回到原文</small></div><button type="button" className="qx-icon-button" aria-label="关闭检索结果" onClick={() => dispatchView({ type: 'close-inspector', clear: 'nothing' })}><XIcon size={16} aria-hidden="true" /></button></header>
               <div className="qx-retrieved__controls"><label><span className="sr-only">结果排序</span><select value={retrievalSort} onChange={(event) => setRetrievalSort(event.target.value as typeof retrievalSort)}><option value="document">按材料顺序</option><option value="code">按代码</option></select></label><div role="group" aria-label="结果视图"><button type="button" aria-pressed={retrievalLayout === 'list'} onClick={() => setRetrievalLayout('list')}><ListBulletsIcon size={14} aria-hidden="true" /></button><button type="button" aria-pressed={retrievalLayout === 'table'} onClick={() => setRetrievalLayout('table')}><DotsThreeIcon size={14} aria-hidden="true" /></button></div></div>
               {retrievalRows.length ? <div className={`qx-retrieved__list${retrievalLayout === 'table' ? ' is-table' : ''}`}>{retrievalRows.map((row) => <article key={row.annotation.annotation_id}><button type="button" className="qx-retrieved__source" onClick={() => jumpToRetrieved(row)}><span>{annotationLocator(row.annotation)}</span><ArrowSquareOutIcon size={14} aria-hidden="true" /></button><blockquote>{row.annotation.quote || row.segment.text}</blockquote><div className="qx-retrieved__codes">{row.labels.length ? row.labels.map((label) => <span key={label}>{label}</span>) : <span className="is-muted">待命名标记</span>}</div><small>{row.annotation.note || '没有片段备注'}</small></article>)}</div> : <p className="qx-reader__sidebar-empty">当前筛选没有可检索的编码片段。</p>}
             </div>
           ) : inspectorMode === 'code' && selectedCode ? (
-            <div className="qx-code-inspector"><header className="qx-inspector__head"><div><span className="qx-eyebrow">CODE SYSTEM</span><strong>{selectedCode.label}</strong><small>{selectedCode.annotation_ids.length} 条片段 · {statusLabel[selectedCode.status]}</small></div><button type="button" className="qx-icon-button" aria-label="关闭代码详情" onClick={() => setInspectorMode('empty')}><XIcon size={16} aria-hidden="true" /></button></header><section className="qx-inspector__section"><h3>代码定义</h3><p>{selectedCode.definition || '尚未填写代码定义。'}</p><dl><div><dt>来源</dt><dd>{selectedCode.source === 'agent' ? 'Agent 候选' : '研究者建立'}</dd></div><div><dt>理由</dt><dd>{selectedCode.rationale || '未记录'}</dd></div></dl></section>{selectedCodebook ? <section className="qx-inspector__section"><h3>纳入 / 排除规则</h3><div className="qx-rule-list"><strong>纳入</strong>{selectedCodebook.inclusion_rules.length ? <ul>{selectedCodebook.inclusion_rules.map((rule) => <li key={rule}>{rule}</li>)}</ul> : <span>未设置</span>}<strong>排除</strong>{selectedCodebook.exclusion_rules.length ? <ul>{selectedCodebook.exclusion_rules.map((rule) => <li key={rule}>{rule}</li>)}</ul> : <span>未设置</span>}</div></section> : null}<section className="qx-inspector__section"><h3>相关片段</h3><div className="qx-code-inspector__links">{annotations.filter((annotation) => selectedCode.annotation_ids.includes(annotation.annotation_id)).map((annotation) => <button type="button" key={annotation.annotation_id} onClick={() => { const segment = allSegments.find((item) => item.segmentId === annotation.segment_id); selectAnnotation(annotation, segment) }}>{annotation.quote || '整段标记'}<small>{annotationLocator(annotation)}</small></button>)}</div></section>{selectedCode.status === 'candidate' && onDecideCode ? <footer className="qx-inspector__actions"><button type="button" disabled={Boolean(busyAction)} onClick={() => void decideCode(selectedCode, 'rejected')}><XCircleIcon size={15} aria-hidden="true" />拒绝候选</button><button type="button" className="is-primary" disabled={Boolean(busyAction)} onClick={() => void decideCode(selectedCode, 'confirmed')}><CheckIcon size={15} aria-hidden="true" />确认编码</button></footer> : null}</div>
+            <div className="qx-code-inspector"><header className="qx-inspector__head"><div><span className="qx-eyebrow">CODE SYSTEM</span><strong>{selectedCode.label}</strong><small>{selectedCode.annotation_ids.length} 条片段 · {statusLabel[selectedCode.status]}</small></div><button type="button" className="qx-icon-button" aria-label="关闭代码详情" onClick={() => dispatchView({ type: 'close-inspector', clear: 'nothing' })}><XIcon size={16} aria-hidden="true" /></button></header><section className="qx-inspector__section"><h3>代码定义</h3><p>{selectedCode.definition || '尚未填写代码定义。'}</p><dl><div><dt>来源</dt><dd>{selectedCode.source === 'agent' ? 'Agent 候选' : '研究者建立'}</dd></div><div><dt>理由</dt><dd>{selectedCode.rationale || '未记录'}</dd></div></dl></section>{selectedCodebook ? <section className="qx-inspector__section"><h3>纳入 / 排除规则</h3><div className="qx-rule-list"><strong>纳入</strong>{selectedCodebook.inclusion_rules.length ? <ul>{selectedCodebook.inclusion_rules.map((rule) => <li key={rule}>{rule}</li>)}</ul> : <span>未设置</span>}<strong>排除</strong>{selectedCodebook.exclusion_rules.length ? <ul>{selectedCodebook.exclusion_rules.map((rule) => <li key={rule}>{rule}</li>)}</ul> : <span>未设置</span>}</div></section> : null}<section className="qx-inspector__section"><h3>相关片段</h3><div className="qx-code-inspector__links">{annotations.filter((annotation) => selectedCode.annotation_ids.includes(annotation.annotation_id)).map((annotation) => <button type="button" key={annotation.annotation_id} onClick={() => { const segment = allSegments.find((item) => item.segmentId === annotation.segment_id); selectAnnotation(annotation, segment) }}>{annotation.quote || '整段标记'}<small>{annotationLocator(annotation)}</small></button>)}</div></section>{selectedCode.status === 'candidate' && onDecideCode ? <footer className="qx-inspector__actions"><button type="button" disabled={Boolean(busyAction)} onClick={() => void decideCode(selectedCode, 'rejected')}><XCircleIcon size={15} aria-hidden="true" />拒绝候选</button><button type="button" className="is-primary" disabled={Boolean(busyAction)} onClick={() => void decideCode(selectedCode, 'confirmed')}><CheckIcon size={15} aria-hidden="true" />确认编码</button></footer> : null}</div>
           ) : selectedAnnotation ? (
             <div className="qx-evidence-inspector">
               <header className="qx-inspector__head">
@@ -812,7 +824,7 @@ export function CodedDocumentWorkbench({
                   <strong>编码证据</strong>
                   <small>{annotationLocator(selectedAnnotation)}</small>
                 </div>
-                <button type="button" className="qx-icon-button" aria-label="关闭编码证据" onClick={() => { setInspectorMode('empty'); setSelectedAnnotationId(null) }}><XIcon size={16} aria-hidden="true" /></button>
+                <button type="button" className="qx-icon-button" aria-label="关闭编码证据" onClick={() => dispatchView({ type: 'close-inspector', clear: 'annotation' })}><XIcon size={16} aria-hidden="true" /></button>
               </header>
               <section className="qx-inspector__quote">
                 <blockquote>{selectedAnnotation.quote || '整段标记'}</blockquote>
@@ -822,7 +834,7 @@ export function CodedDocumentWorkbench({
                 <h3>代码与状态</h3>
                 <div className="qx-reader__inspector-codes">
                   {codeLabelsFor(selectedAnnotation).length ? codeLabelsFor(selectedAnnotation).map((code) => (
-                    <button type="button" key={code.code_id} className={`${code.status === 'candidate' ? 'is-candidate' : ''}${selectedCodeId === code.code_id ? ' is-selected' : ''}`} onClick={() => { setSelectedCodeId(code.code_id); setInspectorMode('code') }}>
+                    <button type="button" key={code.code_id} className={`${code.status === 'candidate' ? 'is-candidate' : ''}${selectedCodeId === code.code_id ? ' is-selected' : ''}`} onClick={() => dispatchView({ type: 'show-code', codeId: code.code_id })}>
                       <i style={{ '--code-color': effectiveCodeColor(code, Math.max(0, visibleCodes.findIndex((item) => item.code_id === code.code_id))) } as CSSProperties} aria-hidden="true" />
                       {code.label}<small>{statusLabel[code.status]}</small>
                     </button>

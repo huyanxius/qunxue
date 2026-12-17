@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { CodedDocumentWorkbench } from './CodedDocumentWorkbench'
@@ -215,4 +215,131 @@ it('keeps the document and Agent draft mounted while switching the integrated in
   fireEvent.click(screen.getByRole('tab', { name: 'Agent' }))
   expect(draft).toHaveValue('保留我的编码讨论')
   expect(screen.getByRole('region', { name: '材料阅读台' })).toBeVisible()
+})
+
+it.each([
+  { from: '证据', platformKey: { ctrlKey: true } },
+  { from: '分析', platformKey: { ctrlKey: true } },
+  { from: 'Agent', platformKey: { metaKey: true } },
+])('opens keyboard retrieval from $from without remounting either draft', ({ from, platformKey }) => {
+  renderReader({
+    agentPanel: <textarea aria-label="Agent 草稿" />,
+    analysisPanel: <textarea aria-label="分析备忘草稿" />,
+  })
+  const tabs = within(screen.getByRole('tablist', { name: '编码协作工具' }))
+  const evidence = tabs.getByRole('tab', { name: '证据' })
+  fireEvent.click(tabs.getByRole('tab', { name: '分析' }))
+  const analysisDraft = screen.getByRole('textbox', { name: '分析备忘草稿' })
+  fireEvent.change(analysisDraft, { target: { value: '未提交的分析备忘' } })
+  fireEvent.click(tabs.getByRole('tab', { name: 'Agent' }))
+  const agentDraft = screen.getByRole('textbox', { name: 'Agent 草稿' })
+  fireEvent.change(agentDraft, { target: { value: '未发送的编码讨论' } })
+
+  const launchTab = tabs.getByRole('tab', { name: from })
+  fireEvent.click(launchTab)
+  act(() => { launchTab.focus() })
+  fireEvent.keyDown(launchTab, { key: 'R', shiftKey: true, ...platformKey })
+  expect(evidence).toHaveAttribute('aria-selected', 'true')
+  expect(evidence).toHaveFocus()
+  expect(screen.getByText('检索编码片段', { exact: true })).toBeVisible()
+  expect(screen.getByLabelText('分析备忘草稿')).toBe(analysisDraft)
+  expect(screen.getByLabelText('Agent 草稿')).toBe(agentDraft)
+  expect(analysisDraft).toHaveValue('未提交的分析备忘')
+  expect(agentDraft).toHaveValue('未发送的编码讨论')
+  fireEvent.click(screen.getByRole('button', { name: '关闭检索结果' }))
+  expect(screen.queryByText('检索编码片段', { exact: true })).not.toBeInTheDocument()
+  const list = screen.getByRole('tablist', { name: '编码协作工具' })
+  act(() => { tabs.getByRole('tab', { name: 'Agent' }).focus() })
+  const toolbar = screen.getByTitle('检索编码片段（⌘⇧R）')
+  act(() => { toolbar.focus() })
+  fireEvent.click(toolbar)
+  expect(toolbar).toHaveFocus()
+  expect(list).toHaveAttribute('tabindex', '-1')
+  expect(tabs.getAllByRole('tab').filter((tab) => tab.tabIndex === 0)).toEqual([evidence])
+  expect(tabs.getByRole('tab', { name: 'Agent' })).toHaveAttribute('tabindex', '-1')
+  expect(screen.getByText('检索编码片段', { exact: true })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '关闭检索结果' }))
+  expect(screen.getByLabelText('Agent 草稿')).toBe(agentDraft)
+  expect(screen.getByLabelText('分析备忘草稿')).toBe(analysisDraft)
+})
+
+it('shows already-selected evidence on another explicit inspect command', () => {
+  const locate = vi.fn()
+  renderReader({ onLocateSegment: locate, agentPanel: <textarea aria-label="Agent 草稿" />, analysisPanel: <div>分析面板</div> })
+  const tabs = within(screen.getByRole('tablist', { name: '编码协作工具' }))
+  const evidence = tabs.getByRole('tab', { name: '证据' })
+  const stripe = screen.getByRole('button', { name: '照护责任重组 · 已确认' })
+  fireEvent.click(stripe)
+  expect(evidence).toHaveAttribute('aria-selected', 'true')
+
+  for (const contextEvent of [{ button: 2, clientX: 25, clientY: 19 }, { button: 0, detail: 0 }]) {
+    fireEvent.click(tabs.getByRole('tab', { name: 'Agent' }))
+    expect(evidence).toHaveAttribute('aria-selected', 'false')
+    fireEvent.contextMenu(stripe, contextEvent)
+    fireEvent.click(screen.getByRole('menuitem', { name: '查看证据' }))
+    expect(evidence).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText('重新分配了照护责任', { exact: true, selector: '.qx-inspector__quote blockquote' })).toBeVisible()
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '关闭编码证据' }))
+    expect(screen.queryByText('重新分配了照护责任', { exact: true, selector: '.qx-inspector__quote blockquote' })).not.toBeInTheDocument()
+  }
+  expect(locate).toHaveBeenCalledTimes(3)
+  expect(locate).toHaveBeenLastCalledWith(segment)
+})
+
+it('keeps chapter selection independent of the collaboration tabs', () => {
+  const onSelectSegment = vi.fn()
+  const heading = { ...segment, kind: 'heading' as const, text: '访谈第一章' }
+  renderReader({
+    headings: [{ segment: heading, label: heading.text }],
+    onSelectSegment,
+    agentPanel: <textarea aria-label="Agent 草稿" defaultValue="保留讨论" />,
+    analysisPanel: <div>分析面板</div>,
+  })
+  const tabs = within(screen.getByRole('tablist', { name: '编码协作工具' }))
+  fireEvent.click(tabs.getByRole('tab', { name: 'Agent' }))
+  const draft = screen.getByRole('textbox', { name: 'Agent 草稿' })
+  fireEvent.click(screen.getByRole('button', { name: heading.text }))
+  expect(onSelectSegment).toHaveBeenCalledExactlyOnceWith(heading)
+  expect(tabs.getByRole('tab', { name: 'Agent' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('textbox', { name: 'Agent 草稿' })).toBe(draft)
+})
+
+it('does not capture retrieval keys while an unrelated editable region has focus', () => {
+  render(<>
+    <textarea aria-label="独立编辑区" defaultValue="另一个工作区的文本" />
+    {reader({ agentPanel: <div>Agent 对话内容</div>, analysisPanel: <div>分析面板</div> })}
+  </>)
+  const list = within(screen.getByRole('tablist', { name: '编码协作工具' }))
+  fireEvent.click(list.getByRole('tab', { name: '分析' }))
+  const outside = screen.getByRole('textbox', { name: '独立编辑区' })
+  act(() => { outside.focus() })
+  expect(fireEvent.keyDown(outside, { key: 'R', ctrlKey: true, shiftKey: true })).toBe(true)
+  expect(outside).toHaveFocus()
+  expect(outside).toHaveValue('另一个工作区的文本')
+  expect(list.getByRole('tab', { name: '分析' })).toHaveAttribute('aria-selected', 'true')
+  fireEvent.click(list.getByRole('tab', { name: '证据' }))
+  expect(screen.queryByText('检索编码片段', { exact: true })).not.toBeInTheDocument()
+})
+
+it('automatically selects the focused collaboration tab with arrows, Home and End', async () => {
+  renderReader({ agentPanel: <div>Agent 对话内容</div>, analysisPanel: <div>分析面板</div> })
+  const list = within(screen.getByRole('tablist', { name: '编码协作工具' }))
+  const evidence = list.getByRole('tab', { name: '证据' })
+  const analysis = list.getByRole('tab', { name: '分析' })
+  const agent = list.getByRole('tab', { name: 'Agent' })
+  act(() => { evidence.focus() })
+  expect(list.getAllByRole('tab').filter((button) => button.tabIndex === 0)).toHaveLength(1)
+  fireEvent.keyDown(evidence, { key: 'ArrowRight' })
+  await waitFor(() => {
+    expect(analysis).toHaveFocus()
+    expect(analysis).toHaveAttribute('aria-selected', 'true')
+  })
+  fireEvent.keyDown(analysis, { key: 'End' })
+  await waitFor(() => expect(agent).toHaveFocus())
+  expect(agent).toHaveAttribute('aria-selected', 'true')
+  fireEvent.keyDown(agent, { key: 'Home' })
+  await waitFor(() => expect(evidence).toHaveFocus())
+  expect(evidence).toHaveAttribute('aria-selected', 'true')
+  expect(list.getAllByRole('tab').filter((button) => button.tabIndex === 0)).toHaveLength(1)
 })
