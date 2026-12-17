@@ -186,6 +186,8 @@
 
 @media (max-width: 1000px) {
  .coding-workspace.course-reading-workspace .qx-reader__body { grid-template-columns: 0 minmax(0,1fr) 0; grid-template-rows: minmax(0,1fr); }
+ /* Both side panels overlay this grid, so the in-flow source must occupy its reading track. */
+ .coding-workspace.course-reading-workspace .qx-reader__body > .qx-reader__scroll { grid-column: 2; }
  .coding-workspace.course-reading-workspace .qx-reader__body .qx-reader__inspector.is-integrated { position: absolute; inset: 0 0 0 auto; width: min(360px, 90vw); grid-row: auto; max-height: none; }
 }
 
