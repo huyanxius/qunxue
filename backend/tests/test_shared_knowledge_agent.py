@@ -116,10 +116,22 @@ def test_revocation_blocks_bound_conversation_before_model_and_cannot_switch_in_
     assert len(runner.inputs) == 1
     client.cookies.clear()
     client.cookies.update(reader_cookies)
-    assert (
-        client.get(f"/api/agent/conversations/{execution.conversation.conversation_id}").status_code
-        == 200
-    )
+    history = client.get(f"/api/agent/conversations/{execution.conversation.conversation_id}")
+    assert history.status_code == 200
+    citation = history.json()["turns"][0]["assistant"]["citations"][0]
+    assert citation["deleted"] is True
+    assert citation.get("excerpt") is None
+    client.cookies.clear()
+    client.cookies.update(owner_cookies)
+    assert mutation(
+        client, "patch", f"/api/shared-knowledge-bases/{kb['id']}", json={"sharing_enabled": True}
+    ).is_success
+    client.cookies.clear()
+    client.cookies.update(reader_cookies)
+    restored = client.get(f"/api/agent/conversations/{execution.conversation.conversation_id}")
+    current = restored.json()["turns"][0]["assistant"]["citations"][0]
+    assert current["deleted"] is False
+    assert "QX-A17" in current["excerpt"]
 
 
 def test_foreign_user_cannot_select_unsubscribed_library(client):
@@ -187,12 +199,12 @@ def test_removed_document_is_not_replayed_as_model_history(client):
             idempotency_key=str(uuid4()),
         )
     assert "QX-A17" not in str(runner.inputs[-1])
-    assert (
-        client.get(f"/api/agent/conversations/{first.conversation.conversation_id}").json()[
-            "turns"
-        ][0]["assistant"]["content"]
-        == "资料中使用 QX-A17。"
-    )
+    history = client.get(f"/api/agent/conversations/{first.conversation.conversation_id}").json()
+    assistant = history["turns"][0]["assistant"]
+    assert assistant["content"] == "资料中使用 QX-A17。"
+    citation = assistant["citations"][0]
+    assert citation["deleted"] is True
+    assert "QX-A17" not in json.dumps(citation, ensure_ascii=False)
 
 
 def test_shared_turn_does_not_store_revocable_teacher_content_in_personal_memory(client):

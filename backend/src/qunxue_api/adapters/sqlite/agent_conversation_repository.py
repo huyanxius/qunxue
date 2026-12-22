@@ -143,6 +143,7 @@ class SqliteConversationRepository:
             for turn_id, run in completed_runs.items()
         }
         turns: list[AgentTurn] = []
+        shared_versions: set[tuple[str, str, str]] | None = None
         for index in range(0, len(messages), 2):
             user_row, assistant_row = messages[index : index + 2]
             if user_row.role != "user" or assistant_row.role != "assistant":
@@ -153,6 +154,17 @@ class SqliteConversationRepository:
                 assistant_row, raw_tool_summary,
                 attachments=selected, session=self._session, owner=row,
             )
+            # A withdrawn course source hides its excerpt, not the reader's saved answer.
+            if any(c.source_kind == "shared_material" for c in citations):
+                if shared_versions is None:
+                    shared_versions = _shared_versions(self._session, row)
+                citations = tuple(
+                    _redact_deleted_material_citation(c)
+                    if c.source_kind == "shared_material"
+                    and (c.knowledge_base_id, c.material_id, c.parse_id) not in shared_versions
+                    else c
+                    for c in citations
+                )
             tool_summary = _redact_deleted_material_traces(
                 raw_tool_summary,
                 unavailable_material_ids=unavailable_trace_material_ids,
@@ -858,6 +870,40 @@ def _citation(item: dict[str, object]) -> AgentCitation:
         deleted=bool(item.get("deleted", False)),
         knowledge_base_id=str(item["knowledge_base_id"]) if item.get("knowledge_base_id") else None,
     )
+
+
+def _shared_versions(session: Session, owner: AgentConversationRow) -> set[tuple[str, str, str]]:
+    """Read only current document IDs and parse versions, once per shared history."""
+    from qunxue_api.adapters.sqlite.shared_knowledge import (
+        SharedDocumentRow,
+        SharedKnowledgeDocumentRow,
+        SqliteSharedKnowledgeRepository,
+    )
+    from qunxue_api.modules.shared_knowledge import (
+        SharedKnowledgeService,
+        SharedKnowledgeUnavailable,
+    )
+
+    if not owner.reference_knowledge_base_id:
+        return set()
+    shared = SharedKnowledgeService(SqliteSharedKnowledgeRepository(session))
+    try:
+        kb = shared.require_read(UUID(owner.user_id), UUID(owner.reference_knowledge_base_id))
+    except SharedKnowledgeUnavailable:
+        return set()
+    versions = session.execute(
+        select(SharedDocumentRow.id, SharedDocumentRow.parse_id)
+        .join(
+            SharedKnowledgeDocumentRow,
+            SharedKnowledgeDocumentRow.document_id == SharedDocumentRow.id,
+        )
+        .where(
+            SharedKnowledgeDocumentRow.knowledge_base_id == str(kb.id),
+            SharedDocumentRow.owner_user_id == str(kb.owner_user_id),
+            SharedDocumentRow.status == "ready",
+        )
+    )
+    return {(str(kb.id), document_id, parse_id) for document_id, parse_id in versions}
 
 
 def _redact_deleted_material_citation(citation: AgentCitation) -> AgentCitation:
