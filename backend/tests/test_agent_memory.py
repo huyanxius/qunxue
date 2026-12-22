@@ -1,4 +1,4 @@
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 
 def register(client):
@@ -67,6 +67,8 @@ def test_memory_scope_isolation_and_no_unauthenticated_access(plain_client):
     response = save(client, "field_scope", "仅研究成年受访者", task_id)
     assert response.status_code == 201, response.text
     memory_id = response.json()["memory_id"]
+    version = response.json()["version"]
+    owner = dict(client.cookies)
     assert client.get("/api/memories").json()["items"] == []
     assert len(client.get("/api/memories", params={"task_id": task_id}).json()["items"]) == 1
     assert client.get("/api/memories", params={"task_id": other_task}).json()["items"] == []
@@ -76,6 +78,18 @@ def test_memory_scope_isolation_and_no_unauthenticated_access(plain_client):
     assert client.get(f"/api/memories/{memory_id}/revisions").status_code == 404
     assert client.get("/api/memories", params={"task_id": task_id}).status_code == 404
     assert save(client, task_id=task_id).status_code == 404
+    path = f"/api/memories/{memory_id}"
+    assert client.patch(
+        path,
+        headers={"Idempotency-Key": str(uuid4())},
+        json={"content": "替换内容", "expected_version": version},
+    ).status_code == 404
+    assert client.delete(
+        path, headers={"Idempotency-Key": str(uuid4())}, params={"expected_version": version}
+    ).status_code == 404
+    client.cookies.clear()
+    client.cookies.update(owner)
+    assert client.get(path).json() == response.json()
 
 
 def test_memory_manual_budget_and_idempotency(plain_client):
@@ -209,9 +223,22 @@ def test_forgetting_fences_unprocessed_old_sources_and_projects(plain_client):
     assert client.get("/api/memories", params={"task_id": task_id}).json()["items"] == []
 
 
-def test_memory_context_is_bounded_and_settings_disable_reads(plain_client):
-    from uuid import UUID
+def test_context_keeps_same_key_in_separate_projects(plain_client):
+    client = plain_client
+    user_id = UUID(register(client))
+    first, second = project(client), project(client)
+    assert save(client, "method", "参与式观察", first).status_code == 201
+    assert save(client, "method", "半结构访谈", second).status_code == 201
+    with client.app.state.memory_service_scope() as memory:
+        first_context = memory.context(user_id, UUID(first))
+        second_context = memory.context(user_id, UUID(second))
+        personal = memory.context(user_id, None)
+    assert "参与式观察" in first_context and "半结构访谈" not in first_context
+    assert "半结构访谈" in second_context and "参与式观察" not in second_context
+    assert "参与式观察" not in personal and "半结构访谈" not in personal
 
+
+def test_memory_context_is_bounded_and_settings_disable_reads(plain_client):
     from qunxue_api.modules.agent_memory import CONTEXT_BUDGET, context_cost
 
     client = plain_client
@@ -270,11 +297,16 @@ def test_deleting_project_removes_its_memories_and_preserves_user_memory(plain_c
     task_id = project(client)
     personal = save(client).json()
     scoped = save(client, "method", "使用访谈", task_id).json()
+    sibling = save(client, "method", "使用问卷", project(client)).json()
+    history = f"/api/memories/{scoped['memory_id']}/revisions"
+    assert client.get(history).json()["items"][0]["content"] == "使用访谈"
     response = client.delete(
         f"/api/research-tasks/{task_id}", headers={"Idempotency-Key": str(uuid4())}
     )
     assert response.status_code == 200
     assert client.get(f"/api/memories/{scoped['memory_id']}").status_code == 404
+    assert client.get(history).status_code == 404
+    assert client.get(f"/api/memories/{sibling['memory_id']}").json() == sibling
     assert client.get(f"/api/memories/{personal['memory_id']}").status_code == 200
 
 
