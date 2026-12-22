@@ -1,6 +1,5 @@
 from dataclasses import replace
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID
 
@@ -12,6 +11,7 @@ from qunxue_api.modules.research_materials import (
     DeidentificationStatus,
     MaterialArchiveProfile,
     MaterialKind,
+    MaterialReparseRequest,
     ModelProcessingScope,
     ResearchMaterial,
 )
@@ -45,17 +45,24 @@ class _Materials:
         self.read_count += 1
         return b"media"
 
-    def reserve_reparse(self, *_args: object, **kwargs: object) -> object:
-        return SimpleNamespace(parse_id=kwargs["parse_id"])
-
-    def begin_reparse(self, *_args: object, **kwargs: object) -> ResearchMaterial:
+    def reserve_and_begin_transcription(
+        self,
+        material_id: UUID,
+        *,
+        user_id: UUID,
+        task_id: UUID,
+        idempotency_key: str,
+        parse_id: UUID,
+        now: datetime,
+        expected_current_version: int | None,
+    ) -> MaterialReparseRequest:
         self.material = replace(
             self.material,
             status="parsing",
-            current_parse_id=kwargs["parse_id"],
-            updated_at=kwargs["now"],
+            current_parse_id=parse_id,
+            updated_at=now,
         )
-        return self.material
+        return MaterialReparseRequest(material_id, parse_id, idempotency_key, now)
 
     def list_parses(self, *_args: object, **_kwargs: object) -> tuple[object, ...]:
         return tuple(self.parse_versions)

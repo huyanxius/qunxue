@@ -4,6 +4,7 @@ import type { Plugin } from 'vite'
 
 const editorSource = 'src/app/research-workspace/ResearchDocumentWorkbench.tsx'
 const optionalExportPackage = /\/node_modules\/(citeproc|docx)\//
+const onDemandGraphPackage = /\/node_modules\/(@xyflow\/(?:react|system))\//
 // Main's ordinary editor static increment is ~168 kB. The existing startup
 // gate owns its separate limit; reserve roughly 10% headroom here.
 const editorBudget = 185_000
@@ -44,6 +45,9 @@ export function documentBundleBudget(): Plugin {
             if (asset.type !== 'chunk') continue
             const leaked = asset.moduleIds.map(normalized).map((id) => id.match(optionalExportPackage)?.[1]).find(Boolean)
             if (leaked) this.error(`Bundle budget (${label}): export-only ${leaked} entered the static dependency graph`)
+            const graph = asset.moduleIds.map(normalized).filter((id) => !id.endsWith('.css'))
+              .map((id) => id.match(onDemandGraphPackage)?.[1]).find(Boolean)
+            if (graph) this.error(`Bundle budget (${label}): graph-only ${graph} entered the static dependency graph`)
             pending.push(...asset.imports, ...(asset.viteMetadata?.importedCss ?? []))
           }
           return files

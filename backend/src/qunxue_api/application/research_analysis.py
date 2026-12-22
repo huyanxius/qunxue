@@ -435,10 +435,7 @@ class ResearchAnalysisApplication:
         plan = self._analysis.get_coding_plan(user_id=user_id, task_id=task_id, plan_id=plan_id)
         if plan is None:
             raise LookupError(plan_id)
-        prior_write = self._analysis.get_write(
-            user_id=user_id, task_id=task_id, namespace="api", idempotency_key=idempotency_key
-        )
-        self._reserve_write(
+        claim = AnalysisWriteRequest.create(
             user_id=user_id,
             task_id=task_id,
             namespace="api",
@@ -446,28 +443,29 @@ class ResearchAnalysisApplication:
             operation="decide_coding_plan",
             result_kind="coding_plan",
             result_id=plan_id,
-            payload={
-                "plan_id": plan_id,
-                "expected_version": expected_version,
-                "decisions": decisions,
-            },
+            request_hash=_request_hash(
+                {
+                    "plan_id": plan_id,
+                    "expected_version": expected_version,
+                    "decisions": decisions,
+                }
+            ),
+            now=self._clock(),
         )
-        if prior_write is not None and plan.status is not AnalysisCodingPlanStatus.CANDIDATE:
-            return plan
-        if plan.version != expected_version:
-            raise ValueError("stale coding plan version")
-        if plan.status is not AnalysisCodingPlanStatus.CANDIDATE:
-            return plan
-        by_id = {item.item_id: item for item in plan.items}
-        if not decisions or {item_id for item_id, _, _ in decisions} != set(by_id):
-            raise ValueError("every coding plan item requires one decision")
-        normalized: dict[UUID, tuple[str, str]] = {}
-        for item_id, decision, reason in decisions:
-            if item_id not in by_id or decision not in {"confirmed", "rejected"}:
-                raise ValueError("coding plan decision is invalid")
-            if not str(reason).strip():
-                raise ValueError("coding plan decision reason is required")
-            normalized[item_id] = (decision, str(reason).strip())
+        prior_write = self._analysis.get_write(
+            user_id=user_id,
+            task_id=task_id,
+            namespace=claim.namespace,
+            idempotency_key=claim.idempotency_key,
+        )
+        if prior_write is not None:
+            # Keep the existing identity check and legacy replays ahead of review rules.
+            self._analysis.reserve_write(claim)
+            if plan.status is not AnalysisCodingPlanStatus.CANDIDATE:
+                return plan
+        normalized = plan.prepare_review(expected_version=expected_version, decisions=decisions)
+        if prior_write is None:
+            self._analysis.reserve_write(claim)
         now = self._clock()
         for item in plan.items:
             decision, _ = normalized[item.item_id]

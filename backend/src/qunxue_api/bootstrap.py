@@ -60,6 +60,7 @@ from qunxue_api.adapters.research_agent.course_organization import (
 from qunxue_api.adapters.research_agent.memory_extractor import PydanticMemoryExtractor
 from qunxue_api.adapters.research_agent.memory_overview import PydanticMemoryOverview
 from qunxue_api.adapters.research_agent.memory_tools import AgentMemoryTools
+from qunxue_api.adapters.research_agent.prompt_manifest import classroom_prompt_manifest
 from qunxue_api.adapters.research_agent.shared_knowledge import SharedKnowledgeReferences
 from qunxue_api.adapters.research_agent.theory_presentation_tools import (
     ResearchToolsWithTheoryPresentation as ResearchDocumentToolRegistry,
@@ -195,9 +196,13 @@ from qunxue_api.application.memory_learning import MemoryLearningWorker
 from qunxue_api.application.memory_overview import MemoryOverview
 from qunxue_api.application.shared_knowledge import SharedKnowledgeApplication
 from qunxue_api.application.teaching_assistant import TeachingAssistantApplication
-from qunxue_api.application.teaching_execution import TeachingExecution
+from qunxue_api.application.teaching_execution import ClassroomPromptRecipe, TeachingExecution
 from qunxue_api.modules.account_management import AccountManagementService
-from qunxue_api.modules.agent_conversation import ConversationNotFound, ConversationService
+from qunxue_api.modules.agent_conversation import (
+    AgentPromptManifest,
+    ConversationNotFound,
+    ConversationService,
+)
 from qunxue_api.modules.agent_memory import MemoryService
 from qunxue_api.modules.billing import SIGNUP_GRANT, BillingOperations
 from qunxue_api.modules.frontier_knowledge import FrontierService
@@ -271,6 +276,28 @@ def _build_transcription_provider(settings: Settings) -> TranscriptionProvider:
         model=settings.transcription_model or "",
         processing_location=ProcessingLocation(settings.transcription_processing_location),
         timeout_seconds=settings.transcription_timeout_seconds,
+    )
+
+
+def _build_research_document_proposal_service(
+    *,
+    session: Session,
+    repository: SqliteResearchDocumentProposalRepository,
+    documents: ResearchDocumentService,
+    document_application: ResearchDocumentApplication,
+) -> ResearchDocumentProposalService:
+    """Bind validation and a savepoint to the caller's request session."""
+
+    @contextmanager
+    def request_savepoint() -> Iterator[None]:
+        with session.begin_nested():
+            yield
+
+    return ResearchDocumentProposalService(
+        repository=repository,
+        documents=documents,
+        atomic=request_savepoint,
+        validate_proposal=document_application.validate_proposal,
     )
 
 
@@ -1039,11 +1066,11 @@ def create_app(
                 ),
             )
             yield ResearchDocumentProposalApplication(
-                ResearchDocumentProposalService(
+                _build_research_document_proposal_service(
+                    session=session,
                     repository=proposal_repository,
                     documents=documents,
-                    atomic=session.begin_nested,
-                    validate_proposal=document_application.validate_proposal,
+                    document_application=document_application,
                 ),
                 research_tasks=SqliteResearchTaskRepository(session),
                 mutations=SqliteResearchDocumentMutationRepository(session),
@@ -1060,7 +1087,9 @@ def create_app(
 
     @contextmanager
     def disciplinary_agent_scope(
-        *, teaching: bool = False
+        *,
+        teaching: bool = False,
+        classroom_recipe: ClassroomPromptRecipe | None = None,
     ) -> Iterator[DisciplinaryAgentApplication]:
         from qunxue_api.adapters.sqlite.agent_theory_presentation import (
             SqliteTheoryPlanPresentations,
@@ -1129,11 +1158,11 @@ def create_app(
                     method_plan_service=method_plan_service,
                 ),
             )
-            proposal_service = ResearchDocumentProposalService(
+            proposal_service = _build_research_document_proposal_service(
+                session=session,
                 repository=proposal_repository,
                 documents=document_service,
-                atomic=session.begin_nested,
-                validate_proposal=document_application.validate_proposal,
+                document_application=document_application,
             )
             # A key in the local .env opts the independent Agent into a real
             # OpenAI-compatible runtime while keeping the deterministic runner
@@ -1187,6 +1216,14 @@ def create_app(
                 if use_real_agent and runner is unwrapped_runner
                 else None
             )
+            if teaching and classroom_recipe is not None and initial_prompt_manifest is not None:
+                runner_manifest = initial_prompt_manifest
+                fragments = classroom_recipe.fragments
+
+                def bound_classroom_manifest() -> AgentPromptManifest | None:
+                    return classroom_prompt_manifest(runner_manifest(), fragments)
+
+                initial_prompt_manifest = bound_classroom_manifest
             try:
                 yield DisciplinaryAgentApplication(
                     shared_references=SharedKnowledgeReferences(
@@ -1267,7 +1304,7 @@ def create_app(
     app.state.disciplinary_agent_scope = disciplinary_agent_scope
     app.state.execute_teaching = model_material_access_scope()(TeachingExecution(
         teaching_scope,
-        lambda: disciplinary_agent_scope(teaching=True),
+        lambda recipe: disciplinary_agent_scope(teaching=True, classroom_recipe=recipe),
         lambda value: TeachingResult.model_validate(value).model_dump(mode="json"),
     ))
 

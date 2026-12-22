@@ -42,12 +42,15 @@ from qunxue_api.modules.research_materials import (
     MaterialDeleted,
     MaterialFormat,
     MaterialIdempotencyConflict,
+    MaterialIngestionClaim,
+    MaterialIngestionClaimKind,
     MaterialIngestionJob,
     MaterialIngestionStatus,
     MaterialKind,
     MaterialListBoundary,
     MaterialListSource,
     MaterialMediaRange,
+    MaterialNotFound,
     MaterialParseVersion,
     MaterialReparseRequest,
     MaterialStatus,
@@ -679,6 +682,36 @@ class SqliteResearchMaterialRepository:
             created_at=_utc(winner.created_at),
         )
 
+    def reserve_and_begin_transcription(
+        self,
+        material_id: UUID,
+        *,
+        user_id: UUID,
+        task_id: UUID,
+        idempotency_key: str,
+        parse_id: UUID,
+        now: datetime,
+        expected_current_version: int | None,
+    ) -> MaterialReparseRequest:
+        # In sqlite3 legacy mode a SELECT does not BEGIN. A standalone SAVEPOINT
+        # would commit on RELEASE before the application commits admission.
+        connection = self._session.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        with self._session.begin_nested():
+            request = self.reserve_reparse(
+                material_id, user_id=user_id, task_id=task_id,
+                idempotency_key=idempotency_key, parse_id=parse_id, now=now,
+            )
+            if request.parse_id == parse_id:
+                material = self.begin_reparse(
+                    material_id, user_id=user_id, task_id=task_id,
+                    parse_id=parse_id, now=now, expected_current_version=expected_current_version,
+                )
+                if material is None:
+                    raise MaterialNotFound(str(material_id))
+            return request
+
     def save_parse(self, parsed: MaterialParseVersion) -> MaterialParseVersion:
         material_row = self._session.scalar(
             select(ResearchMaterialRow).where(
@@ -839,7 +872,7 @@ class SqliteResearchMaterialRepository:
 
     def claim_ingestion(
         self, job_id: UUID, *, now: datetime, lease_expires_at: datetime
-    ) -> MaterialIngestionJob | None:
+    ) -> MaterialIngestionClaim | None:
         row = self._session.scalar(
             select(ResearchMaterialIngestionJobRow).where(
                 ResearchMaterialIngestionJobRow.job_id == str(job_id)
@@ -848,11 +881,10 @@ class SqliteResearchMaterialRepository:
         if row is None:
             return None
         status = MaterialIngestionStatus(row.ingestion_status)
-        available = _utc(row.available_at) <= _utc(now)
-        stale = (
-            row.lease_expires_at is not None
-            and _utc(row.lease_expires_at) <= _utc(now)
-        )
+        available_at = _utc(row.available_at)
+        prior_lease = _utc(row.lease_expires_at) if row.lease_expires_at is not None else None
+        available = available_at <= _utc(now)
+        stale = prior_lease is not None and prior_lease <= _utc(now)
         queued_or_failed = status is MaterialIngestionStatus.QUEUED or (
             status is MaterialIngestionStatus.FAILED and row.completed_at is None
         )
@@ -862,9 +894,9 @@ class SqliteResearchMaterialRepository:
         ):
             return None
         if row.attempt_count >= row.max_attempts:
-            if status is MaterialIngestionStatus.PROCESSING:
+            if status is MaterialIngestionStatus.PROCESSING and prior_lease is not None:
                 # A lost final attempt must become terminal without creating another parse.
-                self.fail_ingestion(
+                failed = self.fail_ingestion(
                     job_id,
                     expected_attempt_count=row.attempt_count,
                     expected_parse_id=UUID(row.parse_id),
@@ -872,7 +904,17 @@ class SqliteResearchMaterialRepository:
                     retry_at=None,
                     now=now,
                 )
+                if failed is not None:
+                    return MaterialIngestionClaim(
+                        failed, MaterialIngestionClaimKind.EXPIRED_FINAL, prior_lease
+                    )
             return None
+        if status is MaterialIngestionStatus.PROCESSING and prior_lease is not None:
+            kind, eligible_at = MaterialIngestionClaimKind.EXPIRED_LEASE, prior_lease
+        elif status is MaterialIngestionStatus.FAILED:
+            kind, eligible_at = MaterialIngestionClaimKind.DEFERRED_RETRY, available_at
+        else:
+            kind, eligible_at = MaterialIngestionClaimKind.INITIAL, available_at
         next_parse_id = str(uuid4()) if row.attempt_count else row.parse_id
         result = self._session.execute(
             update(ResearchMaterialIngestionJobRow)
@@ -893,7 +935,10 @@ class SqliteResearchMaterialRepository:
         )
         if result.rowcount != 1:
             return None
-        return self.get_ingestion(job_id)
+        job = self.get_ingestion(job_id)
+        if job is None:
+            return None
+        return MaterialIngestionClaim(job, kind, eligible_at)
 
     def complete_ingestion(
         self,

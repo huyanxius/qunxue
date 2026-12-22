@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, status
 
 from qunxue_api.api.contracts.common import ErrorResponse
 from qunxue_api.api.contracts.research_cycle import (
@@ -12,6 +12,7 @@ from qunxue_api.api.dependencies import (
     OwnedResearchTaskDependency,
     ResearchCycleApplicationDependency,
 )
+from qunxue_api.modules.research_cycle import ResearchCycleReplayConflict
 
 router = APIRouter(
     tags=["research-cycle"],
@@ -30,9 +31,11 @@ def get_research_cycle(
     current: CurrentSessionDependency,
     application: ResearchCycleApplicationDependency,
 ) -> ResearchCycleResponse:
-    return ResearchCycleResponse.from_domain(
-        application.current(user_id=current.user.user_id, task_id=task_id)
-    )
+    try:
+        value = application.current(user_id=current.user.user_id, task_id=task_id)
+    except ResearchCycleReplayConflict as error:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT) from error
+    return ResearchCycleResponse.from_domain(value)
 
 
 @router.get(

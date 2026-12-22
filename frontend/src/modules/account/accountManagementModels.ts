@@ -194,7 +194,7 @@ export type AccountManagementApi = {
   }): Promise<AdminUser>
   createPasswordReset(userId: string, intent: MutationIntent): Promise<PasswordResetLink>
   listAuditEvents(input?: { cursor?: string; limit?: number }): Promise<AccountAuditPage>
-  getRuntimeSettings?(): Promise<AdminRuntimeSettings>
+  getRuntimeSettings?(signal?: AbortSignal): Promise<AdminRuntimeSettings>
   updateRuntimeSettings?(input: { model: string; reasoningEffort: string }): Promise<AdminRuntimeSettings>
   consumePasswordReset(input: MutationIntent & {
     token: string

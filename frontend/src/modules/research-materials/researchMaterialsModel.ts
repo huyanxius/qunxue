@@ -362,7 +362,8 @@ export function formatMaterialSize(sizeBytes: number): string {
   return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-export function formatMaterialLocator(locator: ResearchMaterialLocator): string {
+export function formatMaterialLocator(locator: ResearchMaterialLocator, locale: 'zh-CN' | 'en-US' = 'zh-CN'): string {
+  const english = locale === 'en-US'
   const parts: string[] = []
   if (locator.timeStartMs !== undefined && locator.timeStartMs !== null) {
     const start = formatMediaTime(locator.timeStartMs)
@@ -372,18 +373,18 @@ export function formatMaterialLocator(locator: ResearchMaterialLocator): string 
     parts.push(end ? `${start}–${end}` : start)
   }
   if (locator.speaker) parts.push(locator.speaker)
-  if (locator.page !== null) parts.push(`第 ${locator.page} 页`)
+  if (locator.page !== null) parts.push(english ? `Page ${locator.page}` : `第 ${locator.page} 页`)
   if (locator.headingPath.length) parts.push(locator.headingPath.join(' / '))
-  if (locator.paragraph !== null) parts.push(`第 ${locator.paragraph} 段`)
+  if (locator.paragraph !== null) parts.push(english ? `Paragraph ${locator.paragraph}` : `第 ${locator.paragraph} 段`)
   if (locator.lineStart !== null) {
     parts.push(locator.lineEnd !== null && locator.lineEnd !== locator.lineStart
-      ? `第 ${locator.lineStart}–${locator.lineEnd} 行`
-      : `第 ${locator.lineStart} 行`)
+      ? (english ? `Lines ${locator.lineStart}–${locator.lineEnd}` : `第 ${locator.lineStart}–${locator.lineEnd} 行`)
+      : (english ? `Line ${locator.lineStart}` : `第 ${locator.lineStart} 行`))
   }
   if (locator.charStart !== null) {
-    parts.push(locator.charEnd !== null ? `字符 ${locator.charStart}–${locator.charEnd}` : `字符 ${locator.charStart}`)
+    parts.push(locator.charEnd !== null ? (english ? `Characters ${locator.charStart}–${locator.charEnd}` : `字符 ${locator.charStart}–${locator.charEnd}`) : (english ? `Character ${locator.charStart}` : `字符 ${locator.charStart}`))
   }
-  return parts.join(' · ') || '原文位置未提供'
+  return parts.join(' · ') || (english ? 'Source location unavailable' : '原文位置未提供')
 }
 
 function formatMediaTime(milliseconds: number): string {

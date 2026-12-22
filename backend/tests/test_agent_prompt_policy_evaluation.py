@@ -14,7 +14,8 @@ BACKEND = Path(__file__).resolve().parents[1]
 SCRIPT = BACKEND / "scripts" / "evaluate_agent_prompt_policy.py"
 SUITE = BACKEND / "evals" / "agent_prompt_policy_v1.json"
 REFERENCE = BACKEND / "evals" / "agent_prompt_policy_v1_reference.json"
-REPLAY = BACKEND / "evals" / "agent_prompt_policy_v1_recipe_v2_transition.json"
+REPLAY_V2 = BACKEND / "evals" / "agent_prompt_policy_v1_recipe_v2_transition.json"
+REPLAY = BACKEND / "evals" / "agent_prompt_policy_v1_recipe_v3_transition.json"
 
 # Test-only projection replays the original receipt scope, not an old executable.
 # The current full recipe is independently required to match the reviewed pair.
@@ -30,6 +31,7 @@ deep_slots = (
     "deep_research.review.user_prefix",
     "deep_research.continuation.user",
 )
+map_slots = ("research_map.user_prefix", "research_map.user_suffix")
 
 def project_pair(control):
     runners = original(control)
@@ -37,6 +39,10 @@ def project_pair(control):
         del runners["classroom"]
     for name, runner in runners.items():
         role, agent, literal, slots, output = runner._prompt_recipes[0]
+        if mode in {"historical", "deep-v2", f"old-{name}"}:
+            expected = map_slots if name == "standard" else ()
+            assert tuple(key for key, _ in slots if key in map_slots) == expected
+            slots = tuple(item for item in slots if item[0] not in map_slots)
         if mode in {"historical", f"old-{name}"}:
             assert tuple(key for key, _ in slots if key in deep_slots) == deep_slots
             slots = tuple(item for item in slots if item[0] not in deep_slots)
@@ -84,29 +90,29 @@ def _json(receipt, *, expected_exit=0):
     return json.loads(receipt.stdout)
 
 
-def _exact_replay(receipt, split, *, historical=False):
-    if historical:
+def _exact_replay(receipt, split, *, recipe="v3"):
+    if recipe == "v1":
         reference = json.loads(REFERENCE.read_text(encoding="utf-8"))
         suite = json.loads(SUITE.read_text(encoding="utf-8"))
         wanted = suite["reference_manifest"]
         wanted_stdout = reference[f"{split}_stdout_sha256"]
         suite_sha = reference["suite_sha256"]
     else:
-        replay = json.loads(REPLAY.read_text(encoding="utf-8"))
+        replay = json.loads((REPLAY_V2 if recipe == "v2" else REPLAY).read_text(encoding="utf-8"))
         wanted = replay["reviewed"]["manifest"]
         wanted_stdout = replay["reviewed"]["stdout_sha256"][split]
         suite_sha = replay["suite_sha256"]
     report = _json(receipt)
     assert report["observed_manifest"] == wanted, "unreviewed full authored manifest pair"
     assert report["suite_sha256"] == suite_sha
-    assert report["triggers"] == ([] if historical else ["manifest_changed"])
+    assert report["triggers"] == ([] if recipe == "v1" else ["manifest_changed"])
     assert hashlib.sha256(receipt.stdout).hexdigest() == wanted_stdout
     assert report["status"] == "evaluated" and report["passed"] is True
     return report
 
 
-def test_additive_receipt_binds_the_original_frozen_reference():
-    replay = json.loads(REPLAY.read_text(encoding="utf-8"))
+def test_additive_receipts_bind_the_original_frozen_reference():
+    replay = json.loads(REPLAY_V2.read_text(encoding="utf-8"))
     suite = json.loads(SUITE.read_text(encoding="utf-8"))
     reference = json.loads(REFERENCE.read_text(encoding="utf-8"))
     assert replay["kind"] == "r47a-deep-authored-replay-v1"
@@ -119,18 +125,26 @@ def test_additive_receipt_binds_the_original_frozen_reference():
     reviewed = replay["reviewed"]["manifest"]
     assert set(reviewed) == set(baseline) == {"standard", "classroom"}
     assert all(reviewed[role] != baseline[role] for role in reviewed)
+    current = json.loads(REPLAY.read_text(encoding="utf-8"))
+    assert current["kind"] == "r47a-map-authored-replay-v1"
+    assert current["suite_sha256"] == replay["suite_sha256"]
+    assert current["baseline"]["manifest"] == reviewed
+    assert current["baseline"]["stdout_sha256"] == replay["reviewed"]["stdout_sha256"]
+    latest = current["reviewed"]["manifest"]
+    assert set(latest) == set(reviewed)
+    assert latest["standard"] != reviewed["standard"]
+    assert latest["classroom"] == reviewed["classroom"]
 
 
 @pytest.mark.parametrize(("split", "count"), [("calibration", 3), ("test", 5)])
 def test_exact_reference_replays_byte_for_byte_without_raw_content(tmp_path, split, count):
     suite = json.loads(SUITE.read_text(encoding="utf-8"))
     reports = []
-    for historical in (True, False):
-        projection = "historical" if historical else None
+    for recipe, projection in (("v1", "historical"), ("v2", "deep-v2"), ("v3", None)):
         first = _invoke(tmp_path, ("--split", split), seed=19, projection=projection)
         second = _invoke(tmp_path, ("--split", split), seed=1789, projection=projection)
         assert first.stdout == second.stdout and first.returncode == second.returncode == 0
-        report = _exact_replay(first, split, historical=historical)
+        report = _exact_replay(first, split, recipe=recipe)
         assert report["reference_manifest"] == suite["reference_manifest"]
         assert len(report["cases"]) == count
         assert all(case["rubric_passed"] == case["rubric_total"] == 9 for case in report["cases"])
@@ -141,8 +155,11 @@ def test_exact_reference_replays_byte_for_byte_without_raw_content(tmp_path, spl
         assert "社会学学科 Agent".encode() not in first.stdout
         assert b"synthetic-fixture" not in first.stdout
         reports.append(report)
-    old, new = reports
-    assert {key for key in old if old[key] != new[key]} == {"observed_manifest", "triggers"}
+    original, deep, latest = reports
+    assert {key for key in original if original[key] != deep[key]} == {
+        "observed_manifest", "triggers",
+    }
+    assert {key for key in deep if deep[key] != latest[key]} == {"observed_manifest"}
 
 
 @pytest.mark.parametrize("changed", ["standard", "classroom", "standard,classroom"])
@@ -168,11 +185,11 @@ def test_held_out_cut_cannot_accept_a_mixed_pair_or_a_missing_role(tmp_path, pro
     report = _json(run)
     assert report["status"] == "evaluated" and report["passed"] is True
     assert len(report["cases"]) == 5 and report["triggers"] == ["manifest_changed"]
-    replay = json.loads(REPLAY.read_text(encoding="utf-8"))
-    expected = dict(replay["reviewed"]["manifest"])
+    expected = dict(json.loads(REPLAY.read_text(encoding="utf-8"))["reviewed"]["manifest"])
     kind, role = projection.split("-", 1)
     if kind == "old":
-        expected[role] = replay["baseline"]["manifest"][role]
+        replay_v2 = json.loads(REPLAY_V2.read_text(encoding="utf-8"))
+        expected[role] = replay_v2["baseline"]["manifest"][role]
     else:
         del expected[role]
     assert report["observed_manifest"] == expected
@@ -180,9 +197,10 @@ def test_held_out_cut_cannot_accept_a_mixed_pair_or_a_missing_role(tmp_path, pro
         _exact_replay(run, "test")
 
 
-def test_historical_pair_cannot_stand_in_for_current_runs(tmp_path):
-    frozen = _invoke(tmp_path, projection="historical")
-    _exact_replay(frozen, "test", historical=True)
+@pytest.mark.parametrize(("recipe", "projection"), [("v1", "historical"), ("v2", "deep-v2")])
+def test_historical_pair_cannot_stand_in_for_current_runs(tmp_path, recipe, projection):
+    frozen = _invoke(tmp_path, projection=projection)
+    _exact_replay(frozen, "test", recipe=recipe)
     with pytest.raises(AssertionError, match="unreviewed full authored manifest pair"):
         _exact_replay(frozen, "test")
 
@@ -304,13 +322,12 @@ def test_cosmetic_object_reorder_is_identical_but_frozen_budget_edit_rejected(tm
     copy = tmp_path / "suite.json"
     data = reorder(json.loads(SUITE.read_text(encoding="utf-8")))
     copy.write_text(json.dumps(data), encoding="utf-8")
-    for historical in (True, False):
-        projection = "historical" if historical else None
+    for recipe, projection in (("v1", "historical"), ("v2", "deep-v2"), ("v3", None)):
         cosmetic = _invoke(tmp_path, ("--suite", str(copy)), seed=79, projection=projection)
-        _exact_replay(cosmetic, "test", historical=historical)
+        _exact_replay(cosmetic, "test", recipe=recipe)
     data["cases"][0]["maximums"]["model_requests"] += 1
     copy.write_text(json.dumps(data), encoding="utf-8")
-    for projection in ("historical", None):
+    for projection in ("historical", "deep-v2", None):
         tampered = _invoke(tmp_path, ("--suite", str(copy)), projection=projection)
         assert tampered.returncode == 2 and b"fixture_pin_mismatch" in tampered.stderr
         assert not tampered.stdout

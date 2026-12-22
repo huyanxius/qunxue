@@ -8,6 +8,7 @@ from uuid import UUID
 
 from qunxue_api.modules.research_materials.domain import (
     MaterialBlock,
+    MaterialIngestionClaim,
     MaterialIngestionJob,
     MaterialKind,
     MaterialParseVersion,
@@ -166,6 +167,18 @@ class ResearchMaterialRepository(Protocol):
         now: datetime,
     ) -> MaterialReparseRequest: ...
 
+    def reserve_and_begin_transcription(
+        self,
+        material_id: UUID,
+        *,
+        user_id: UUID,
+        task_id: UUID,
+        idempotency_key: str,
+        parse_id: UUID,
+        now: datetime,
+        expected_current_version: int | None,
+    ) -> MaterialReparseRequest: ...
+
     def save_parse(self, parsed: MaterialParseVersion) -> MaterialParseVersion: ...
 
     def delete(
@@ -195,7 +208,7 @@ class ResearchMaterialRepository(Protocol):
 
     def claim_ingestion(
         self, job_id: UUID, *, now: datetime, lease_expires_at: datetime
-    ) -> MaterialIngestionJob | None: ...
+    ) -> MaterialIngestionClaim | None: ...
 
     def complete_ingestion(
         self,

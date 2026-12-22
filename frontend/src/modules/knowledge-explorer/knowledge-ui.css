@@ -9,7 +9,7 @@
 }
 
 .knowledge-surface {
-  --taxonomy-ink: light-dark(#43639a, #95a5c0);
+  --taxonomy-ink: var(--qx-dimension-ontology-ink);
   --taxonomy-soft: light-dark(#eaf0f8, #171a1e);
   --taxonomy-border: light-dark(#cbd8eb, #2d3c52);
   min-height: 100dvh;
@@ -20,49 +20,49 @@
 
 .knowledge-surface[data-dimension-tone='ontology'],
 .knowledge-surface [data-dimension-tone='ontology'] {
-  --taxonomy-ink: light-dark(#43639a, #95a5c0);
+  --taxonomy-ink: var(--qx-dimension-ontology-ink);
   --taxonomy-soft: light-dark(#eaf0f8, #171a1e);
   --taxonomy-border: light-dark(#cbd8eb, #2d3c52);
 }
 
 .knowledge-surface[data-dimension-tone='practice'],
 .knowledge-surface [data-dimension-tone='practice'] {
-  --taxonomy-ink: light-dark(#44745f, #9db9ad);
+  --taxonomy-ink: var(--qx-dimension-practice-ink);
   --taxonomy-soft: light-dark(#eaf3ee, #1a1c1b);
   --taxonomy-border: light-dark(#c9dfd3, #354a3f);
 }
 
 .knowledge-surface[data-dimension-tone='method'],
 .knowledge-surface [data-dimension-tone='method'] {
-  --taxonomy-ink: light-dark(#367083, #94b6c2);
+  --taxonomy-ink: var(--qx-dimension-method-ink);
   --taxonomy-soft: light-dark(#e8f3f5, #181d1e);
   --taxonomy-border: light-dark(#c4dde3, #31494f);
 }
 
 .knowledge-surface[data-dimension-tone='value'],
 .knowledge-surface [data-dimension-tone='value'] {
-  --taxonomy-ink: light-dark(#985067, #bc9aa5);
+  --taxonomy-ink: var(--qx-dimension-value-ink);
   --taxonomy-soft: light-dark(#f7edf1, #1b1a1a);
   --taxonomy-border: light-dark(#e6cbd4, #4e313b);
 }
 
 .knowledge-surface[data-dimension-tone='epistemology'],
 .knowledge-surface [data-dimension-tone='epistemology'] {
-  --taxonomy-ink: light-dark(#8a6b2f, #c6b390);
+  --taxonomy-ink: var(--qx-dimension-epistemology-ink);
   --taxonomy-soft: light-dark(#f7f1e3, #1e1c18);
   --taxonomy-border: light-dark(#e5d5aa, #554a2a);
 }
 
 .knowledge-surface[data-dimension-tone='tradition'],
 .knowledge-surface [data-dimension-tone='tradition'] {
-  --taxonomy-ink: light-dark(#695b91, #a59eb7);
+  --taxonomy-ink: var(--qx-dimension-tradition-ink);
   --taxonomy-soft: light-dark(#f0edf7, #1a1a1b);
   --taxonomy-border: light-dark(#d8d0e9, #3a314f);
 }
 
 .knowledge-surface[data-dimension-tone='history'],
 .knowledge-surface [data-dimension-tone='history'] {
-  --taxonomy-ink: light-dark(#925c49, #bda299);
+  --taxonomy-ink: var(--qx-dimension-history-ink);
   --taxonomy-soft: light-dark(#f7eee9, #1e1a18);
   --taxonomy-border: light-dark(#e5d0c5, #503b30);
 }

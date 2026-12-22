@@ -22,28 +22,28 @@
   --spacing-tool-control: 2rem;
 
   /* 颜色继续由现有 tokens.css 和各页 shader 提供；Tailwind 只暴露同值工具类。 */
-  --color-canvas: var(--bg);
-  --color-surface: var(--surface);
-  --color-surface-muted: var(--surface-2);
-  --color-surface-strong: var(--surface-3);
-  --color-ink: var(--ink-strong);
-  --color-ink-soft: var(--ink);
-  --color-muted: var(--ink-soft);
-  --color-faint: var(--quiet);
-  --color-rule: var(--rule);
-  --color-rule-strong: var(--rule-strong);
-  --color-accent: var(--accent);
-  --color-accent-soft: var(--accent-soft);
-  --color-accent-hover: var(--accent-dark);
-  --color-signal: var(--signal);
-  --color-signal-soft: var(--signal-soft);
-  --color-warning: var(--warning);
-  --color-warning-soft: var(--warning-soft);
-  --color-danger: var(--danger);
-  --color-danger-soft: var(--danger-soft);
+  --color-canvas: var(--qx-color-canvas);
+  --color-surface: var(--qx-color-surface);
+  --color-surface-muted: var(--qx-color-surface-muted);
+  --color-surface-strong: var(--qx-color-surface-strong);
+  --color-ink: var(--qx-color-ink);
+  --color-ink-soft: var(--qx-color-ink-soft);
+  --color-muted: var(--qx-color-muted);
+  --color-faint: var(--qx-color-faint);
+  --color-rule: var(--qx-color-rule);
+  --color-rule-strong: var(--qx-color-rule-strong);
+  --color-accent: var(--qx-color-accent);
+  --color-accent-soft: var(--qx-color-accent-soft);
+  --color-accent-hover: var(--qx-color-accent-hover);
+  --color-signal: var(--qx-color-notice);
+  --color-signal-soft: var(--qx-color-notice-soft);
+  --color-warning: var(--qx-color-notice);
+  --color-warning-soft: var(--qx-color-notice-soft);
+  --color-danger: var(--qx-color-danger);
+  --color-danger-soft: var(--qx-color-danger-soft);
 
-  --font-ui: var(--sans);
-  --font-reading: var(--serif);
+  --font-ui: var(--qx-font-ui);
+  --font-reading: var(--qx-font-reading);
 
   /* The semantic sheet owns values; Tailwind names project these roles without
      conflating the denser workbench scale with ordinary interface text. */

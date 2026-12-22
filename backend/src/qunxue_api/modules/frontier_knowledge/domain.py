@@ -3,7 +3,7 @@
 import json
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from hashlib import sha256
 from urllib.parse import urlsplit
@@ -29,6 +29,10 @@ class JobStage(StrEnum):
     TREND = "TREND"
 
 
+class SourceVersionMismatch(ValueError):
+    """The adapter cannot supply the exact capture identified at discovery."""
+
+
 @dataclass(frozen=True)
 class Candidate:
     source_id: str
@@ -48,14 +52,40 @@ class SourceBlock:
     locator: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class SourceSnapshot:
     snapshot_id: str
     source_id: str
     content_hash: str
     scope: str
     blocks: tuple[SourceBlock, ...]
-    metadata: dict | None = None
+    _metadata_json: str | None = field(repr=False)
+
+    def __init__(
+        self,
+        snapshot_id: str,
+        source_id: str,
+        content_hash: str,
+        scope: str,
+        blocks: tuple[SourceBlock, ...],
+        metadata: dict | None = None,
+    ) -> None:
+        object.__setattr__(self, "snapshot_id", snapshot_id)
+        object.__setattr__(self, "source_id", source_id)
+        object.__setattr__(self, "content_hash", content_hash)
+        object.__setattr__(self, "scope", scope)
+        object.__setattr__(self, "blocks", tuple(blocks))
+        capture = (
+            json.dumps(metadata, ensure_ascii=False, separators=(",", ":"))
+            if metadata is not None
+            else None
+        )
+        object.__setattr__(self, "_metadata_json", capture)
+
+    @property
+    def metadata(self) -> dict | None:
+        """Give each consumer ordinary JSON values detached from the frozen capture."""
+        return json.loads(self._metadata_json) if self._metadata_json is not None else None
 
 
 @dataclass(frozen=True)

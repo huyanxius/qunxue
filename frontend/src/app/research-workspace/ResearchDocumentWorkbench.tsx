@@ -362,7 +362,10 @@ export function ResearchDocumentWorkbench({
   const discuss = (value: ResearchDiscussion) => { setDiscussion(value); onDiscuss?.(value) }
 
   const sectionNodePrefix = `research-section:${taskId ?? 'unknown'}:${mode}:`
-  const [selectedMapNodeId, setSelectedMapNodeId] = useState<string | null>(null)
+  // A document deep link opens in the editor from its first render.
+  const [selectedMapNodeId, setSelectedMapNodeId] = useState<string | null>(
+    () => focusDocument ? `${sectionNodePrefix}document` : null,
+  )
   const matchingAttemptKeyRef = useRef<string | null>(null)
   const matchingInFlightRef = useRef(false)
   const workspaceRef = useRef<HTMLDivElement | null>(null)

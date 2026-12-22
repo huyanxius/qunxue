@@ -197,14 +197,14 @@
   -webkit-line-clamp: 2;
 }
 
-/* 知识库维度色，取自知识库页面的同一套（knowledge-ui.css 的 taxonomy 色板）。 */
-.research-context-rail--sections [data-dimension='D1'] { --tone-ink: light-dark(#43639a, #95a5c0); }
-.research-context-rail--sections [data-dimension='D2'] { --tone-ink: light-dark(#44745f, #9db9ad); }
-.research-context-rail--sections [data-dimension='D3'] { --tone-ink: light-dark(#367083, #94b6c2); }
-.research-context-rail--sections [data-dimension='D4'] { --tone-ink: light-dark(#985067, #bc9aa5); }
-.research-context-rail--sections [data-dimension='D5'] { --tone-ink: light-dark(#8a6b2f, #c6b390); }
-.research-context-rail--sections [data-dimension='D6'] { --tone-ink: light-dark(#695b91, #a59eb7); }
-.research-context-rail--sections [data-dimension='D7'] { --tone-ink: light-dark(#925c49, #bda299); }
+/* 知识库维度色沿用群学主题的标识色；本栏的底色和边线仍由面板决定。 */
+.research-context-rail--sections [data-dimension='D1'] { --tone-ink: var(--qx-dimension-ontology-ink); }
+.research-context-rail--sections [data-dimension='D2'] { --tone-ink: var(--qx-dimension-practice-ink); }
+.research-context-rail--sections [data-dimension='D3'] { --tone-ink: var(--qx-dimension-method-ink); }
+.research-context-rail--sections [data-dimension='D4'] { --tone-ink: var(--qx-dimension-value-ink); }
+.research-context-rail--sections [data-dimension='D5'] { --tone-ink: var(--qx-dimension-epistemology-ink); }
+.research-context-rail--sections [data-dimension='D6'] { --tone-ink: var(--qx-dimension-tradition-ink); }
+.research-context-rail--sections [data-dimension='D7'] { --tone-ink: var(--qx-dimension-history-ink); }
 
 /* 工作流程：步骤之间同样只有横线，工具返回的条目靠一条竖线缩进。 */
 .research-context-rail--sections .research-context-rail__activity-button { min-width: 0; gap: 8px; }

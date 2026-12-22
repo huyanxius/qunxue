@@ -4,6 +4,7 @@ import { subscribeToSessionRejected } from '../../api/sessionEvents'
 import {
   getAccount,
   getAccountCredits,
+  getAdminRuntimeSettings,
   getCurrentSession,
   deleteResearchTask,
   listAccountSessions,
@@ -26,6 +27,7 @@ import type {
   AccountPreferences,
   AccountProfile,
   AccountSession as AccountDeviceSession,
+  AdminRuntimeSettings,
   CreditSummary,
 } from './accountManagementModels'
 import { accountJson, toAccount, toPreferences } from './accountManagementCompat'
@@ -56,6 +58,24 @@ export async function getAccountProfileViaApi(signal?: AbortSignal): Promise<Acc
     headers: { Accept: 'application/json' },
     signal,
   })))
+}
+
+export async function getAdminRuntimeSettingsViaApi(signal?: AbortSignal): Promise<AdminRuntimeSettings> {
+  signal?.throwIfAborted()
+  const response = await getAdminRuntimeSettings({
+    client: apiClient,
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  // A late response from a transport that ignores abort no longer belongs to this page.
+  signal?.throwIfAborted()
+  const value = accountJson(response)
+  return {
+    model: value.model,
+    reasoningEffort: value.reasoning_effort,
+    providerBaseUrl: value.provider_base_url,
+    restartRequired: value.restart_required ?? false,
+  }
 }
 
 export async function updateAccountProfileViaApi(

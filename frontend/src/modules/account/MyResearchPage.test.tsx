@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 
 import { MyResearchPage } from './MyResearchPage'
+
+beforeAll(async () => { await import('./MyResearchDeleteDialog') })
 
 afterEach(() => {
   cleanup()
@@ -77,12 +79,13 @@ it('shows a scannable research row and requires dialog confirmation before delet
 
   fireEvent.click(screen.getByRole('menuitem', { name: '删除研究' }))
   expect(deleted).toBe(false)
-  expect(screen.getByRole('dialog', { name: '永久删除这项研究？' })).toBeVisible()
+  expect(await screen.findByRole('alertdialog', { name: '永久删除这项研究？' })).toBeVisible()
   expect(screen.getByText('删除后，任务及其派生内容无法恢复。')).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: '确认永久删除' }))
 
   await waitFor(() => expect(deleted).toBe(true))
   expect(await screen.findByRole('heading', { name: '还没有研究任务' })).toBeVisible()
+  await waitFor(() => expect(screen.getByRole('link', { name: '开始第一项研究' })).toHaveFocus())
 })
 
 it('retries the real research list after a service failure', async () => {
@@ -142,13 +145,13 @@ it('moves focus into the delete dialog and restores it when dismissed with Escap
   fireEvent.click(trigger)
   fireEvent.click(screen.getByRole('menuitem', { name: '删除研究' }))
 
-  const dialog = await screen.findByRole('dialog', { name: '永久删除这项研究？' })
+  const dialog = await screen.findByRole('alertdialog', { name: '永久删除这项研究？' })
   const cancel = within(dialog).getByRole('button', { name: '取消' })
-  expect(cancel).toHaveFocus()
+  await waitFor(() => expect(cancel).toHaveFocus())
   fireEvent.keyDown(dialog, { key: 'Escape' })
 
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  expect(trigger).toHaveFocus()
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  await waitFor(() => expect(trigger).toHaveFocus())
 })
 
 it('shows the server blocker and retry action without inventing a local fallback', async () => {
@@ -209,4 +212,49 @@ it('shows the server blocker and retry action without inventing a local fallback
     'href',
     '/research/95306bf9-194d-4677-be2d-eef4f6aa86d1/match',
   )
+})
+
+
+it('keeps confirmation mounted during a pending delete and allows one explicit retry', async () => {
+  let answer!: (response: Response) => void
+  const calls: Request[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const request = input as Request
+    if (request.method === 'DELETE') {
+      calls.push(request)
+      if (calls.length === 1) return new Promise<Response>((resolve) => { answer = resolve })
+      return Response.json({ task_id: 'test-one', deleted: true, version: 2, allowed_actions: [] })
+    }
+    return Response.json({
+      items: ['test-one', 'test-two'].map(task_id => ({
+        task_id, resume_path: '/research/' + task_id, blocker: null, retry: null,
+        adopted_theory_count: 0, phenomenon_summary: { phenomenon: task_id },
+      })),
+      next_cursor: null,
+    })
+  }))
+  renderPage()
+
+  const row = await screen.findByRole('row', { name: 'test-one' })
+  fireEvent.click(within(row).getByRole('button', { name: /打开研究操作/ }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '删除研究' }))
+  const dialog = await screen.findByRole('alertdialog', { name: '永久删除这项研究？' })
+  const confirm = within(dialog).getByRole('button', { name: '确认永久删除' })
+  fireEvent.click(confirm)
+  fireEvent.click(confirm)
+  await waitFor(() => expect(dialog).toHaveAttribute('aria-busy', 'true'))
+  fireEvent.keyDown(dialog, { key: 'Escape' })
+  expect(dialog).toBeInTheDocument()
+  expect(calls).toHaveLength(1)
+
+  answer(Response.json({ error: { code: 'fixture_unavailable' } }, { status: 503 }))
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('删除失败，研究内容仍然保留。')
+  expect(row).toBeInTheDocument()
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认永久删除' }))
+  await waitFor(() => expect(row).not.toBeInTheDocument())
+  expect(calls).toHaveLength(2)
+  expect(calls.every(request => new URL(request.url).pathname === '/api/research-tasks/test-one'
+    && request.headers.has('Idempotency-Key'))).toBe(true)
+  const remaining = screen.getByRole('row', { name: 'test-two' })
+  await waitFor(() => expect(within(remaining).getByRole('button', { name: /打开研究操作/ })).toHaveFocus())
 })

@@ -1,0 +1,55 @@
+{
+  "id": "agent-deep-sent-request-v1",
+  "reference_commit": "7db3475b9e3a7fdaf1e43f298e887b1188540e39",
+  "reference_manifest": "ee567f1bbc2e8fad0d1211583bba8fa3acbfa554af3738ecdfbaeee945fb5b73",
+  "authored_stage_sha256": {
+    "investigate": "f5862e2503d63de685505296b1ee21e06d4d3c1012bdf6b0a0721f1789d3ce7e",
+    "review": "21bec826264b78289af91a4dde8467002e65a83b83bfc06fcf6681d85730a231",
+    "continue": "5fbdf418e799f87dabedb85f3ba9223572768bf224f19759ae6c86d86255e718"
+  },
+  "read_only_tools": [
+    "search_frontier",
+    "search_knowledge",
+    "read_knowledge_entry",
+    "read_sources",
+    "browse_knowledge_directory"
+  ],
+  "fixture": {
+    "internal": "合成调查备忘：仅可见候选摘要，须再核查原文。",
+    "partial": "报告：合成摘要已经检索到。",
+    "tail": "全文未能读取，摘要不足以判断。",
+    "short": "报告：合成摘要支持描述，不支持因果结论。",
+    "input_tokens": 18,
+    "output_tokens": 7
+  },
+  "cases": [
+    {
+      "id": "cal-bounded-review",
+      "group": "single-summary-review",
+      "split": "calibration",
+      "question": "核查合成的校园阅读活动资料",
+      "query": "合成校内阅读活动",
+      "scenario": "short_review",
+      "maximums": {
+        "requests": 3,
+        "read_dispatches": 1,
+        "request_bytes": 51000,
+        "fixture_tokens": 75
+      }
+    },
+    {
+      "id": "test-failed-source-continuation",
+      "group": "missing-entry-length-recovery",
+      "split": "test",
+      "question": "核查合成的公共空间观察资料",
+      "query": "合成社区公共空间观察",
+      "scenario": "truncated_review",
+      "maximums": {
+        "requests": 5,
+        "read_dispatches": 2,
+        "request_bytes": 85000,
+        "fixture_tokens": 125
+      }
+    }
+  ]
+}

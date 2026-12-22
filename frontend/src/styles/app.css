@@ -1,67 +1,62 @@
 .app-frame {
-  --app-canvas: light-dark(#ffffff, #202221);
-  --app-sidebar: light-dark(#f6f6f6, #1b1d1c);
-  --app-surface-subtle: light-dark(#f8f8f8, #242725);
-  --app-surface: light-dark(#f1f1f1, #2b2f2b);
-  --app-surface-strong: light-dark(#e9e9e9, #363c35);
-  --app-ink: light-dark(#111111, #e6e7e3);
-  --app-ink-soft: light-dark(#303030, #c9ccc6);
-  --app-muted: light-dark(#6f6f6f, #a4aaa2);
-  --app-border: light-dark(#e4e4e4, #383d38);
-  --app-border-strong: light-dark(#cecece, #50574f);
-  --app-danger: light-dark(#b42318, #c7928e);
-  --app-focus: light-dark(#111111, #c9d0c4);
-  --bg: var(--app-canvas);
-  --surface: var(--app-canvas);
-  --surface-2: var(--app-sidebar);
-  --surface-3: var(--app-surface);
-  --ink-strong: var(--app-ink);
-  --ink: var(--app-ink-soft);
-  --ink-soft: var(--app-muted);
-  --quiet: light-dark(#929292, #858585);
-  --rule: var(--app-border);
-  --rule-strong: var(--app-border-strong);
-  --accent: var(--app-ink);
-  --accent-soft: var(--app-surface);
-  --accent-dark: var(--app-ink);
-  --danger: var(--app-danger);
-  --danger-soft: light-dark(#fff1f0, #241312);
+  /* 外壳配色由语义令牌持有，根主题和账户纸面主题仍保留各自的取值。 */
+  --qx-color-canvas: light-dark(#ffffff, #202221);
+  --qx-color-surface: var(--qx-color-canvas);
+  --qx-color-surface-raised: var(--qx-color-canvas);
+  --qx-color-surface-muted: light-dark(#f6f6f6, #1b1d1c);
+  --qx-color-surface-strong: light-dark(#f1f1f1, #2b2f2b);
+  --qx-color-ink: light-dark(#111111, #e6e7e3);
+  --qx-color-ink-soft: light-dark(#303030, #c9ccc6);
+  --qx-color-muted: light-dark(#6f6f6f, #a4aaa2);
+  --qx-color-faint: light-dark(#929292, #858585);
+  --qx-color-rule: light-dark(#e4e4e4, #383d38);
+  --qx-color-rule-strong: light-dark(#cecece, #50574f);
+  --qx-color-accent: var(--qx-color-ink);
+  --qx-color-accent-hover: var(--qx-color-ink-soft);
+  --qx-color-accent-soft: var(--qx-color-surface-strong);
+  --qx-color-accent-muted: light-dark(#f8f8f8, #242725);
+  --qx-color-on-accent: var(--qx-color-canvas);
+  --qx-color-danger: light-dark(#b42318, #c7928e);
+  --qx-color-danger-line: light-dark(#e2c2bd, #503430);
+  --qx-color-danger-soft: light-dark(#fff1f0, #241312);
+  --qx-color-notice: var(--qx-color-ink-soft);
+  --qx-color-notice-line: var(--qx-color-rule-strong);
+  --qx-color-notice-soft: var(--qx-color-accent-muted);
+  --qx-shell-surface-strong: light-dark(#e9e9e9, #363c35);
+  --qx-shell-focus: light-dark(#111111, #c9d0c4);
+
+  /* 旧外壳和页面样式只保留单向兼容别名。 */
+  --app-canvas: var(--qx-color-canvas);
+  --app-sidebar: var(--qx-color-surface-muted);
+  --app-surface-subtle: var(--qx-color-accent-muted);
+  --app-surface: var(--qx-color-surface-strong);
+  --app-surface-strong: var(--qx-shell-surface-strong);
+  --app-ink: var(--qx-color-ink);
+  --app-ink-soft: var(--qx-color-ink-soft);
+  --app-muted: var(--qx-color-muted);
+  --app-border: var(--qx-color-rule);
+  --app-border-strong: var(--qx-color-rule-strong);
+  --app-danger: var(--qx-color-danger);
+  --app-focus: var(--qx-shell-focus);
+  --bg: var(--qx-color-canvas);
+  --surface: var(--qx-color-surface);
+  --surface-2: var(--qx-color-surface-muted);
+  --surface-3: var(--qx-color-surface-strong);
+  --ink-strong: var(--qx-color-ink);
+  --ink: var(--qx-color-ink-soft);
+  --ink-soft: var(--qx-color-muted);
+  --quiet: var(--qx-color-faint);
+  --rule: var(--qx-color-rule);
+  --rule-strong: var(--qx-color-rule-strong);
+  --accent: var(--qx-color-accent);
+  --accent-soft: var(--qx-color-accent-soft);
+  --accent-dark: var(--qx-color-accent);
+  --danger: var(--qx-color-danger);
+  --danger-soft: var(--qx-color-danger-soft);
   --radius: 10px;
   --radius-control: 8px;
   --radius-large: 14px;
   --shadow-sm: 0 0 0 1px rgb(17 17 17 / 8%);
-
-  /*
-   * 应用外壳自己有一套 `--app-*`，取值跟 tokens.css 的 `:root` 不完全一样（外壳偏亮、
-   * 圆角更小），而且它就地覆盖了 --bg / --ink / --radius 这些短名。也就是说，同一个变量名
-   * 在外壳里外解析出两种值——调 tokens.css 却看不到变化，多半是被这里盖住了。
-   *
-   * 下面把语义层 `--qx-*` 的色彩角色在外壳里重新映射一遍：新组件只写 `--qx-*` 一套名字，
-   * 进了外壳自动拿外壳的取值，出了外壳（登录页、独立预览）拿 :root 的取值。字阶、圆角、
-   * 阴影不在这里覆盖——那些是整套设计的骨架，外壳内外必须一致。
-   */
-  --qx-color-canvas: var(--app-canvas);
-  --qx-color-surface: var(--app-canvas);
-  --qx-color-surface-raised: var(--app-canvas);
-  --qx-color-surface-muted: var(--app-sidebar);
-  --qx-color-surface-strong: var(--app-surface);
-  --qx-color-ink: var(--app-ink);
-  --qx-color-ink-soft: var(--app-ink-soft);
-  --qx-color-muted: var(--app-muted);
-  --qx-color-faint: light-dark(#929292, #858585);
-  --qx-color-rule: var(--app-border);
-  --qx-color-rule-strong: var(--app-border-strong);
-  --qx-color-accent: var(--app-ink);
-  --qx-color-accent-hover: var(--app-ink-soft);
-  --qx-color-accent-soft: var(--app-surface);
-  --qx-color-accent-muted: var(--app-surface-subtle);
-  --qx-color-on-accent: var(--app-canvas);
-  --qx-color-danger: var(--app-danger);
-  --qx-color-danger-line: light-dark(#e2c2bd, #503430);
-  --qx-color-danger-soft: light-dark(#fff1f0, #241312);
-  --qx-color-notice: var(--app-ink-soft);
-  --qx-color-notice-line: var(--app-border-strong);
-  --qx-color-notice-soft: var(--app-surface-subtle);
   position: relative;
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);

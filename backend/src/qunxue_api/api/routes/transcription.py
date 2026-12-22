@@ -181,8 +181,8 @@ def start_material_transcription(
         return _error(503, error.code, "自动转写服务未配置，请导入现成转录稿。")
     except TranscriptionPolicyDenied as error:
         return _error(403, error.code, "当前材料处理范围不允许调用该转写服务。")
-    except TranscriptionError:
-        return _error(502, "transcription_provider_failed", "自动转写服务失败，原始媒体已保留。")
     except (TranscriptVersionConflict, MaterialVersionConflict) as error:
         return _error(409, "transcript_version_conflict", str(error))
+    except TranscriptionError:
+        return _error(502, "transcription_provider_failed", "自动转写服务失败，原始媒体已保留。")
     return TranscriptVersionResponse.from_domain(value)

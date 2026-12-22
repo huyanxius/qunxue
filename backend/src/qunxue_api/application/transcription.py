@@ -173,6 +173,7 @@ class TranscriptionApplication:
             user_id=user_id,
             task_id=task_id,
             idempotency_key=idempotency_key,
+            source=TranscriptSource.AUTOMATIC,
         )
         if isinstance(prepared, TranscriptVersion):
             return prepared
@@ -230,6 +231,7 @@ class TranscriptionApplication:
             user_id=user_id,
             task_id=task_id,
             idempotency_key=idempotency_key,
+            source=source,
         )
         if isinstance(prepared, TranscriptVersion):
             return prepared
@@ -251,15 +253,17 @@ class TranscriptionApplication:
         user_id: UUID,
         task_id: UUID,
         idempotency_key: str,
+        source: TranscriptSource,
     ) -> tuple[UUID, int] | TranscriptVersion:
         candidate_id = uuid4()
-        request = self._materials.reserve_reparse(
+        request = self._materials.reserve_and_begin_transcription(
             material.material_id,
             user_id=user_id,
             task_id=task_id,
             idempotency_key=idempotency_key,
             parse_id=candidate_id,
             now=self._clock(),
+            expected_current_version=material.current_parse_version,
         )
         if request.parse_id != candidate_id:
             replay = self._materials.get_parse(
@@ -269,6 +273,13 @@ class TranscriptionApplication:
                 task_id=task_id,
             )
             if replay is None or replay.status is not MaterialStatus.READY:
+                if (
+                    replay is not None
+                    and replay.status is MaterialStatus.FAILED
+                    and source is TranscriptSource.AUTOMATIC
+                ):
+                    # An already failed attempt retains the /runs failure response.
+                    raise TranscriptionError("transcript request failed")
                 raise TranscriptVersionConflict("transcript request is still being processed")
             current = self._materials.get(
                 material.material_id,
@@ -279,14 +290,6 @@ class TranscriptionApplication:
                 replay,
                 current_id=current.current_parse_id if current is not None else None,
             )
-        self._materials.begin_reparse(
-            material.material_id,
-            user_id=user_id,
-            task_id=task_id,
-            parse_id=candidate_id,
-            now=self._clock(),
-            expected_current_version=material.current_parse_version,
-        )
         # Persist the processing state before any external provider call can
         # block. Imports and corrections also use this transaction boundary so
         # every completed version follows the same append-only path.

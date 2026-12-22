@@ -1,5 +1,9 @@
 """Knowledge-first conversational Agent domain and application service."""
 
+from qunxue_api.modules.agent_conversation.correlation import (
+    agent_request_scope,
+    current_agent_request_id,
+)
 from qunxue_api.modules.agent_conversation.domain import (
     LEGACY_TEACHING_PROMPT_PREFIX,
     AgentCitation,
@@ -89,6 +93,8 @@ __all__ = [
     "TheoryPlanPresentationEvidence",
     "TheoryPlanReceipt",
     "TheoryPlanReceiptRecord",
+    "agent_request_scope",
+    "current_agent_request_id",
     "aggregate_research_map",
     "apply_research_map_patch",
     "empty_research_map",

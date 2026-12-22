@@ -182,7 +182,8 @@ def _jsonable(value: object) -> object:
 
 
 def _domain_payload(value: object) -> dict[str, object]:
-    rendered = _jsonable(asdict(value))
+    fields = value.archive_fields() if isinstance(value, ResearchCycleSnapshot) else asdict(value)
+    rendered = _jsonable(fields)
     assert isinstance(rendered, dict)
     return rendered
 

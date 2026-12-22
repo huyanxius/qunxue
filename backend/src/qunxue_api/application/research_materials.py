@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import json
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from uuid import UUID, uuid4
 
 from qunxue_api.modules.research_intake import ResearchTaskRepository
 from qunxue_api.modules.research_materials import (
     MaterialBlock,
     MaterialFormat,
+    MaterialIngestionClaim,
+    MaterialIngestionClaimKind,
     MaterialIngestionJob,
     MaterialIngestionStatus,
     MaterialKind,
@@ -30,6 +35,61 @@ from qunxue_api.modules.research_materials import (
 )
 
 type MaterialSummary = tuple[MaterialListSource, MaterialIngestionStatus, str | None]
+
+_ingestion_logger = logging.getLogger(f"{__name__}.ingestion")
+_HEALTHY_INGESTION_SAMPLE_RATE = 64
+type _IngestionTransition = Literal[
+    "claimed", "expired_final_terminalized", "ready",
+    "retry_scheduled", "terminal", "ownership_lost",
+]
+
+
+def _elapsed_ms(later: datetime, earlier: datetime) -> int:
+    if later.tzinfo is None:
+        later = later.replace(tzinfo=UTC)
+    if earlier.tzinfo is None:
+        earlier = earlier.replace(tzinfo=UTC)
+    return max(0, (later - earlier) // timedelta(milliseconds=1))
+
+
+def _record_ingestion_transition(
+    claim: MaterialIngestionClaim,
+    transition: _IngestionTransition,
+    *,
+    retry_after_ms: int | None = None,
+) -> None:
+    job = claim.job
+    if claim.kind is MaterialIngestionClaimKind.INITIAL and transition in {"claimed", "ready"}:
+        # Use the same sample for both events so a healthy job is joinable.
+        if job.job_id.int % _HEALTHY_INGESTION_SAMPLE_RATE:
+            return
+        level = logging.INFO
+    else:
+        level = logging.WARNING
+    if not _ingestion_logger.isEnabledFor(level):
+        return
+    lag_name = (
+        "lease_overdue_ms"
+        if claim.kind in {
+            MaterialIngestionClaimKind.EXPIRED_LEASE,
+            MaterialIngestionClaimKind.EXPIRED_FINAL,
+        }
+        else "eligibility_lag_ms"
+    )
+    fields = {
+        "job_id": str(job.job_id),
+        "attempt": job.attempt_count,
+        "claim_kind": claim.kind.value,
+        "transition": transition,
+        "enqueue_age_ms": _elapsed_ms(job.updated_at, job.created_at),
+        lag_name: _elapsed_ms(job.updated_at, claim.eligible_at),
+    }
+    if retry_after_ms is not None:
+        fields["retry_after_ms"] = retry_after_ms
+    # The default formatter prints the message, not logging.extra fields.
+    _ingestion_logger.log(
+        level, "material_ingestion_attempt %s", json.dumps(fields, separators=(",", ":"))
+    )
 
 
 class ResearchMaterialApplication:
@@ -62,6 +122,7 @@ class ResearchMaterialApplication:
         # is sent.  The bootstrap supplies the transaction commit; tests and
         # alternate adapters can keep the no-op default.
         self._commit = commit or (lambda: None)
+        self._durable_ingestion = commit is not None
         self._rollback = rollback or (lambda: None)
 
     def upload(
@@ -123,7 +184,7 @@ class ResearchMaterialApplication:
             self._commit()
             return material
         # Commit a synchronous upload together with its claim so polling cannot take it first.
-        self.process_ingestion(job.job_id, map_unavailable_reason=False)
+        self._process_ingestion(job.job_id, map_unavailable_reason=False, record_worker=False)
         return self.get(user_id=user_id, task_id=task_id, material_id=material.material_id)
 
     def get_ingestion(
@@ -182,14 +243,23 @@ class ResearchMaterialApplication:
         lease_duration: timedelta = timedelta(minutes=10),
         now: datetime | None = None,
     ) -> MaterialIngestionJob | None:
-        claimed_at = now or self._clock()
-        job = self._materials.claim_ingestion(
+        claim = self._claim_ingestion(
+            job_id, now=now or self._clock(), lease_duration=lease_duration
+        )
+        if claim is None or claim.kind is MaterialIngestionClaimKind.EXPIRED_FINAL:
+            return None
+        return claim.job
+
+    def _claim_ingestion(
+        self, job_id: UUID, *, now: datetime, lease_duration: timedelta = timedelta(minutes=10)
+    ) -> MaterialIngestionClaim | None:
+        claim = self._materials.claim_ingestion(
             job_id,
-            now=claimed_at,
-            lease_expires_at=claimed_at + lease_duration,
+            now=now,
+            lease_expires_at=now + lease_duration,
         )
         self._commit()
-        return job
+        return claim
 
     def recoverable_ingestion_ids(
         self, *, now: datetime | None = None, limit: int | None = None
@@ -205,9 +275,28 @@ class ResearchMaterialApplication:
         *,
         map_unavailable_reason: bool = True,
     ) -> MaterialIngestionJob | None:
-        job = self.claim_ingestion(job_id)
-        if job is None:
+        return self._process_ingestion(
+            job_id,
+            map_unavailable_reason=map_unavailable_reason,
+            record_worker=self._durable_ingestion,
+        )
+
+    def _process_ingestion(
+        self, job_id: UUID, *, map_unavailable_reason: bool, record_worker: bool
+    ) -> MaterialIngestionJob | None:
+        claim = self._claim_ingestion(job_id, now=self._clock())
+        if claim is None:
             return self._materials.get_ingestion(job_id)
+
+        def record(transition: _IngestionTransition, *, retry_after_ms: int | None = None) -> None:
+            if record_worker:
+                _record_ingestion_transition(claim, transition, retry_after_ms=retry_after_ms)
+
+        if claim.kind is MaterialIngestionClaimKind.EXPIRED_FINAL:
+            record("expired_final_terminalized")
+            return self._materials.get_ingestion(job_id)
+        record("claimed")
+        job = claim.job
         material = self._materials.get(
             job.material_id,
             user_id=job.user_id,
@@ -229,8 +318,10 @@ class ResearchMaterialApplication:
             )
             if failed is None:
                 self._rollback()
+                record("ownership_lost")
                 return self._materials.get_ingestion(job_id)
             self._commit()
+            record("terminal")
             return failed
         try:
             self._parse_and_save(
@@ -259,8 +350,10 @@ class ResearchMaterialApplication:
             )
             if failed is None:
                 self._rollback()
+                record("ownership_lost")
                 return self._materials.get_ingestion(job_id)
             self._commit()
+            record("terminal")
             raise MaterialParseError(error_code, str(error).split(": ", 1)[-1]) from error
         except Exception:
             self._rollback()
@@ -270,7 +363,7 @@ class ResearchMaterialApplication:
                 if job.attempt_count < job.max_attempts
                 else None
             )
-            self._materials.fail_ingestion(
+            failed = self._materials.fail_ingestion(
                 job_id,
                 expected_attempt_count=job.attempt_count,
                 expected_parse_id=job.parse_id,
@@ -279,6 +372,15 @@ class ResearchMaterialApplication:
                 now=failed_at,
             )
             self._commit()
+            if failed is None:
+                record("ownership_lost")
+            elif failed.completed_at is None:
+                record(
+                    "retry_scheduled",
+                    retry_after_ms=_elapsed_ms(failed.available_at, failed.updated_at),
+                )
+            else:
+                record("terminal")
             raise
         completed = self._materials.complete_ingestion(
             job_id,
@@ -288,8 +390,10 @@ class ResearchMaterialApplication:
         )
         if completed is None:
             self._rollback()
+            record("ownership_lost")
             return self._materials.get_ingestion(job_id)
         self._commit()
+        record("ready")
         return completed
 
     def list_owned(

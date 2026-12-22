@@ -6,13 +6,27 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event, select
+from sqlalchemy import event, select, update
 from test_research_analysis_api import _annotation, _authenticate, _material
+from test_research_document_agent_tools import (
+    framework_section_payloads,
+)
 from test_research_document_agent_tools import (
     test_agent_research_task_binding_survives_a_new_scope as _establish_document,
 )
+from test_theory_matching_api import (
+    _create_confirmed_task,
+    _install_pre_reviewed_release,
+    _start_payload,
+)
 
+from qunxue_api import bootstrap
+from qunxue_api.adapters.sqlite.research_document_model import (
+    ResearchDocumentMutationRequestRow,
+    ResearchDocumentVersionRow,
+)
 from qunxue_api.adapters.sqlite.research_intake_model import ResearchTaskRow
+from qunxue_api.adapters.sqlite.research_material_model import ResearchMaterialBlockRow
 from qunxue_api.application.research_documents import (
     ResearchDocumentApplication,
     _analysis_handoff_payload,
@@ -21,6 +35,7 @@ from qunxue_api.modules.research_framework import (
     ResearchDocumentEvidenceRef,
     ResearchDocumentEvidenceSourceKind,
 )
+from qunxue_api.modules.research_materials import MaterialParseError
 
 
 class _DocumentSetup:
@@ -279,3 +294,321 @@ def test_live_personal_evidence_authority_keeps_strict_existing_conditions(state
         ResearchDocumentApplication._validate_evidence_refs(
             (section,), theory_plan=plan, analysis_handoff=payload,
         )
+
+
+def _start_cycle_document(client, *, via_agent=False):
+    user_id = UUID(_authenticate(client))
+    navigation, phenomenon = _create_confirmed_task(client, register=False)
+    task_id = navigation["task_id"]
+    release_id = _install_pre_reviewed_release(client)
+    annotation_ref = _owned_source(client, task_id, user_id, label="M4理论依据")
+    task_url = f"/api/research-tasks/{task_id}"
+    navigation = client.get(task_url + "/navigation").json()
+    matched_response = client.post(
+        task_url + "/match-runs",
+        headers=_key("matching"),
+        json=_start_payload(navigation, phenomenon, knowledge_release_id=release_id),
+    )
+    assert matched_response.status_code == 200, matched_response.text
+    matched = matched_response.json()
+    candidates = matched["candidate_page"]["candidates"]
+    decisions = client.post(
+        f"/api/match-runs/{matched['match_run_id']}/decisions",
+        headers=_key("record-theory-decision"),
+        json={
+            "expected_match_run_version": matched["version"],
+            "completion_basis": matched["completion_basis"],
+            "decisions": [
+                {
+                    "candidate_id": item["candidate_id"],
+                    "candidate_version": item["version"],
+                    "action": "adopt" if index == 0 else "exclude",
+                    "reason": "采用主解释视角" if index == 0 else "暂不采用",
+                    "related_source_ids": item["source_ids"],
+                    "related_candidate_ids": [],
+                }
+                for index, item in enumerate(candidates)
+            ],
+            "use_assignments": [
+                {
+                    "candidate_id": candidates[0]["candidate_id"],
+                    "role_code": "primary",
+                    "responsibility": "解释社区流动与互助变化的主要机制",
+                }
+            ],
+            "relations": [],
+        },
+    )
+    assert decisions.status_code == 200, decisions.text
+    decision_set = decisions.json()
+    confirmed = client.post(
+        f"/api/decision-sets/{decision_set['decision_set_id']}/confirm",
+        headers=_key("confirm-theory-plan"),
+        json={"expected_decision_set_version": decision_set["version"]},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    plan = confirmed.json()
+    with client.app.state.research_document_application_scope() as documents:
+        pinned_plan = documents.get_theory_plan_for_agent(
+            user_id=user_id, theory_plan_id=UUID(plan["theory_plan_id"])
+        )
+    source = next(
+        item for item in pinned_plan.evidence_bundle.evidence_items
+        if item.evidence_ref_id.endswith(":" + annotation_ref["annotation_id"])
+    )
+    assert source.evidence_ref_id.startswith("cycle:analysis_code:")
+    assert source.source is not None
+    assert source.source.source_type == "personal_research_material"
+    pinned_ref = {
+        "evidence_ref_id": source.evidence_ref_id,
+        "source_id": source.source.source_id,
+        "knowledge_release_id": release_id,
+    }
+    sections = [
+        {**section, "status": "evidence_gap"} for section in framework_section_payloads()
+    ]
+    next(section for section in sections if section["key"] == "theoretical_perspective").update(
+        status="reviewed", evidence_refs=[pinned_ref],
+    )
+    title = "社区互助研究框架：合成核验"
+    if via_agent:
+        with client.app.state.disciplinary_agent_scope() as application:
+            turn = application.run_turn(
+                user_id=user_id,
+                conversation_id=None,
+                prompt="根据已确认理论整理研究框架",
+                idempotency_key=_key("agent-turn")["Idempotency-Key"],
+                workspace="research",
+                task_id=UUID(task_id),
+                theory_plan_id=pinned_plan.theory_plan_id,
+            )
+            tools = application._tools_factory()
+            tools.enable_research_document_tools()
+            tools.bind_agent_context(
+                user_id=user_id,
+                conversation_id=turn.conversation.conversation_id,
+                agent_run_id=turn.run_id,
+                task_id=UUID(task_id),
+                theory_plan_id=pinned_plan.theory_plan_id,
+            )
+            proposal = tools.propose_document_creation(
+                title=title, sections=sections, rationale="按已确认理论生成草案"
+            )
+        assert proposal.get("status") == "pending", proposal
+        accepted = client.post(
+            f"/api/research-document-proposals/{proposal['proposal_id']}/accept",
+            headers=_key("accept-cited-draft"),
+            json={},
+        )
+        assert accepted.status_code == 200, accepted.text
+        proposed = accepted.json()["document"]
+        draft = _review_cycle_sections(client, proposed, sections)
+    else:
+        created = client.post(
+            task_url + "/research-documents",
+            headers=_key("create-cited-draft"),
+            json={
+                "theory_plan_id": plan["theory_plan_id"],
+                "title": title,
+                "sections": sections,
+            },
+        )
+        assert created.status_code == 201, created.text
+        draft = created.json()
+    assert draft["status"] == "draft"
+    assert draft["research_analysis"]["annotations"][0]["source_available"] is True
+    saved_ref = next(
+        section for section in draft["sections"] if section["key"] == "theoretical_perspective"
+    )["evidence_refs"][0]
+    assert saved_ref["source_kind"] == "public_knowledge"
+    assert saved_ref["evidence_ref_id"] == pinned_ref["evidence_ref_id"]
+    return f"/api/research-documents/{draft['document_id']}", draft, annotation_ref
+
+
+def _review_cycle_sections(client, draft, sections):
+    reviewed = client.patch(
+        f"/api/research-documents/{draft['document_id']}",
+        headers=_key("review-cycle-sections"),
+        json={
+            "expected_version": draft["version"],
+            "sections": sections,
+            "change_summary": "合成核验：审阅框架与证据缺口",
+            "source": "user_edit",
+        },
+    )
+    assert reviewed.status_code == 200, reviewed.text
+    return reviewed.json()
+
+
+def _cycle_business_state(client, draft):
+    with client.app.state.database.session() as db:
+        task = db.get(ResearchTaskRow, draft["task_id"])
+        assert task is not None
+        versions = db.execute(
+            select(
+                ResearchDocumentVersionRow.version,
+                ResearchDocumentVersionRow.revision_id,
+                ResearchDocumentVersionRow.status,
+                ResearchDocumentVersionRow.sections,
+                ResearchDocumentVersionRow.analysis_handoff,
+            )
+            .where(ResearchDocumentVersionRow.document_id == draft["document_id"])
+            .order_by(ResearchDocumentVersionRow.version)
+        ).all()
+        return (
+            versions,
+            (task.version, task.status, task.current_framework_id,
+             task.current_method_plan_status),
+        )
+
+
+_CYCLE_SOURCE_BLOCKER = "文稿有引用的材料当前不可用。请更换可用来源，或移除该引用。"
+
+
+def _assert_cycle_source_blocked(client, url, draft, annotation, *, actor):
+    loaded = client.get(url).json()
+    before = _cycle_business_state(client, draft)
+    gate = _gate(client, url)
+    confirmation_key = _key(actor)
+    denied = client.post(
+        url + "/confirm", headers=confirmation_key, json={"expected_version": draft["version"]}
+    )
+    assert not gate["ready"] and gate["version"] == draft["version"]
+    checks = {check["code"]: check["passed"] for check in gate["checks"]}
+    assert checks["critical_provenance"] is checks["exportable"] is False
+    assert checks["delivery_package"] is True
+    assert gate["blockers"] == [_CYCLE_SOURCE_BLOCKER]
+    assert denied.status_code == 409, denied.text
+    assert denied.json()["error"]["message"] == (
+        "completion gate blocked: " + _CYCLE_SOURCE_BLOCKER
+    )
+    for value in (annotation["annotation_id"], annotation["segment_id"], annotation["material_id"]):
+        assert value not in repr(gate) and value not in denied.text
+    assert client.get(url).json() == loaded
+    assert _cycle_business_state(client, draft) == before
+    with client.app.state.database.session() as db:
+        row = db.scalar(
+            select(ResearchDocumentMutationRequestRow).where(
+                ResearchDocumentMutationRequestRow.idempotency_key
+                == confirmation_key["Idempotency-Key"]
+            )
+        )
+        assert row is not None and (row.status, row.result_id, row.result_version) == (
+            "failed", None, None
+        )
+
+
+def test_cycle_private_source_must_be_available_before_draft_confirmation(client) -> None:
+    url, draft, annotation = _start_cycle_document(client)
+    assert _gate(client, url)["ready"]
+
+    source_url = f"/api/research-tasks/{draft['task_id']}/materials/{annotation['material_id']}"
+    assert client.delete(source_url, headers=_key("remove-cycle-source")).status_code == 204
+    assert client.get(source_url).status_code == 404
+    loaded = client.get(url).json()
+    assert loaded["research_analysis"]["unavailable_annotation_ids"] == [
+        annotation["annotation_id"]
+    ]
+    assert loaded["research_analysis"]["annotations"][0]["source_available"] is False
+    # The owner can read and repair the exact existing draft; robot or nonowner
+    # activity is not used to stand in for a human confirmation.
+    _assert_cycle_source_blocked(client, url, draft, annotation, actor="deleted")
+    with TestClient(client.app) as other:
+        _authenticate(other, email="other-cycle-owner@example.invalid")
+        assert other.get(url + "/completion-gate").status_code == 404
+        assert _confirm(other, url, draft).status_code == 404
+
+    repaired = _review_cycle_sections(
+        client, loaded,
+        [
+            {**section, "status": "evidence_gap", "evidence_refs": []}
+            if section["key"] == "theoretical_perspective" else section
+            for section in loaded["sections"]
+        ],
+    )
+    assert _gate(client, url)["ready"]
+    assert _confirm(client, url, draft).status_code == 409
+    confirmed = _confirm(client, url, repaired)
+    assert confirmed.status_code == 200 and confirmed.json()["status"] == "confirmed"
+
+
+def test_agent_cycle_evidence_tracks_live_exact_parse_and_keeps_confirmed_history(
+    client, monkeypatch
+) -> None:
+    url, draft, annotation = _start_cycle_document(client, via_agent=True)
+    assert _gate(client, url)["ready"]
+    material_path = f"/api/research-tasks/{draft['task_id']}/materials/{annotation['material_id']}"
+    reparse = client.post(material_path + "/reparse", headers=_key("successful-reparse"))
+    assert reparse.status_code == 200 and reparse.json()["parse_id"] != annotation["parse_id"]
+    assert _gate(client, url)["ready"]  # The valid older pinned parse still counts.
+
+    db = client.app.state.database
+    key = (annotation["parse_id"], annotation["segment_id"])
+    with db.session() as session:
+        segment = session.get(ResearchMaterialBlockRow, key)
+        assert segment is not None
+        original_hash, original_text = segment.content_hash, segment.text
+
+    def update_segment(**values):
+        with db.session() as session:
+            session.execute(
+                update(ResearchMaterialBlockRow)
+                .where(
+                    ResearchMaterialBlockRow.parse_id == key[0],
+                    ResearchMaterialBlockRow.segment_id == key[1],
+                )
+                .values(**values)
+            )
+
+    # Local negative controls: the current parse is newer and valid, so the
+    # gate must check the cited immutable historical block, not that newer source.
+    update_segment(content_hash="0" * 64)
+    _assert_cycle_source_blocked(client, url, draft, annotation, actor="mismatched-hash")
+    update_segment(content_hash=original_hash, text="不对应原引用的合成改写")
+    _assert_cycle_source_blocked(client, url, draft, annotation, actor="mismatched-quote")
+    update_segment(text=original_text)
+    assert _gate(client, url)["ready"]
+
+    # Both ref forms share one user-facing blocker when the same source fails.
+    draft = _review_cycle_sections(
+        client, draft,
+        [
+            {**section, "evidence_refs": [*section["evidence_refs"], annotation]}
+            if section["key"] == "theoretical_perspective" else section
+            for section in draft["sections"]
+        ],
+    )
+    confirmed = _confirm(client, url, draft)
+    assert confirmed.status_code == 200, confirmed.text
+    original = confirmed.json()
+    before = client.get(url + "/export", params={"version": original["version"]})
+    assert before.status_code == 200, before.text
+
+    def fail_parser(*, filename, **_kwargs):
+        assert filename == "合成-M4理论依据.txt"
+        raise MaterialParseError("fixture_parse_failed", "Deterministic local parser failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bootstrap, "parse_material", fail_parser)
+        failed = client.post(material_path + "/reparse", headers=_key("failed-reparse"))
+    assert failed.status_code == 422, failed.text
+    assert client.get(material_path).json()["status"] == "failed"
+
+    assert _gate(client, url)["ready"]  # This revision was already formally confirmed.
+    after = client.get(url + "/export", params={"version": original["version"]})
+    assert after.status_code == 200, after.text
+    assert after.json()["version"] == before.json()["version"]
+    assert after.json()["filename"] == before.json()["filename"]
+
+    restored = _restore(client, url, original)
+    history = client.get(url, params={"version": original["version"]})
+    assert history.status_code == 200 and history.json()["status"] == "confirmed"
+    _assert_cycle_source_blocked(client, url, restored, annotation, actor="failed-reparse")
+
+    retry = client.post(material_path + "/reparse", headers=_key("retry-reparse"))
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["parse_id"] != annotation["parse_id"]
+    assert _gate(client, url)["ready"]
+    recovered = _confirm(client, url, restored)
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["version"] == restored["version"] + 1
