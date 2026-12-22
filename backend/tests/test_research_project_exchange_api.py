@@ -158,6 +158,21 @@ def test_qdpx_import_is_an_audited_preview_without_mutating_the_project(
     audit = client.get(f"/api/research-tasks/{task['task_id']}/exchange/audit").json()
     assert audit["items"][-1]["event_type"] == "project.import_previewed"
 
+    # A valid archive is not authorization to preview against a different owner's task.
+    owner = dict(client.cookies)
+    client.cookies.clear()
+    _register(client, email=f"reader-{uuid4()}@example.com")
+    denied = client.post(
+        f"/api/research-tasks/{task['task_id']}/exchange/qdpx-preview",
+        headers={"Idempotency-Key": str(uuid4())},
+        files={"file": ("community-care.qdpx", qdpx, "application/vnd.qdpx")},
+    )
+    assert denied.status_code == 404
+    assert "社区照护田野研究" not in denied.text
+    client.cookies.clear()
+    client.cookies.update(owner)
+    assert client.get(f"/api/research-tasks/{task['task_id']}/exchange/audit").json() == audit
+
 
 def test_slow_qdpx_preview_does_not_block_health(
     client: TestClient, monkeypatch: pytest.MonkeyPatch,
