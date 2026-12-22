@@ -182,7 +182,8 @@ class TranscriptionApplication:
         try:
             self._require_provider_access(material)
             parsed = self._provider.transcribe(
-                filename=material.original_filename,
+                # The provider needs the format, not the participant's original filename.
+                filename=f"{uuid4().hex}.{material.material_format.value}",
                 media_type=material.media_type,
                 content=content,
             )
