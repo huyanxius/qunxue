@@ -45,6 +45,30 @@ it('marks an established session as expired after a protected API returns 401', 
   await waitFor(() => expect(screen.getByText('expired')).toBeVisible())
 })
 
+it('clears private queries when a refresh changes only the user identity', async () => {
+  let userId = 'first'
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    session_id: 'stable-session', status: 'active', version: 1, allowed_actions: ['logout'],
+    user: { user_id: userId, email: `${userId}@example.invalid`, display_name: null },
+    expires_at: '2099-01-01T00:00:00Z',
+  })))
+  const queryClient = new QueryClient()
+  render(
+    <QueryClientProvider client={queryClient}>
+      <AccountProvider><SessionProbe /></AccountProvider>
+    </QueryClientProvider>,
+  )
+  expect(await screen.findByText('authenticated')).toBeVisible()
+  const key = ['private', 'first', 'stable-session', 'research']
+  queryClient.setQueryData(key, 'old research')
+  queryClient.setQueryData(['public'], 'catalog')
+  userId = 'second'
+  fireEvent.click(screen.getByRole('button', { name: '重新读取会话' }))
+  await waitFor(() => expect(queryClient.getQueryData(key)).toBeUndefined())
+  expect(queryClient.getQueryData(['public'])).toBe('catalog')
+  expect(screen.getByText('authenticated')).toBeVisible()
+})
+
 function SessionProbe() {
   const { retrySession, sessionState } = useAccount()
   return (
