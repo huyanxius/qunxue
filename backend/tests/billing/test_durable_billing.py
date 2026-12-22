@@ -83,6 +83,35 @@ def test_exact_fraction_accumulates_and_repeated_settlement_is_idempotent(wallet
         assert c.scalar(text("SELECT count(*) FROM credit_ledger")) == 10
 
 
+def test_concurrent_success_receipts_settle_once(wallet):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    runtime, engine = wallet
+    run = operation(runtime)
+    attempt = runtime.before_attempt(
+        run_id=run, endpoint_id="primary", model="gpt-6.1-sol",
+        input_limit=1000, output_limit=100, request_hash="synthetic",
+    )
+    runtime.complete_attempt(
+        attempt_id=attempt, input_tokens=1000, output_tokens=100,
+        returned_model="gpt-6.1-sol", outcome="success",
+    )
+    ready = Barrier(2, timeout=10)
+
+    def settle():
+        ready.wait()
+        return runtime.finish(run_id=run, outcome="success")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(settle) for _ in range(2)]
+        assert [future.result() for future in futures] == ["success", "success"]
+    with engine.connect() as c:
+        assert c.scalar(text("SELECT count(*) FROM credit_ledger")) == 1
+        assert c.scalar(text("SELECT hold_points FROM billing_operations")) == 0
+    assert balance(engine) == 9970
+
+
 def test_concurrent_reservations_cannot_spend_same_balance(wallet):
     runtime, engine = wallet
     with engine.begin() as c:
@@ -203,7 +232,8 @@ def test_overrun_retains_full_cost_and_waives_operation(wallet):
         assert c.scalar(text("SELECT reference_cost_pico FROM billing_attempts")) == 12000000000
 
 
-def test_late_usage_after_error_never_recharges_the_user(wallet):
+@pytest.mark.parametrize("terminal", ["error", "cancelled"])
+def test_late_usage_after_abandonment_never_recharges_the_user(wallet, terminal):
     runtime, engine = wallet
     run = operation(runtime)
     attempt = runtime.before_attempt(
@@ -214,7 +244,12 @@ def test_late_usage_after_error_never_recharges_the_user(wallet):
         output_limit=100,
         request_hash="synthetic",
     )
-    runtime.finish(run_id=run, outcome="error")
+    assert runtime.finish(run_id=run, outcome=terminal) == terminal
+    with pytest.raises(billing.BillingReplayBlocked):
+        runtime.before_attempt(
+            run_id=run, endpoint_id="fallback", model="gpt-6.1-sol",
+            input_limit=1000, output_limit=100, request_hash="late-retry",
+        )
     runtime.complete_attempt(
         attempt_id=attempt,
         input_tokens=1000,
@@ -222,9 +257,12 @@ def test_late_usage_after_error_never_recharges_the_user(wallet):
         returned_model="gpt-6.1-sol",
         outcome="success",
     )
-    runtime.finish(run_id=run, outcome="success")
+    assert runtime.finish(run_id=run, outcome="success") == terminal
     assert balance(engine) == 10000
     assert runtime.operator_risk_pico() == 3000000000
+    with engine.connect() as c:
+        assert c.scalar(text("SELECT count(*) FROM billing_attempts")) == 1
+        assert c.scalar(text("SELECT count(*) FROM credit_ledger")) == 0
 
 
 def test_unknown_returned_model_preserves_receipt_facts_pending_price(wallet):
