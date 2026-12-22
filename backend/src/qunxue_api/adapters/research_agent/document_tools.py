@@ -1652,6 +1652,14 @@ def _candidate_analysis_payload(value: object) -> dict[str, object]:
     return payload
 
 
+# Ownership and execution provenance stay in the application and audit records.
+# The model needs source anchors and candidate IDs, not internal account or run IDs.
+_INTERNAL_ANALYSIS_FIELDS = frozenset({
+    "user_id", "conversation_id", "agent_run_id", "agent_turn_id",
+    "tool_call_id", "idempotency_key",
+})
+
+
 def _json_safe(value: object) -> object:
     """Serialize domain records for model tools without coupling to one DTO."""
 
@@ -1664,9 +1672,17 @@ def _json_safe(value: object) -> object:
     if isinstance(value, Enum):
         return _json_safe(value.value)
     if is_dataclass(value) and not isinstance(value, type):
-        return {field.name: _json_safe(getattr(value, field.name)) for field in fields(value)}
+        return {
+            field.name: _json_safe(getattr(value, field.name))
+            for field in fields(value)
+            if field.name not in _INTERNAL_ANALYSIS_FIELDS
+        }
     if isinstance(value, Mapping):
-        return {str(key): _json_safe(item) for key, item in value.items()}
+        return {
+            str(key): _json_safe(item)
+            for key, item in value.items()
+            if str(key) not in _INTERNAL_ANALYSIS_FIELDS
+        }
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
         return [_json_safe(item) for item in value]
     raise TypeError(f"unsupported research analysis payload: {type(value).__name__}")

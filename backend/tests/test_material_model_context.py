@@ -179,6 +179,7 @@ def _run_agent(
     ("tool", "arguments", "policy"),
     [
         ("get_research_analysis", {}, "manual-consent"),
+        ("get_research_analysis", {}, "withdrawn"),
         ("retrieve_coded_segments", {"code_ids": []}, "manual-mode"),
         (
             "get_research_comparison_context",
@@ -204,12 +205,13 @@ def test_analysis_tool_rechecks_current_permission(
     allowed_return = requests[-1]["messages"][-1]
     assert allowed_return["role"] == "tool"
     assert QUOTE in allowed_return["content"] and DERIVED in allowed_return["content"]
+    assert str(owner["user_id"]) not in allowed_return["content"]
 
     _restrict(plain_client, owner, material_id, policy)
     _run_agent(plain_client, runner, owner)
     assert len(requests) == 4
     assert all(
-        marker not in json.dumps(requests[-1], ensure_ascii=False) for marker in (QUOTE, DERIVED)
+        marker not in json.dumps(requests[2:], ensure_ascii=False) for marker in (QUOTE, DERIVED)
     )
     manual = plain_client.get(f"/api/research-tasks/{owner['task_id']}/analysis")
     assert manual.status_code == 200
