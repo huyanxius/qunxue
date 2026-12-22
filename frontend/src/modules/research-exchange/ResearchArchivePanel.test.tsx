@@ -115,6 +115,16 @@ it.each([
   expect(api.preview).not.toHaveBeenCalled()
 })
 
+it('describes the privacy implications of exporting before download in both languages', async () => {
+  api.listAudit.mockResolvedValueOnce([])
+  const view = render(localizedPanel('zh-CN'))
+  expect(screen.getByRole('button', { name: '导出研究归档' })).toHaveAccessibleDescription(/原始材料.*受访者.*授权/)
+  view.rerender(localizedPanel('en-US'))
+  expect(screen.getByRole('button', { name: 'Export research archive' })).toHaveAccessibleDescription(/original files.*participants.*consent/)
+  expect(await screen.findByText('No exchanges recorded for this study yet.')).toBeVisible()
+  expect(api.exportArchive).not.toHaveBeenCalled()
+})
+
 it('translates local fallback errors when switching language without fetching audit again', async () => {
   api.listAudit.mockRejectedValueOnce('unavailable')
   const view = render(localizedPanel('en-US'))

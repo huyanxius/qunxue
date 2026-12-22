@@ -9,7 +9,7 @@ import {
   ShieldCheckIcon,
   WarningCircleIcon,
 } from '@phosphor-icons/react'
-import { useCallback, useEffect, useState, type ChangeEvent } from 'react'
+import { useCallback, useEffect, useId, useState, type ChangeEvent } from 'react'
 
 import {
   exportResearchArchive,
@@ -56,6 +56,7 @@ function displayError(cause: unknown, fallback: ArchiveErrorKey): ArchiveDisplay
 export function ResearchArchivePanel({ taskId }: ResearchArchivePanelProps) {
   const { locale } = useAppLocale()
   const copy = getResearchArchiveCopy(locale)
+  const exportPrivacyId = useId()
   const [events, setEvents] = useState<ResearchAuditEvent[]>([])
   const [auditLoading, setAuditLoading] = useState(true)
   const [exporting, setExporting] = useState(false)
@@ -132,8 +133,15 @@ export function ResearchArchivePanel({ taskId }: ResearchArchivePanelProps) {
           <div>
             <h3>{copy.exportTitle}</h3>
             <p>{copy.exportDescription}</p>
+            <p id={exportPrivacyId}>{copy.exportPrivacy}</p>
           </div>
-          <button className={workspaceControls.primaryAction} type="button" disabled={exporting} onClick={() => void handleExport()}>
+          <button
+            className={workspaceControls.primaryAction}
+            type="button"
+            aria-describedby={exportPrivacyId}
+            disabled={exporting}
+            onClick={() => void handleExport()}
+          >
             <DownloadSimpleIcon size={16} aria-hidden="true" />
             {exporting ? copy.exportPending : copy.exportAction}
           </button>
