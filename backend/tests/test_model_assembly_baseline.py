@@ -86,7 +86,6 @@ def test_bootstrap_operator_funded_capabilities(assembled_model_app, monkeypatch
                     "scope": "user",
                     "key": "learned_language",
                     "content": "中文简洁回答",
-                    "source_message_id": str(source_id),
                     "source_quote": "以后请用中文简洁回答",
                 }
             ],
@@ -114,6 +113,11 @@ def test_bootstrap_operator_funded_capabilities(assembled_model_app, monkeypatch
         assert body["max_completion_tokens"] == PHASE_CAPS[phase]
         assert current_operation(required=True).exempt
         output = replies[phase]
+        if phase == "memory_learning":
+            payload = json.loads(body["messages"][-1]["content"])
+            alias = payload["sources"][0]["message_id"]
+            assert alias != str(source_id)
+            output["memories"][0]["source_message_id"] = alias
         if isinstance(output, str):
             message = {"role": "assistant", "content": output}
         else:
