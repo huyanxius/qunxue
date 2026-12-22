@@ -7,6 +7,7 @@ import {
   importTranscript,
   mediaContentUrl,
   startAutomaticTranscription,
+  TranscriptionRequestError,
 } from './transcriptionApi'
 import {
   formatTranscriptTime,
@@ -26,7 +27,7 @@ type MediaTranscriptWorkspaceProps = {
 }
 
 function errorMessage(cause: unknown, fallback: string): string {
-  return cause instanceof Error && cause.message ? cause.message : fallback
+  return cause instanceof TranscriptionRequestError && cause.message ? cause.message : fallback
 }
 
 function copySegments(segments: TranscriptSegment[]): TranscriptSegment[] {

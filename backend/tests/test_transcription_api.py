@@ -213,6 +213,18 @@ def test_import_and_correction_failures_share_their_server_request_id_without_wr
     assert UUID(invalid_import.headers["X-Request-ID"]).version == 4
     assert private_marker not in invalid_import.text
     assert "Retry-After" not in invalid_import.headers
+    unreadable = client.post(
+        f"{workspace_route}/imports",
+        headers={"Idempotency-Key": str(uuid4())},
+        files={"file": (f"{private_marker}.srt", b"\xff\xff", "application/x-subrip")},
+    )
+    assert unreadable.status_code == 422
+    assert unreadable.json()["error"] == {
+        "code": "unsupported_transcript_import",
+        "message": "转录稿无法解析，请检查 SRT、VTT、TXT 或 DOCX 格式及文本编码。",
+        "trace_id": unreadable.headers["X-Request-ID"],
+    }
+    assert private_marker not in unreadable.text
     assert client.get(workspace_route).json()["versions"] == []
 
     imported = client.post(

@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { MediaTranscriptWorkspace } from './MediaTranscriptWorkspace'
+import { TranscriptionRequestError } from './transcriptionApi'
 import { cleanTranscriptFillers, displaySpeakerLabel } from './mediaTranscriptHelpers'
 
 const getTranscriptionWorkspace = vi.fn()
@@ -10,7 +11,8 @@ const importTranscript = vi.fn()
 const createCorrectedTranscriptVersion = vi.fn()
 const startAutomaticTranscription = vi.fn()
 
-vi.mock('./transcriptionApi', () => ({
+vi.mock('./transcriptionApi', async importOriginal => ({
+  ...await importOriginal<typeof import('./transcriptionApi')>(),
   mediaContentUrl: (taskId: string, materialId: string) => `/api/research-tasks/${taskId}/materials/${materialId}/content`,
   getTranscriptionWorkspace: (...args: unknown[]) => getTranscriptionWorkspace(...args),
   importTranscript: (...args: unknown[]) => importTranscript(...args),
@@ -82,6 +84,17 @@ describe('MediaTranscriptWorkspace', () => {
     fireEvent.click(screen.getByRole('button', { name: /00:01.250.*主持人/ }))
 
     expect(player.currentTime).toBe(1.25)
+  })
+
+  it.each([
+    [new Error('synthetic private transcript'), '转录时间轴暂时无法加载。'],
+    [new TranscriptionRequestError('synthetic private transcript'), '转录时间轴暂时无法加载。'],
+    [new TranscriptionRequestError('transcription_policy_denied'), '当前材料授权范围不允许此转录操作。'],
+  ])('shows only local messages for a workspace failure: %s', async (failure, message) => {
+    getTranscriptionWorkspace.mockRejectedValueOnce(failure)
+    render(<MediaTranscriptWorkspace taskId="task-1" materialId="material-1" mediaType="audio/wav" />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(screen.queryByText(/synthetic private transcript/)).not.toBeInTheDocument()
   })
 
   it('keeps manual import available when automatic transcription is unavailable', async () => {

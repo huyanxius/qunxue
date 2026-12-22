@@ -112,7 +112,10 @@ async def import_material_transcript(
     except TranscriptionPolicyDenied as error:
         return _error(403, error.code, "当前材料授权范围不允许读取或校订转录。")
     except UnsupportedTranscriptImport as error:
-        return _error(422, error.code, str(error))
+        return _error(
+            422, error.code, "转录稿无法解析，请检查 SRT、VTT、TXT 或 DOCX 格式及文本编码。",
+            trace_id=request_id_for(request),
+        )
     except (TranscriptVersionConflict, MaterialVersionConflict) as error:
         return _error(409, "transcript_version_conflict", str(error))
     return TranscriptVersionResponse.from_domain(value)
