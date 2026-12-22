@@ -14,6 +14,12 @@ it('renders an attributed source image without leaking the private page URL', ()
   expect(screen.getByRole('link', { name: '图片来源' })).toHaveAttribute('href', media.source_url)
   expect(screen.getByText(media.caption)).toBeVisible()
 })
+it('keeps attribution as text when the supplied source is not a valid web link', () => {
+  render(<FrontierSourceFigure media={{ ...media, source_url: 'https://publisher.example/bad path' }} />)
+  expect(screen.getByText(media.caption)).toBeVisible()
+  expect(screen.getByText('图片来源')).toBeVisible()
+  expect(screen.queryByRole('link')).not.toBeInTheDocument()
+})
 it('hides failed and insecure media rather than showing a broken placeholder', () => {
   const { container, rerender } = render(<FrontierSourceFigure media={media} />)
   fireEvent.error(screen.getByRole('img'))
