@@ -36,7 +36,7 @@ export function AccountProvider({ children }: PropsWithChildren) {
       const session = await getCurrentSessionViaApi(signal)
       signal.throwIfAborted()
       const previous = queryClient.getQueryData<AccountSession | null>(sessionQueryKey)
-      if (previous && previous.sessionId !== session?.sessionId) clearPrivateQueries(queryClient)
+      if (previous && sessionOwner(previous) !== sessionOwner(session)) clearPrivateQueries(queryClient)
       return session
     },
     retry: false,
