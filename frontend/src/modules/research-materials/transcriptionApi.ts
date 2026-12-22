@@ -18,10 +18,26 @@ function idempotencyKey(prefix: string) {
     ?? `${prefix}:${Date.now()}:${Math.random().toString(36).slice(2)}`
 }
 
+const transcriptionMessages = new Map([
+  ['invalid_transcript_import', '转录稿为空或超过 10 MB。'],
+  ['unsupported_transcript_import', '转录稿无法解析，请检查 SRT、VTT、TXT 或 DOCX 格式及文本编码。'],
+  ['transcript_version_conflict', '转录版本已变化，请保留当前修改并核对最新版本。'],
+  ['transcription_policy_denied', '当前材料授权范围不允许此转录操作。'],
+  ['transcription_unavailable', '自动转写服务未配置，请导入现成转录稿。'],
+  ['transcription_provider_failed', '自动转写服务失败，原始媒体已保留。'],
+  ['research_material_not_found', '媒体或转录版本不存在或无权访问。'],
+])
+
+export class TranscriptionRequestError extends Error {
+  constructor(code: string) {
+    super(transcriptionMessages.get(code) ?? '')
+  }
+}
+
 function requireData<T>(result: { data?: T; error?: unknown }, fallback: string): T {
   if (result.error !== undefined && result.error !== null) {
-    const error = result.error as { error?: { message?: string }; detail?: string }
-    throw new Error(error.error?.message || error.detail || fallback)
+    const error = result.error as { error?: { code?: string } }
+    throw new TranscriptionRequestError(error.error?.code ?? '')
   }
   if (result.data === undefined || result.data === null) throw new Error(fallback)
   return result.data
