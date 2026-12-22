@@ -598,6 +598,9 @@ def test_password_change_revokes_other_sessions_and_keeps_the_current_session(
 
         assert changed.status_code == 200
         assert changed.json()["revoked_session_count"] == 1
+        # A private read must enforce revocation without a prior session refresh.
+        assert other_device.get("/api/account/sessions").status_code == 401
+        assert client.get("/api/account/sessions").status_code == 200
         assert client.get("/api/session").status_code == 200
         assert other_device.get("/api/session").status_code == 401
 
@@ -628,6 +631,7 @@ def test_admin_disable_enable_and_password_reset_are_real_lifecycle_actions(
             for item in client.get("/api/admin/users?query=managed-user").json()["items"]
             if item["user_id"] == user_id
         )
+        previous_session = dict(managed_user.cookies)
         disabled = client.post(
             f"/api/admin/users/{user_id}/disable",
             headers={"Idempotency-Key": str(uuid4())},
@@ -647,7 +651,12 @@ def test_admin_disable_enable_and_password_reset_are_real_lifecycle_actions(
         )
         assert enabled.status_code == 200
         assert enabled.json()["status"] == "active"
+        managed_user.cookies.clear()
+        managed_user.cookies.update(previous_session)
+        assert managed_user.get("/api/account").status_code == 401
+        managed_user.cookies.clear()
         login(managed_user, "managed-user@example.com", password="member-passphrase")
+        assert managed_user.get("/api/account").status_code == 200
 
         reset_key = str(uuid4())
         reset = client.post(
