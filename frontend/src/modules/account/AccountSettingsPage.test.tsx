@@ -875,6 +875,27 @@ describe('AccountSettingsPage', () => {
     expect(onAccountDeleted).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    ['永久删除账户', '账户邮箱', 'lin@example.com', '确认永久删除'],
+    ['停用账户', '停用原因', '暂停使用', '确认停用'],
+  ])('clears confirmation inputs after cancelling %s', async (action, label, value, confirm) => {
+    render(<AccountSettingsPage api={createApi()} />)
+    await screen.findByRole('heading', { name: '账户设置' })
+    openPartition('账户状态')
+    const trigger = screen.getByRole('button', { name: action })
+    fireEvent.click(trigger)
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText(label), { target: { value } })
+    fireEvent.change(dialog.getByLabelText('当前密码'), { target: { value: 'fixture-password' } })
+    expect(dialog.getByRole('button', { name: confirm })).toBeEnabled()
+    fireEvent.click(dialog.getByRole('button', { name: '取消' }))
+    fireEvent.click(trigger)
+    const reopened = within(screen.getByRole('dialog'))
+    expect(reopened.getByLabelText(label)).toHaveValue('')
+    expect(reopened.getByLabelText('当前密码')).toHaveValue('')
+    expect(reopened.getByRole('button', { name: confirm })).toBeDisabled()
+  })
+
   it('explains the fixed deployment administrator boundary without offering deletion', async () => {
     render(<AccountSettingsPage api={createApi({
       getAccount: async () => ({ ...account, role: 'admin', isProtectedAdmin: true }),
