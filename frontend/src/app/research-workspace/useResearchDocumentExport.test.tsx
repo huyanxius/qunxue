@@ -98,6 +98,27 @@ it('allows B while A is pending and does not let A completion clear B', async ()
   expect(downloads).toEqual(['doc-a-v3.md', 'doc-b-v7.md'])
 })
 
+it.each(['markdown', 'audit'] as const)('releases a failed %s download and retries the latest saved version', async kind => {
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  vi.mocked(HTMLAnchorElement.prototype.click).mockImplementationOnce(() => {
+    throw new Error('private download detail')
+  })
+  const updated = { ...a, version: 4 }
+  request.mockResolvedValueOnce(response(a)).mockResolvedValueOnce(response(updated))
+  const { result, rerender } = setup()
+  await act(async () => { await result.current.start(kind) })
+  expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:https://fixture.invalid/export')
+  expect(result.current.state.exportFailure?.kind).toBe('requestFailed')
+  expect(JSON.stringify(result.current.state)).not.toContain('private download detail')
+  expect(result.current.state.working).toBe(false)
+  expect(downloads).toEqual([])
+  rerender({ principal: firstPrincipal, document: updated })
+  await act(async () => { await result.current.start(kind) })
+  expect(result.current.state.exportFailure).toBeNull()
+  expect(revoke).toHaveBeenCalledTimes(2)
+  expect(downloads).toEqual([kind === 'markdown' ? 'doc-a-v4.md' : 'doc-a-v4.audit.json'])
+})
+
 it('does not deliver a response belonging to the wrong saved version', async () => {
   request.mockResolvedValue(response({ ...a, version: 4 }))
   const { result } = setup()

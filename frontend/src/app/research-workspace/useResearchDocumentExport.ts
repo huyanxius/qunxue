@@ -27,11 +27,14 @@ type ExportOptions = {
 
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = filename
-  anchor.click()
-  URL.revokeObjectURL(url)
+  try {
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = filename
+    anchor.click()
+  } finally {
+    URL.revokeObjectURL(url)
+  }
 }
 
 function exportRequestId(response?: Response): string | null {
@@ -99,15 +102,19 @@ export function useResearchDocumentExport({
         }
         return
       }
-      if (kind === 'markdown') {
-        downloadBlob(new Blob([exported.markdown], { type: 'text/markdown;charset=utf-8' }), exported.filename)
-        return
-      }
-      if (kind === 'audit') {
-        downloadBlob(
-          new Blob([JSON.stringify(exported.manifest, null, 2)], { type: 'application/json;charset=utf-8' }),
-          exported.filename.replace(/\.md$/i, '.audit.json'),
-        )
+      if (kind === 'markdown' || kind === 'audit') {
+        try {
+          if (kind === 'markdown') {
+            downloadBlob(new Blob([exported.markdown], { type: 'text/markdown;charset=utf-8' }), exported.filename)
+          } else {
+            downloadBlob(
+              new Blob([JSON.stringify(exported.manifest, null, 2)], { type: 'application/json;charset=utf-8' }),
+              exported.filename.replace(/\.md$/i, '.audit.json'),
+            )
+          }
+        } catch {
+          failRequest('requestFailed', response)
+        }
         return
       }
       const { formal_document: formal, formatting, citation_audit: citationAudit } = exported.manifest
