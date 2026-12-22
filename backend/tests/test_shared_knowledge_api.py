@@ -104,6 +104,34 @@ def test_reader_requires_subscription_and_open_sharing_and_cannot_manage(client)
     assert client.get(source_path).status_code == 404
 
 
+def test_reader_loses_only_the_withdrawn_source_while_still_subscribed(client):
+    _authenticate(client)
+    owner = dict(client.cookies)
+    kb = create_library(client)
+    path = f"/api/shared-knowledge-bases/{kb['id']}"
+    withdrawn = upload(client, kb["id"], "待撤下的记录")
+    kept = upload(client, kb["id"], "仍共享的记录", "记录.txt")
+    assert mutation(client, "patch", path, json={"sharing_enabled": True}).status_code == 200
+    client.cookies.clear()
+    _authenticate(client)
+    reader = dict(client.cookies)
+    joined = mutation(
+        client, "post", "/api/shared-knowledge-base-subscriptions",
+        json={"share_token": kb["share_token"]},
+    )
+    assert joined.status_code == 200
+    document = f"{path}/documents/{withdrawn['id']}"
+    assert client.get(f"{document}/source").status_code == 200
+    client.cookies.clear()
+    client.cookies.update(owner)
+    assert mutation(client, "delete", document).is_success
+    client.cookies.clear()
+    client.cookies.update(reader)
+    assert client.get(f"{document}/source").status_code == 404
+    assert [doc["id"] for doc in client.get(path).json()["documents"]] == [kept["id"]]
+    assert client.get(f"{path}/documents/{kept['id']}/source").status_code == 200
+
+
 def test_source_rejects_cross_library_and_cross_document_segment_ids(client):
     _authenticate(client)
     a, b = create_library(client), create_library(client)
