@@ -78,6 +78,13 @@ def _safe_usage_evidence(raw):
     }
 
 
+def _receipt_finish_reason(value):
+    # Store a protocol category, not arbitrary provider diagnostics or echoed text.
+    if value in (None, "stop", "length", "content_filter", "tool_calls", "function_call"):
+        return value
+    return "other"
+
+
 class OperationScope:
     def __init__(self, runtime, *, user_id, run_id, fingerprint, exempt=False,
                  before_network=None, resume=False, settlement_connection=None,
@@ -220,6 +227,7 @@ class OperationScope:
         ]
         if finish_reason is not None:
             reasons = [finish_reason]
+        reasons = [_receipt_finish_reason(reason) for reason in reasons]
         rejected = outcome == "success" and any(r in {"length", "content_filter"} for r in reasons)
         if rejected:
             outcome = "limited" if "length" in reasons else "rejected"
