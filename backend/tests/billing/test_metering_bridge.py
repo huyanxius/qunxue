@@ -103,6 +103,31 @@ def test_actual_http_attempts_include_failed_primary_and_real_fallback_cost(wall
         assert c.scalar(text("SELECT balance FROM credit_accounts WHERE user_id='user'")) == 9999
 
 
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [("tool_calls", "tool_calls"), ("synthetic private message", "other"), (None, None)],
+)
+def test_error_receipt_keeps_only_finish_categories(wallet, reason, expected):
+    from sqlalchemy import text
+
+    runtime, engine = wallet
+    with metering.OperationScope(
+        runtime, user_id="user", run_id=str(uuid4()), fingerprint="synthetic"
+    ) as scope:
+        attempt = scope.before_attempt_payload({"model": "gpt-6-luna", "max_tokens": 100})
+        scope.complete(
+            attempt,
+            {"model": "gpt-6-luna", "choices": [{"finish_reason": reason}]},
+            outcome="error",
+            failure_code="stream_incomplete",
+        )
+        scope.finish("error")
+    with engine.connect() as c:
+        assert c.execute(
+            text("SELECT finish_reason, failure_code, billable FROM billing_attempts")
+        ).one() == (expected, "stream_incomplete", 0)
+
+
 def test_required_meter_refuses_http_when_no_operation_context():
     calls = []
 
