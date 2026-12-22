@@ -2,7 +2,7 @@ import asyncio
 import json
 from pathlib import Path
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from openai import AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field
@@ -15,7 +15,9 @@ from qunxue_api.modules.agent_memory import LearningBatch, MemoryCandidate, reda
 
 from .pydantic_runner import _is_deepseek_flash
 
-_INSTRUCTIONS = (Path(__file__).parent / "prompts" / "memory_extraction.md").read_text()
+_INSTRUCTIONS = (Path(__file__).parent / "prompts" / "memory_extraction.md").read_text(
+    encoding="utf-8"
+)
 
 
 class ExtractedMemory(BaseModel):
@@ -48,12 +50,13 @@ class PydanticMemoryExtractor:
         return asyncio.run(self.extract(batch))
 
     async def extract(self, batch: LearningBatch):
+        sources = {uuid4(): source for source in batch.sources}
         payload = json.dumps(
             {
-                "project_id": str(batch.task_id) if batch.task_id else None,
+                "has_project": batch.task_id is not None,
                 "sources": [
-                    {"message_id": str(s.message_id), "content": redact_sensitive(s.content)}
-                    for s in batch.sources
+                    {"message_id": str(alias), "content": redact_sensitive(source.content)}
+                    for alias, source in sources.items()
                 ],
                 "existing_memories": [
                     {
@@ -92,7 +95,14 @@ class PydanticMemoryExtractor:
             )
             usage = result.usage
             return (
-                tuple(MemoryCandidate(**m.model_dump()) for m in result.output.memories),
+                tuple(
+                    MemoryCandidate(
+                        **m.model_dump(exclude={"source_message_id"}),
+                        source_message_id=sources[m.source_message_id].message_id,
+                    )
+                    for m in result.output.memories
+                    if m.source_message_id in sources
+                ),
                 usage.input_tokens,
                 usage.output_tokens,
             )

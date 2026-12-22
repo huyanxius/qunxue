@@ -8,7 +8,7 @@ from billing_test_support import configure_synthetic_billing
 from openai import AsyncOpenAI
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
-from test_agent_memory import register, save, seed_learning_source
+from test_agent_memory import project, register, save, seed_learning_source
 
 from qunxue_api.adapters.research_agent.memory_tools import AgentMemoryTools
 from qunxue_api.adapters.research_agent.pydantic_runner import PydanticAIKnowledgeRunner
@@ -125,13 +125,17 @@ def test_extractor_uses_one_bounded_model_request_with_source_provenance(
     configure_synthetic_billing(client.app, phase="memory_learning")
     client.app.state.memory_worker._billing = client.app.state.billing_operations
     user_id = register(client)
-    _, source_id = seed_learning_source(client, user_id)
+    task_id = project(client) if model_name == "test-model" else None
+    _, source_id = seed_learning_source(client, user_id, task_id)
     requests = []
 
     def response(request):
         body = json.loads(request.content)
         requests.append(body)
         name = body["tools"][0]["function"]["name"]
+        payload = json.loads(body["messages"][-1]["content"])
+        assert payload["has_project"] is (task_id is not None)
+        alias = payload["sources"][0]["message_id"]
         return httpx.Response(
             200,
             json={
@@ -158,6 +162,13 @@ def test_extractor_uses_one_bounded_model_request_with_source_provenance(
                                                     {
                                                         "scope": "user",
                                                         "key": "style",
+                                                        "content": "中文简洁回答",
+                                                        "source_message_id": alias,
+                                                        "source_quote": "以后请用中文简洁回答",
+                                                    },
+                                                    {
+                                                        "scope": "user",
+                                                        "key": "unbound",
                                                         "content": "中文简洁回答",
                                                         "source_message_id": str(source_id),
                                                         "source_quote": "以后请用中文简洁回答",
@@ -194,7 +205,10 @@ def test_extractor_uses_one_bounded_model_request_with_source_provenance(
     entries = client.get("/api/memories").json()["items"]
     assert len(entries) == 1 and entries[0]["source_message_id"] == str(source_id)
     assert len(requests) == 1
-    assert str(source_id) in json.dumps(requests[0]["messages"])
+    wire = json.dumps(requests[0])
+    assert str(source_id) not in wire and user_id not in wire
+    if task_id:
+        assert task_id not in wire
     assert requests[0]["max_completion_tokens"] == 1500
     if model_name == "deepseek-v4-flash":
         assert requests[0]["thinking"] == {"type": "disabled"}
