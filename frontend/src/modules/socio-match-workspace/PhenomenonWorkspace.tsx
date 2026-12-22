@@ -21,6 +21,12 @@ import './workspace.css'
 
 type EntryMethod = 'direct' | 'material'
 
+function maskContacts(text: string) {
+  return text
+    .replace(/[\w.+%-]{1,64}@[\w.-]{1,253}\.[a-z]{2,63}\b/gi, '[邮箱]')
+    .replace(/(?<!\d)(?:\+86[ -]?)?1[3-9]\d[ -]?\d{4}[ -]?\d{4}(?!\d)/g, '[手机号]')
+}
+
 interface NewResearchPageProps {
   readonly onStarted: (taskId: string) => void
   readonly seedTheory?: SeedTheoryStart | null
@@ -35,6 +41,9 @@ export function NewResearchPage({ onStarted, seedTheory = null }: NewResearchPag
   const [pastedText, setPastedText] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [consents, setConsents] = useState([false, false, false, false])
+  const [maskEnabled, setMaskEnabled] = useState(false)
+  const materialText = maskEnabled ? maskContacts(pastedText) : pastedText
+  const canSubmitMaterial = Boolean(file || materialText.trim()) && consents.every(Boolean)
   const examples = useQuery({
     queryKey: ['phenomenon-examples'],
     queryFn: listPhenomenonExamplesViaApi,
@@ -68,8 +77,9 @@ export function NewResearchPage({ onStarted, seedTheory = null }: NewResearchPag
 
   function submitMaterial(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (!canSubmitMaterial || materialStart.isPending) return
     materialStart.mutate({
-      pastedText: pastedText.trim(),
+      pastedText: file ? '' : materialText.trim(),
       file,
       researchIntent: researchIntent.trim(),
       context: context.trim(),
@@ -86,7 +96,11 @@ export function NewResearchPage({ onStarted, seedTheory = null }: NewResearchPag
     <section className="research-entry">
       {seedTheory?.name ? <p className="seed-clue">起始线索：{seedTheory.name}</p> : null}
       <nav className="entry-methods" aria-label="研究进入方式">
-        <button type="button" aria-pressed={method === 'direct'} onClick={() => setMethod('direct')}>直接输入</button>
+        <button type="button" aria-pressed={method === 'direct'} onClick={() => {
+          setMethod('direct')
+          setFile(null)
+          setConsents([false, false, false, false])
+        }}>直接输入</button>
         <button type="button" aria-pressed={method === 'material'} onClick={() => setMethod('material')}>单份材料</button>
       </nav>
 
@@ -138,9 +152,22 @@ export function NewResearchPage({ onStarted, seedTheory = null }: NewResearchPag
       {method === 'material' ? (
         <form className="phenomenon-form" onSubmit={submitMaterial}>
           <label htmlFor="material-text">粘贴去标识化材料</label>
-          <textarea id="material-text" rows={8} value={pastedText} onChange={(event) => setPastedText(event.target.value)} disabled={file !== null} />
+          <textarea id="material-text" rows={8} value={materialText} readOnly={maskEnabled} disabled={file !== null}
+            onChange={(event) => {
+              setPastedText(event.target.value)
+              setConsents([false, false, false, false])
+            }} />
+          {!file && pastedText.trim() ? (
+            <label><input type="checkbox" checked={maskEnabled} onChange={(event) => {
+              setMaskEnabled(event.target.checked)
+              setConsents([false, false, false, false])
+            }} />本地遮盖常见邮箱和中国大陆手机号（取消可继续编辑，仍需人工核对）</label>
+          ) : null}
           <label htmlFor="material-file">或上传一份 TXT / DOCX</label>
-          <input id="material-file" type="file" accept=".txt,.docx,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+          <input id="material-file" type="file" accept=".txt,.docx,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => {
+            setFile(event.target.files?.[0] ?? null)
+            setConsents([false, false, false, false])
+          }} />
           <fieldset className="processing-consents">
             <legend>提交前确认</legend>
             <label><input type="checkbox" checked={consents[0]} onChange={(event) => setConsent(0, event.target.checked)} />我确认材料已去标识化</label>
@@ -148,7 +175,7 @@ export function NewResearchPage({ onStarted, seedTheory = null }: NewResearchPag
             <label><input type="checkbox" checked={consents[2]} onChange={(event) => setConsent(2, event.target.checked)} />我知悉材料可能由外部模型服务处理</label>
             <label><input type="checkbox" checked={consents[3]} onChange={(event) => setConsent(3, event.target.checked)} />我同意当前处理政策版本</label>
           </fieldset>
-          <button type="submit" disabled={materialStart.isPending || (!pastedText.trim() && !file) || !consents.every(Boolean)}>
+          <button type="submit" disabled={materialStart.isPending || !canSubmitMaterial}>
             {materialStart.isPending ? '正在提取候选…' : '提取现象候选'}
           </button>
           {materialStart.isError ? <p role="alert">材料处理失败，请检查文件与确认项。</p> : null}
