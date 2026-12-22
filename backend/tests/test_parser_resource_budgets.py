@@ -38,6 +38,23 @@ def _parse_error_code(filename: str, content: bytes) -> str | None:
     return None
 
 
+@pytest.mark.parametrize(
+    ("filename", "fixture", "folder"),
+    [("notes.docx", _docx_bytes, "word"), ("slides.pptx", pptx_fixture, "ppt")],
+)
+def test_embedded_chart_data_is_not_read_or_rejected(filename, fixture, folder, member_reads):
+    original = fixture()
+    expected = parser.parse_material(filename=filename, media_type=None, content=original)
+    content = BytesIO(original)
+    embedded = f"{folder}/embeddings/chart.xlsx"
+    with ZipFile(content, "a") as archive:
+        archive.writestr(embedded, b"synthetic chart source")
+    member_reads.clear()
+    parsed = parser.parse_material(filename=filename, media_type=None, content=content.getvalue())
+    assert embedded not in member_reads
+    assert [block.text for block in parsed.blocks] == [block.text for block in expected.blocks]
+
+
 @pytest.mark.parametrize("limit", ["member", "expanded", "members"])
 def test_docx_checks_zip_budget_before_reading_xml(monkeypatch, member_reads, limit) -> None:
     content = BytesIO(_docx_bytes())
