@@ -1,4 +1,5 @@
 import { BrandLoading } from '../../ui/BrandLoading';
+import { SafeSourceLink } from '../../ui/SafeSourceLink';
 import "../../styles/selection-controls.css";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -76,14 +77,9 @@ const kinds = [
 ] as const;
 function SourceLink({ record }: { record: FrontierRecord }) {
   return (
-    <a
-      className="frontier-source-link"
-      href={record.url}
-      target="_blank"
-      rel="noopener noreferrer"
-    >
+    <SafeSourceLink className="frontier-source-link" href={record.url} newTab>
       阅读原始来源 <ArrowUpRightIcon size={14} aria-hidden="true" />
-    </a>
+    </SafeSourceLink>
   );
 }
 function RecordDetail({

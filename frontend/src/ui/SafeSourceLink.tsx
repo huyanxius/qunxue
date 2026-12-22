@@ -15,13 +15,14 @@ function sourceHref(value: string | null | undefined): string | null {
   }
 }
 
-export function SafeSourceLink({ href, children, newTab = false }: {
+export function SafeSourceLink({ href, children, newTab = false, className }: {
   href?: string | null
+  className?: string
   children: ReactNode
   newTab?: boolean
 }) {
   const safeHref = sourceHref(href)
   return safeHref
-    ? <a href={safeHref} target={newTab ? '_blank' : undefined} rel="noopener noreferrer">{children}</a>
+    ? <a className={className} href={safeHref} target={newTab ? '_blank' : undefined} rel="noopener noreferrer">{children}</a>
     : <span>{children}</span>
 }

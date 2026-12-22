@@ -1,3 +1,4 @@
+import { SafeSourceLink } from '../../ui/SafeSourceLink';
 import type { ReadingPriority } from './readingInsightsApi';
 import './frontier-reading-insights.css';
 
@@ -14,7 +15,7 @@ export function FrontierReadingPriority({ priority }: { priority: ReadingPriorit
     {priority.supportedFields.length > 0 && <p>来源支持：{priority.supportedFields.map(field => fieldLabels[field] ?? field).join('、')}</p>}
     {priority.sourceEvidence.map((item, index) => <div className="frontier-reading-source" key={`${item.blockId}-${index}`}>
       <p>{item.basisType === 'assistant_abstract_reading' ? '自写摘要阅读说明的来源' : item.snippet ? '来源摘录' : '来源定位'}</p>
-      {item.snippet && <p>{item.snippet}</p>}<a href={item.url} target="_blank" rel="noreferrer">{item.locator} · 查看来源</a>
+      {item.snippet && <p>{item.snippet}</p>}<SafeSourceLink href={item.url} newTab>{item.locator} · 查看来源</SafeSourceLink>
     </div>)}
     <details><summary>缺失字段与评分依据</summary>
       <dl>{priority.missingFields.map(({ field, reason }) => <div key={field}><dt>{fieldLabels[field] ?? field}</dt><dd>{reasonLabels[reason] ?? reason}</dd></div>)}</dl>
