@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import text, update
+from sqlalchemy import delete, text, update
 from sqlalchemy.orm import Session
 from test_durable_billing import wallet  # noqa: F401
 
@@ -28,6 +28,7 @@ from qunxue_api.modules.billing import BillingContextMissing
         False,
         True,
         "deleted",
+        "detached",
         "checkpoint",
         "unconfigured",
     ],
@@ -121,6 +122,12 @@ def test_course_final_job_fence_prevents_charging_undelivered_job(wallet, lose_l
                         knowledge_checkpoints={"synthetic": "current checkpoint"},
                     )
                 )
+            elif lose_lease == "detached":
+                s.execute(
+                    delete(SharedKnowledgeDocumentRow).where(
+                        SharedKnowledgeDocumentRow.document_id == document_id
+                    )
+                )
             elif lose_lease == "deleted":
                 s.execute(update(SharedKnowledgeBaseRow).values(deleted_at=now))
         invalidated.append(document_state())
@@ -188,7 +195,8 @@ def test_course_final_job_fence_prevents_charging_undelivered_job(wallet, lose_l
         outcome = "error" if lose_lease else "success"
         # Repeated settlement cannot turn abandonment into a debit or charge twice.
         assert runtime.finish(run_id=run_id, outcome=outcome) == outcome
-        assert runtime.finish(run_id=run_id, outcome=outcome) == outcome
+        # A late success after abandonment must not revive the settled operation.
+        assert runtime.finish(run_id=run_id, outcome="success") == outcome
     with engine.connect() as c:
         assert c.scalar(text("SELECT balance FROM credit_accounts")) == (
             10000 if lose_lease else 9999
