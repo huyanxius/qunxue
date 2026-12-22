@@ -68,6 +68,38 @@ describe('research entry', () => {
     expect(screen.getByText('当前内容来自内置案例')).toBeVisible()
   })
 
+  it('previews contact masking locally and binds confirmations to the selected input', async () => {
+    vi.mocked(api.listPhenomenonExamplesViaApi).mockResolvedValue([])
+    vi.mocked(api.startMaterialViaApi).mockResolvedValue({ taskId: 'masked' })
+    renderWithQuery(<NewResearchPage onStarted={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: '单份材料' }))
+    const input = screen.getByLabelText('粘贴去标识化材料')
+    const original = '甲：a+b@example.org，+86 138-0000-0000；编号：1234567890123'
+    fireEvent.change(input, { target: { value: original } })
+    const confirm = () => screen.getAllByRole('checkbox', { name: /^我/ }).forEach(box => fireEvent.click(box))
+    const submit = screen.getByRole('button', { name: '提取现象候选' })
+    confirm()
+    expect(submit).toBeEnabled()
+    const mask = screen.getByRole('checkbox', { name: /本地遮盖/ })
+    fireEvent.click(mask)
+    expect(submit).toBeDisabled()
+    fireEvent.click(mask)
+    expect(input).toHaveValue(original)
+    fireEvent.click(mask)
+    const preview = '甲：[邮箱]，[手机号]；编号：1234567890123'
+    expect(input).toHaveValue(preview)
+    confirm()
+    const file = screen.getByLabelText(/或上传一份/)
+    fireEvent.change(file, { target: { files: [new File(['text'], 'test.txt')] } })
+    expect(submit).toBeDisabled()
+    fireEvent.change(file, { target: { files: [] } })
+    expect(api.startMaterialViaApi).not.toHaveBeenCalled()
+    confirm()
+    fireEvent.click(submit)
+    await vi.waitFor(() => expect(api.startMaterialViaApi).toHaveBeenCalledOnce())
+    expect(vi.mocked(api.startMaterialViaApi).mock.calls[0][0].pastedText).toBe(preview)
+  })
+
   it('submits pasted material only after all processing confirmations', async () => {
     vi.mocked(api.listPhenomenonExamplesViaApi).mockResolvedValue([])
     vi.mocked(api.startMaterialViaApi).mockResolvedValue({ taskId: 'task-material' })
