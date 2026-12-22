@@ -86,7 +86,10 @@ class _AnalysisFacade:
 
     def retrieve_coded_segments(self, **payload):
         self.calls.append(("retrieved", payload))
-        return [{"quote": "原文片段", "code_id": "code-confirmed"}]
+        return [{
+            "quote": "原文片段", "code_id": "code-confirmed",
+            "user_id": payload["user_id"], "idempotency_key": "internal-replay-key",
+        }]
 
     def get_comparison_context_for_agent(self, **payload):
         self.calls.append(("comparison_context", payload))
@@ -200,6 +203,10 @@ def test_analysis_registry_persists_candidate_provenance_without_deciding():
     )
 
     assert snapshot["schema_version"] == "research-analysis-v1"
+    for candidate in (code, memo, comparison):
+        assert not {
+            "user_id", "conversation_id", "agent_run_id", "agent_turn_id", "tool_call_id"
+        }.intersection(candidate)
     assert code["status"] == "candidate"
     assert memo["status"] == "candidate"
     assert comparison_context["schema_version"] == "research-comparison-context-v1"
