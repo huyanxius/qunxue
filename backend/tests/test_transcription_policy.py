@@ -127,22 +127,29 @@ def test_new_upload_can_be_transcribed_without_additional_review() -> None:
         now=NOW,
     )
     archive = _Archive(profile)
+    provider = _ExternalProvider()
     application = TranscriptionApplication(
         materials=materials,  # type: ignore[arg-type]
         archive=archive,  # type: ignore[arg-type]
         research_tasks=_Tasks(),  # type: ignore[arg-type]
-        provider=_ExternalProvider(),
+        provider=provider,
         importer=lambda **_kwargs: None,  # type: ignore[arg-type]
         clock=lambda: NOW,
     )
 
-    version = application.transcribe(
-        user_id=material.user_id,
-        task_id=material.task_id,
-        material_id=material.material_id,
-        idempotency_key="run",
-    )
+    with patch.object(provider, "transcribe", wraps=provider.transcribe) as dispatch:
+        version = application.transcribe(
+            user_id=material.user_id,
+            task_id=material.task_id,
+            material_id=material.material_id,
+            idempotency_key="run",
+        )
 
+    filename = dispatch.call_args.kwargs["filename"]
+    assert filename.endswith(".wav")
+    assert UUID(filename.removesuffix(".wav")).version == 4
+    dispatch.assert_called_once_with(filename=filename, media_type="audio/wav", content=b"media")
+    assert material.original_filename == "访谈.wav"
     assert version.segments[0].text == "不会被调用"
     assert materials.read_count == 1
     assert archive.profile.model_processing_scope is ModelProcessingScope.EXTERNAL_ALLOWED
