@@ -500,6 +500,20 @@ function AccountSettingsForSession({
     )
   }
 
+  function closeDeactivation() {
+    setDeactivationOpen(false)
+    setDeactivationPassword('')
+    setDeactivationReason('')
+    mutationIntents.current.complete('deactivate')
+  }
+
+  function closeDeletion() {
+    setDeletionOpen(false)
+    setDeletionPassword('')
+    setDeletionEmail('')
+    mutationIntents.current.complete('delete')
+  }
+
   function failureMessage(failure: unknown) {
     if (failure instanceof DeviceSessionRecheckUnconfirmed) {
       return text(
@@ -1525,7 +1539,7 @@ function AccountSettingsForSession({
           error={actionError}
           tone="danger"
           triggerRef={deactivateTriggerRef}
-          onCancel={() => setDeactivationOpen(false)}
+          onCancel={closeDeactivation}
           onConfirm={() =>
             void perform(
               'deactivate',
@@ -1543,7 +1557,7 @@ function AccountSettingsForSession({
                 })
               },
               () => {
-                setDeactivationOpen(false)
+                closeDeactivation()
                 onAccountDeactivated?.()
               },
               text('账户已停用。', 'Account deactivated.'),
@@ -1593,7 +1607,7 @@ function AccountSettingsForSession({
           error={actionError}
           tone="danger"
           triggerRef={deleteTriggerRef}
-          onCancel={() => setDeletionOpen(false)}
+          onCancel={closeDeletion}
           onConfirm={() =>
             void perform(
               'delete',
@@ -1611,7 +1625,7 @@ function AccountSettingsForSession({
                 })
               },
               () => {
-                setDeletionOpen(false)
+                closeDeletion()
                 onAccountDeleted?.()
               },
               text('账户已永久删除。', 'Account permanently deleted.'),

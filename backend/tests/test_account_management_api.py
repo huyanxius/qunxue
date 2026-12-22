@@ -20,6 +20,8 @@ from qunxue_api.adapters.sqlite import (
     ResearchTaskRow,
     UserRow,
 )
+from qunxue_api.adapters.sqlite.account_management_model import PersonalDataExportRow
+from qunxue_api.adapters.sqlite.agent_memory_model import MemoryRevisionRow, MemoryRow
 from qunxue_api.adapters.sqlite.billing_model import CreditAccountRow
 from qunxue_api.adapters.sqlite.billing_repository import SqliteCreditRepository
 from qunxue_api.adapters.sqlite.database import Database
@@ -858,6 +860,14 @@ def test_export_excludes_credentials_and_permanent_delete_purges_model_data(
         )
         assert task.status_code == 201
         task_id = task.json()["task_id"]
+        memory = deleting_user.post(
+            "/api/memories",
+            headers={"Idempotency-Key": str(uuid4())},
+            json={"task_id": task_id, "key": "method", "content": "合成研究笔记"},
+        )
+        assert memory.status_code == 201
+        memory_id = memory.json()["memory_id"]
+        revisions = select(MemoryRevisionRow).where(MemoryRevisionRow.memory_id == memory_id)
         trace_id = str(uuid4())
         now = datetime.now(UTC)
         with client.app.state.database.session() as session:
@@ -927,6 +937,11 @@ def test_export_excludes_credentials_and_permanent_delete_purges_model_data(
             },
         )
         assert denied.status_code == 401
+        export_id = created.json()["export_id"]
+        with client.app.state.database.session() as session:
+            assert session.get(MemoryRow, memory_id) is not None
+            assert session.scalar(revisions) is not None
+            assert session.get(PersonalDataExportRow, export_id) is not None
         deleted = deleting_user.post(
             "/api/account/delete",
             headers={"Idempotency-Key": str(uuid4())},
@@ -943,6 +958,9 @@ def test_export_excludes_credentials_and_permanent_delete_purges_model_data(
         assert session.get(UserRow, deleting_user_id) is None
         assert session.get(ResearchTaskRow, task_id) is None
         assert session.get(ModelInvocationRow, trace_id) is None
+        assert session.get(MemoryRow, memory_id) is None
+        assert session.scalar(revisions) is None
+        assert session.get(PersonalDataExportRow, export_id) is None
         assert session.scalar(select(func.count()).select_from(UserRow)) == 1
         deleted_user_audits = session.scalars(
             select(AccountAuditEventRow).where(
